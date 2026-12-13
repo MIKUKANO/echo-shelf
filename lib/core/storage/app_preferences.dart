@@ -31,6 +31,7 @@ class AppPreferences {
   static const _lastBookKey = 'echo_last_played_book_v1';
   static const _cachedChaptersKey = 'echo_cached_chapters_v1';
   static const _historyKey = 'echo_playback_history_v1';
+  static const _installedSourcesKey = 'echo_installed_sources_v1';
 
   ThemeMode loadThemeMode() {
     final raw = _prefs.getString(_themeModeKey);
@@ -256,6 +257,26 @@ class AppPreferences {
   Future<void> savePlaybackHistory(List<PlaybackHistoryEntry> entries) async {
     final encoded = jsonEncode(entries.map((e) => e.toJson()).toList());
     await _prefs.setString(_historyKey, encoded);
+  }
+
+  List<SourceManifest> loadInstalledSources() {
+    final raw = _prefs.getString(_installedSourcesKey);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      return decoded
+          .whereType<Map<String, dynamic>>()
+          .map(SourceManifest.fromJson)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveInstalledSources(List<SourceManifest> sources) async {
+    final encoded = jsonEncode(sources.map((s) => s.toJson()).toList());
+    await _prefs.setString(_installedSourcesKey, encoded);
   }
 }
 

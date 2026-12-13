@@ -1,6 +1,6 @@
-# EchoShelf Source Spec v1
+# EchoShelf Source Spec v1.1
 
-EchoShelf 采用**订阅式音源仓库**架构，使 App 本体与具体音源定义分离维护、独立迭代。
+EchoShelf 采用**订阅式音源仓库**架构，使 App 本体与具体音源定义分离维护、独立迭代。App 本体默认不预装任何远端音源，用户在「音源」页面订阅仓库并按需安装；本地音频扫描属于 App 内置能力，不作为音源列出。
 
 ## 1. 仓库索引格式（`index.min.json`）
 
@@ -11,25 +11,7 @@ EchoShelf 采用**订阅式音源仓库**架构，使 App 本体与具体音源�
   "schemaVersion": 1,
   "repoName": "EchoShelf 官方音源仓库",
   "repoUrl": "https://github.com/MIKUKANO/echo-shelf-sources",
-  "sources": [
-    {
-      "id": "librivox",
-      "name": "LibriVox 公开有声书",
-      "version": "1.0.0",
-      "lang": "en",
-      "type": "api_json",
-      "baseUrl": "https://librivox.org/api/feed/audiobooks",
-      "description": "公版领域免费有声书库。",
-      "author": "EchoShelf",
-      "iconUrl": "",
-      "nsfw": false,
-      "auth": {
-        "mode": "none",
-        "fields": []
-      },
-      "endpoints": {}
-    }
-  ]
+  "sources": [ ... ]
 }
 ```
 
@@ -44,39 +26,29 @@ EchoShelf 采用**订阅式音源仓库**架构，使 App 本体与具体音源�
 | `type` | `string` | 是 | `api_json` / `rss` / `opds` / `webdav` |
 | `baseUrl` | `string` | 否 | 基础服务 URL |
 | `description` | `string` | 是 | 简短描述 |
-| `author` | `string` | 否 | 维护者名称 |
-| `iconUrl` | `string` | 否 | 图标 URL |
-| `nsfw` | `bool` | 否 | 是否包含成人内容，默认 `false` |
-| `auth` | `object` | 否 | 鉴权与用户配置声明 |
-| `endpoints` | `map` | 否 | 声明式接口路径映射 |
+| `headers` | `map` | 否 | 发起 API 请求时附带的全局 HTTP 请求头 |
+| `auth` | `object` | 否 | 鉴权、登录态检测与 WebView 登录配置 |
+| `playback` | `object` | 否 | 离线下载能力、默认格式、流有效期、并发与多音质配置 |
+| `endpoints` | `map` | 否 | 接口路径映射 |
+| `rules` | `object` | 否 | v1.1 声明式 JSON 动作与字段映射规则 |
 
-## 3. 源级独立鉴权配置（`auth`）
+## 3. 源级独立鉴权与 WebView 登录（`auth`）
 
-为了支持需要账号权限或自定义参数的合规源（例如私人 WebDAV、自建服务或自定义 RSS 地址），清单可声明 `auth`：
+`auth` 支持 `none`、`header`、`cookie`、`basic`、`web_login` 模式，并支持扩展字段：
 
-```json
-{
-  "mode": "header",
-  "loginUrl": "https://example.com/login",
-  "fields": [
-    {
-      "key": "token",
-      "label": "API Token",
-      "secret": true,
-      "required": true,
-      "placeholder": "粘贴你的账号令牌"
-    }
-  ]
-}
-```
+- `loginUrl` / `loginUserAgent`：内置 WebView 登录入口与 UA；
+- `webView`：`allowExternalSchemes`（允许拉起外部 App）、`cookieDomains`、`successUrlPatterns`、`interceptRedirectHosts`；
+- `checkEndpoint` / `logoutEndpoint` / `userInfoFields` / `expiredStatuses`：通用登录态校验与过期识别。
 
-- `mode` 支持：`none`、`header`、`cookie`、`basic`、`web_login`。
-- `secret: true` 的字段在本地会通过 `SourceCredentialStore` 持久化保存，不会写入明文日志或导出文件。
-- 所有请求严格遵循原账号已有权限边界。
+## 4. 声明式解析与多音质（`rules` & `playback`）
 
-## 4. 本体 `AudioSourceProvider` 接口
+当 `type == "api_json"` 且包含 `rules` 时，本体自动使用通用 `DeclarativeApiSourceProvider` 驱动：
 
-本体模块通过统一接口消费所有本地源与订阅源：
+- 动作规则支持 `latest`、`search`、`detail`、`chapters`（支持按 `pageSize`/`maxPageSize` 自动分页）、`stream`；
+- 字段映射支持点分路径（`data.detail`）、回退语法（`bestCover|cover`）与数组合并（`fatherTypeName,type`）；
+- `stream` 支持 `{quality}` 音质参数占位符与 `rejectIfNonEmpty` 加密流拦截（如 `["ekey"]`）。
+
+## 5. 本体 `AudioSourceProvider` 接口
 
 - `search(query, {page})`
 - `browseLatest({page})`

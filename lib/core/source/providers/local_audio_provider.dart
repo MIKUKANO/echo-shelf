@@ -6,13 +6,22 @@ import '../../models/audiobook.dart';
 import '../../models/chapter.dart';
 import '../../models/source_manifest.dart';
 import '../audio_source_provider.dart';
-import '../source_registry.dart';
 
-/// Local folder scanner supporting MP3, M4A, M4B, FLAC, OGG, OPUS, and WAV.
+/// Built-in local folder scanner supporting MP3, M4A, M4B, FLAC, OGG, OPUS, and WAV.
 class LocalAudioSourceProvider implements AudioSourceProvider {
   LocalAudioSourceProvider({
     required List<String> Function() foldersReader,
   }) : _foldersReader = foldersReader;
+
+  static const SourceManifest builtInManifest = SourceManifest(
+    id: 'local-audio',
+    name: '本地音频库',
+    version: '1.0.0',
+    lang: 'zh',
+    type: 'local',
+    description: 'App 内置本地音频目录扫描（MP3 / M4A / M4B / FLAC）。',
+    author: 'EchoShelf',
+  );
 
   static const Set<String> supportedExtensions = {
     '.mp3',
@@ -37,7 +46,7 @@ class LocalAudioSourceProvider implements AudioSourceProvider {
   final Map<String, List<AudioChapter>> _chapterCache = {};
 
   @override
-  SourceManifest get manifest => SourceRegistry.localAudioManifest;
+  SourceManifest get manifest => builtInManifest;
 
   @override
   Future<List<Audiobook>> browseLatest({int page = 1}) async {

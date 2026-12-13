@@ -48,7 +48,10 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final pages = [
       BookshelfPage(controller: widget.controller),
-      DiscoverPage(controller: widget.controller),
+      DiscoverPage(
+        controller: widget.controller,
+        onGoToSources: () => setState(() => _currentIndex = 2),
+      ),
       SourcesPage(controller: widget.controller),
       SettingsPage(controller: widget.controller),
     ];

@@ -12,7 +12,7 @@
   - `lib/core/theme/`：纸感/护眼双色板、排版尺度、磨砂玻璃 Dock 与书籍封面卡片
   - `lib/core/models/`：书籍、章节、播放进度与源清单模型
   - `lib/core/storage/`：本地偏好、书架与源配置持久化
-  - `lib/core/source/`：`AudioSourceProvider` 统一音源接口、仓库索引拉取与合规音源实现（LibriVox、RSS、本地音频库）
+  - `lib/core/source/`：`AudioSourceProvider` 统一音源接口、仓库索引拉取、通用声明式 JSON 解析器及内置本地音频扫描
   - `lib/features/`：书架（`bookshelf`）、发现（`discover`）、书籍详情（`book_detail`）、音源订阅（`sources`）、播放器（`player`）、设置（`settings`）
 - **源级独立鉴权**：支持声明式配置字段（`auth.mode` 与 `auth.fields`），凭证仅保存在本机。
 
@@ -21,7 +21,8 @@
 1. **Step 1（已完成）**：双仓库初始化、模块化工程骨架、源协议规范、GitHub Actions 自动构建 Android APK。
 2. **Step 2（已完成）**：真实订阅仓库网络拉取、源配置弹窗、LibriVox / RSS / 本地音频目录解析、书架与书籍详情页。
 3. **Step 3（已完成）**：基于 `just_audio` + `audio_service` 实现后台播放、锁屏控制、沉浸式全屏播放器、倍速、跳过片头片尾与断点记忆。
-4. **Step 4（当前）**：离线章节缓存与下载队列、播放历史记录、Android 原生文件夹选择与权限引导。
+4. **Step 4（已完成）**：离线章节缓存与下载队列、播放历史记录、Android 原生文件夹选择与权限引导。
+5. **Step 5（当前）**：对齐 v1.1 声明式音源规范（通用 JSON 解析器、WebView 网页登录、多音质选择），分离内置本地音频库，默认零预装音源按需安装。
 
 ## GitHub Actions 自动构建
 

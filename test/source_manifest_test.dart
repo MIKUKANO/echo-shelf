@@ -4,11 +4,11 @@ import 'package:echo_shelf/core/models/source_manifest.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('parses Mihon-style SourceRepoIndex JSON with auth fields', () {
+  test('parses SourceRepoIndex JSON with v1.1 auth, playback, and rules', () {
     const rawJson = '''
 {
   "schemaVersion": 1,
-  "repoName": "EchoShelf Official Sources",
+  "repoName": "EchoShelf 官方音源仓库",
   "repoUrl": "https://github.com/MIKUKANO/echo-shelf-sources",
   "sources": [
     {
@@ -30,28 +30,61 @@ void main() {
       }
     },
     {
-      "id": "custom-webdav",
-      "name": "Private WebDAV",
-      "version": "1.0.0",
+      "id": "declarative-sample",
+      "name": "Declarative Sample",
+      "version": "1.1.0",
       "lang": "zh",
-      "type": "webdav",
-      "description": "Account-authenticated WebDAV source",
+      "type": "api_json",
+      "baseUrl": "https://example.com/ajax",
+      "description": "Declarative source",
+      "headers": {
+        "User-Agent": "MobileUA"
+      },
       "auth": {
-        "mode": "basic",
+        "mode": "web_login",
+        "loginUrl": "https://example.com/login",
+        "expiredStatuses": [481, "482"],
+        "webView": {
+          "allowExternalSchemes": ["mqqapi://"],
+          "cookieDomains": ["https://example.com"],
+          "successUrlPatterns": ["/user"],
+          "interceptRedirectHosts": ["www.example.com"]
+        },
         "fields": [
           {
-            "key": "username",
-            "label": "Username",
-            "secret": false,
-            "required": true
-          },
-          {
-            "key": "password",
-            "label": "Password",
+            "key": "cookie",
+            "label": "Cookie",
             "secret": true,
             "required": true
           }
         ]
+      },
+      "playback": {
+        "supportsDownload": true,
+        "mediaFormat": "m4a",
+        "defaultQuality": "standard",
+        "qualities": [
+          {
+            "id": "standard",
+            "label": "48kbps M4A",
+            "paramValue": "1",
+            "format": "m4a",
+            "default": true
+          }
+        ]
+      },
+      "rules": {
+        "responseFormat": "json",
+        "statusField": "status",
+        "successValues": [0],
+        "latest": {
+          "path": "/latest?page={page}",
+          "itemsPath": "list",
+          "fields": {
+            "id": "id",
+            "title": "name"
+          }
+        }
       }
     }
   ]
@@ -62,19 +95,19 @@ void main() {
     final index = SourceRepoIndex.fromJson(decoded);
 
     expect(index.schemaVersion, 1);
-    expect(index.repoName, 'EchoShelf Official Sources');
+    expect(index.repoName, 'EchoShelf 官方音源仓库');
     expect(index.sources, hasLength(2));
 
-    final librivox = index.sources[0];
-    expect(librivox.id, 'librivox');
-    expect(librivox.auth.requiresCredentials, isFalse);
-    expect(librivox.endpoints['latest'], '/?format=json');
+    final sample = index.sources[1];
+    expect(sample.headers['User-Agent'], 'MobileUA');
+    expect(sample.auth.mode, 'web_login');
+    expect(sample.auth.expiredStatuses, ['481', '482']);
+    expect(sample.auth.webView?.allowExternalSchemes, ['mqqapi://']);
+    expect(sample.playback?.mediaFormat, 'm4a');
+    expect(sample.playback?.qualities.first.paramValue, '1');
+    expect(sample.rules?.latest?.itemsPath, 'list');
 
-    final webdav = index.sources[1];
-    expect(webdav.id, 'custom-webdav');
-    expect(webdav.auth.requiresCredentials, isTrue);
-    expect(webdav.auth.mode, 'basic');
-    expect(webdav.auth.fields, hasLength(2));
-    expect(webdav.auth.fields[1].secret, isTrue);
+    final roundTrip = SourceRepoIndex.fromJson(index.toJson());
+    expect(roundTrip.sources[1].rules?.latest?.path, '/latest?page={page}');
   });
 }

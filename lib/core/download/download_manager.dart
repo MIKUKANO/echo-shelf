@@ -255,6 +255,9 @@ class DownloadManager extends ChangeNotifier {
       if (provider == null) {
         throw StateError('未找到音源适配器 (${book.sourceId})');
       }
+      if (provider.manifest.playback?.supportsDownload == false) {
+        throw StateError('该音源不支持离线缓存');
+      }
 
       final streamSource = await provider.resolveStream(chapter);
       if (streamSource.isLocalFile) {
@@ -274,7 +277,10 @@ class DownloadManager extends ChangeNotifier {
         await bookDir.create(recursive: true);
       }
 
-      final ext = _inferExtension(uri.path);
+      final ext = _inferExtension(
+        uri.path,
+        fallbackFormat: provider.manifest.playback?.mediaFormat,
+      );
       final targetPath = p.join(bookDir.path, '${_safeSlug(chapter.id)}$ext');
       final partPath = '$targetPath.part';
       partFile = File(partPath);
@@ -409,10 +415,18 @@ class DownloadManager extends ChangeNotifier {
     return '${clipped}_$hash';
   }
 
-  String _inferExtension(String pathStr) {
+  String _inferExtension(String pathStr, {String? fallbackFormat}) {
     final ext = p.extension(pathStr).toLowerCase();
     const allowed = {'.mp3', '.m4a', '.m4b', '.flac', '.ogg', '.opus', '.wav'};
-    return allowed.contains(ext) ? ext : '.mp3';
+    if (allowed.contains(ext)) return ext;
+    final cleanFallback = (fallbackFormat ?? '').trim().toLowerCase();
+    if (cleanFallback.isNotEmpty) {
+      final dotExt = cleanFallback.startsWith('.')
+          ? cleanFallback
+          : '.$cleanFallback';
+      if (allowed.contains(dotExt)) return dotExt;
+    }
+    return '.mp3';
   }
 
   @override

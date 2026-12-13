@@ -71,7 +71,7 @@ class _TestAudioEngine implements AudioEngine {
 
 void main() {
   testWidgets(
-      'renders EchoShelfApp, storage/history pages, attribution, and FullPlayerPage',
+      'starts with zero installed sources, installs from catalog, and verifies core pages',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final tempCacheDir =
@@ -83,13 +83,24 @@ void main() {
     });
 
     final offlineClient = MockClient((request) async {
-      return http.Response(
-        jsonEncode({
+      return http.Response.bytes(
+        utf8.encode(jsonEncode({
           'schemaVersion': 1,
           'repoName': 'EchoShelf 官方音源仓库',
           'repoUrl': 'https://github.com/MIKUKANO/echo-shelf-sources',
-          'sources': [],
-        }),
+          'sources': [
+            {
+              'id': 'librivox',
+              'name': 'LibriVox 公开有声书',
+              'version': '1.0.0',
+              'lang': 'en',
+              'type': 'api_json',
+              'baseUrl': 'https://librivox.org/api/feed/audiobooks',
+              'description': '公版有声书',
+              'auth': {'mode': 'none', 'fields': []},
+            },
+          ],
+        })),
         200,
       );
     });
@@ -105,20 +116,47 @@ void main() {
     await tester.pumpWidget(EchoShelfApp(controller: controller));
     await tester.pumpAndSettle();
 
+    expect(controller.installedSources, isEmpty);
     expect(find.text('回声书架'), findsOneWidget);
-    expect(find.text('书架还是空的'), findsOneWidget);
 
     IndexedStack stack() =>
         tester.widget<IndexedStack>(find.byType(IndexedStack));
 
-    expect(stack().index, 0);
+    // Discover starts empty when no sources are installed.
+    await tester.tap(find.text('发现'));
+    await tester.pumpAndSettle();
+    expect(stack().index, 1);
+    expect(find.text('尚未安装任何音源'), findsOneWidget);
 
-    await tester.tap(find.text('音源'));
+    // Jump to Sources via Discover button, sync repo, and install source.
+    await tester.tap(find.text('前往音源页安装'));
     await tester.pumpAndSettle();
     expect(stack().index, 2);
-    expect(find.text('音源订阅'), findsOneWidget);
-    expect(find.text('EchoShelf 官方音源仓库'), findsOneWidget);
+    expect(find.text('音源管理'), findsOneWidget);
+    expect(find.text('本地音频库'), findsNothing);
 
+    await controller.refreshRepos();
+    await tester.pumpAndSettle();
+
+    final sourcesScrollable = find.descendant(
+      of: find.byType(CustomScrollView),
+      matching: find.byType(Scrollable),
+    );
+    await tester.drag(sourcesScrollable.last, const Offset(0, -240));
+    await tester.pumpAndSettle();
+
+    expect(find.text('LibriVox 公开有声书 (EN)'), findsOneWidget);
+
+    await tester.tap(find.text('安装'));
+    await tester.pumpAndSettle();
+    expect(controller.installedSources, hasLength(1));
+
+    // Installed source now appears on Discover page.
+    await tester.tap(find.text('发现'));
+    await tester.pumpAndSettle();
+    expect(find.text('LibriVox 公开有声书'), findsOneWidget);
+
+    // Verify Settings, Downloads, History, and attribution.
     await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
     expect(stack().index, 3);

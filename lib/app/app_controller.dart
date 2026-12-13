@@ -15,6 +15,7 @@ import '../core/player/audio_engine.dart';
 import '../core/player/just_audio_engine.dart';
 import '../core/player/player_controller.dart';
 import '../core/source/audio_source_provider.dart';
+import '../core/source/providers/declarative_api_provider.dart';
 import '../core/source/providers/librivox_provider.dart';
 import '../core/source/providers/local_audio_provider.dart';
 import '../core/source/providers/rss_podcast_provider.dart';
@@ -24,7 +25,7 @@ import '../core/storage/app_preferences.dart';
 import '../core/storage/local_folder_picker.dart';
 import '../core/theme/app_palette.dart';
 
-/// Central application coordinator holding preferences, bookshelf, sources, downloads, history, and playback.
+/// Central application coordinator holding preferences, bookshelf, installed sources, downloads, history, and playback.
 class AppController extends ChangeNotifier {
   AppController({
     http.Client? httpClient,
@@ -35,6 +36,10 @@ class AppController extends ChangeNotifier {
   })  : _httpClient = httpClient ?? http.Client(),
         _audioEngine = audioEngine ?? JustAudioEngine(),
         _folderPicker = folderPicker ?? const LocalFolderPickerService() {
+    _localAudioProvider = LocalAudioSourceProvider(
+      foldersReader: () => _localFolders,
+    );
+
     downloads = DownloadManager(
       httpClient: _httpClient,
       cacheRootResolver: cacheRootResolver,
@@ -70,6 +75,7 @@ class AppController extends ChangeNotifier {
   final bool autoSyncOnInit;
 
   final SourceRegistry registry = SourceRegistry();
+  late final LocalAudioSourceProvider _localAudioProvider;
   late final DownloadManager downloads;
   late final PlayerController player;
 
@@ -96,6 +102,8 @@ class AppController extends ChangeNotifier {
   List<Audiobook> get bookshelf => List.unmodifiable(_bookshelf);
   List<String> get localFolders => List.unmodifiable(_localFolders);
   List<PlaybackHistoryEntry> get history => List.unmodifiable(_history);
+  List<SourceManifest> get installedSources => registry.installedSources;
+  List<SourceManifest> get catalogSources => registry.catalogSources;
 
   void _forwardChildChanges() {
     notifyListeners();
@@ -118,8 +126,9 @@ class AppController extends ChangeNotifier {
 
     registry.replaceRepos(prefs.loadSubscribedRepos());
     registry.replaceIndexes(prefs.loadRepoIndexes());
+    registry.replaceInstalledSources(prefs.loadInstalledSources());
 
-    _registerBuiltInProviders(credStore);
+    _rebuildInstalledProviders(credStore);
     await downloads.init();
 
     _initialized = true;
@@ -130,23 +139,99 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void _registerBuiltInProviders(SourceCredentialStore credStore) {
-    registry.registerProvider(
-      LocalAudioSourceProvider(foldersReader: () => _localFolders),
-    );
-    registry.registerProvider(
-      LibriVoxSourceProvider(httpClient: _httpClient),
-    );
-    registry.registerProvider(
-      RssPodcastSourceProvider(
-        credentialStore: credStore,
-        httpClient: _httpClient,
-      ),
-    );
+  void _rebuildInstalledProviders(SourceCredentialStore credStore) {
+    for (final manifest in registry.installedSources) {
+      _registerProviderForManifest(manifest, credStore);
+    }
+  }
+
+  void _registerProviderForManifest(
+    SourceManifest manifest,
+    SourceCredentialStore credStore,
+  ) {
+    if (manifest.type == 'api_json' && manifest.rules != null) {
+      registry.registerProvider(
+        DeclarativeApiSourceProvider(
+          manifest: manifest,
+          credentialStore: credStore,
+          httpClient: _httpClient,
+        ),
+      );
+      return;
+    }
+
+    if (manifest.id == 'librivox') {
+      registry.registerProvider(
+        LibriVoxSourceProvider(
+          manifest: manifest,
+          httpClient: _httpClient,
+        ),
+      );
+      return;
+    }
+
+    if (manifest.type == 'rss') {
+      registry.registerProvider(
+        RssPodcastSourceProvider(
+          manifest: manifest,
+          credentialStore: credStore,
+          httpClient: _httpClient,
+        ),
+      );
+      return;
+    }
   }
 
   AudioSourceProvider? providerFor(String sourceId) {
+    if (sourceId == LocalAudioSourceProvider.builtInManifest.id) {
+      return _localAudioProvider;
+    }
     return registry.providerFor(sourceId);
+  }
+
+  Future<void> installSource(SourceManifest manifest) async {
+    registry.installSource(manifest);
+    final store = _credentialStore;
+    if (store != null) {
+      _registerProviderForManifest(manifest, store);
+    }
+    notifyListeners();
+    await _prefs?.saveInstalledSources(registry.installedSources);
+  }
+
+  Future<void> uninstallSource(String sourceId) async {
+    registry.uninstallSource(sourceId);
+    notifyListeners();
+    await _prefs?.saveInstalledSources(registry.installedSources);
+  }
+
+  Future<Map<String, String>> checkSourceAuth(SourceManifest manifest) async {
+    final provider = providerFor(manifest.id);
+    if (provider is DeclarativeApiSourceProvider) {
+      return provider.checkAuth();
+    }
+    final store = _credentialStore;
+    if (manifest.type == 'api_json' &&
+        manifest.rules != null &&
+        store != null) {
+      final tempProvider = DeclarativeApiSourceProvider(
+        manifest: manifest,
+        credentialStore: store,
+        httpClient: _httpClient,
+      );
+      return tempProvider.checkAuth();
+    }
+    return const {};
+  }
+
+  Future<void> logoutSource(SourceManifest manifest) async {
+    final provider = providerFor(manifest.id);
+    if (provider is DeclarativeApiSourceProvider) {
+      await provider.logout();
+    } else {
+      await _credentialStore?.clearCredentials(manifest.id);
+    }
+    notifyListeners();
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -190,10 +275,7 @@ class AppController extends ChangeNotifier {
 
   Future<int> importLocalFolderPath(String folderPath) async {
     await addLocalFolder(folderPath);
-    final localProvider = providerFor('local-audio');
-    if (localProvider == null) return 0;
-
-    final scanned = await localProvider.browseLatest();
+    final scanned = await _localAudioProvider.browseLatest();
     var addedCount = 0;
     for (final book in scanned) {
       if (!isInBookshelf(book.id, book.sourceId)) {
@@ -329,6 +411,21 @@ class AppController extends ChangeNotifier {
     int? startIndex,
     bool resumeSavedProgress = true,
   }) async {
+    final key = PlayerController.bookKeyFor(book.sourceId, book.id);
+    final existingSettings = _prefs?.loadBookSettings(key);
+    if (existingSettings != null &&
+        existingSettings.skipIntroSec == 0 &&
+        existingSettings.skipOutroSec == 0 &&
+        (book.defaultSkipIntroSec > 0 || book.defaultSkipOutroSec > 0)) {
+      await _prefs?.saveBookSettings(
+        key,
+        existingSettings.copyWith(
+          skipIntroSec: book.defaultSkipIntroSec,
+          skipOutroSec: book.defaultSkipOutroSec,
+        ),
+      );
+    }
+
     await _prefs?.saveLastPlayedBook(book);
     await player.playBook(
       book,

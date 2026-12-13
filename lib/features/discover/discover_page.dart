@@ -3,16 +3,22 @@ import 'package:flutter/material.dart';
 import '../../app/app_controller.dart';
 import '../../core/models/audiobook.dart';
 import '../../core/models/source_manifest.dart';
+import '../../core/source/providers/declarative_api_provider.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/book_cover_card.dart';
 import '../book_detail/book_detail_page.dart';
 import '../sources/source_config_sheet.dart';
 
-/// Discover page for browsing and searching built-in and subscribed audio sources.
+/// Discover page for browsing and searching user-installed remote sources.
 class DiscoverPage extends StatefulWidget {
-  const DiscoverPage({super.key, required this.controller});
+  const DiscoverPage({
+    super.key,
+    required this.controller,
+    this.onGoToSources,
+  });
 
   final AppController controller;
+  final VoidCallback? onGoToSources;
 
   @override
   State<DiscoverPage> createState() => _DiscoverPageState();
@@ -20,10 +26,11 @@ class DiscoverPage extends StatefulWidget {
 
 class _DiscoverPageState extends State<DiscoverPage> {
   final TextEditingController _searchController = TextEditingController();
-  String _selectedSourceId = 'librivox';
+  String? _selectedSourceId;
   List<Audiobook> _results = const [];
   bool _loading = false;
   bool _hasLoadedOnce = false;
+  bool _authRequiredError = false;
   String? _error;
 
   @override
@@ -32,14 +39,15 @@ class _DiscoverPageState extends State<DiscoverPage> {
     super.dispose();
   }
 
-  Future<void> _loadFromSelectedSource() async {
-    final provider = widget.controller.providerFor(_selectedSourceId);
+  Future<void> _loadFromSelectedSource(SourceManifest manifest) async {
+    final provider = widget.controller.providerFor(manifest.id);
     if (provider == null) {
       setState(() {
         _results = const [];
         _loading = false;
         _hasLoadedOnce = true;
-        _error = '当前音源仅提供清单定义，暂未安装对应解析器。';
+        _authRequiredError = false;
+        _error = '当前音源暂未支持该类型的解析器。';
       });
       return;
     }
@@ -47,6 +55,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
     setState(() {
       _loading = true;
       _error = null;
+      _authRequiredError = false;
     });
 
     try {
@@ -60,10 +69,19 @@ class _DiscoverPageState extends State<DiscoverPage> {
         _loading = false;
         _hasLoadedOnce = true;
       });
+    } on SourceAuthExpiredException catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _error = err.message;
+        _authRequiredError = true;
+        _loading = false;
+        _hasLoadedOnce = true;
+      });
     } catch (err) {
       if (!mounted) return;
       setState(() {
         _error = err.toString();
+        _authRequiredError = false;
         _loading = false;
         _hasLoadedOnce = true;
       });
@@ -77,16 +95,73 @@ class _DiscoverPageState extends State<DiscoverPage> {
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
-        final sources = widget.controller.registry.availableSources;
+        final sources = widget.controller.installedSources;
+
+        if (sources.isEmpty) {
+          return CustomScrollView(
+            slivers: [
+              SliverAppBar(
+                floating: true,
+                title: Text('发现', style: AppTypography.pageTitle(context)),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 170),
+                sliver: SliverToBoxAdapter(
+                  child: Card(
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius:
+                          const BorderRadius.all(Radius.circular(20)),
+                      side: BorderSide(
+                        color: colorScheme.onSurface.withValues(alpha: 0.08),
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        children: [
+                          Icon(
+                            Icons.extension_off_outlined,
+                            size: 40,
+                            color: colorScheme.primary,
+                          ),
+                          const SizedBox(height: 14),
+                          Text(
+                            '尚未安装任何音源',
+                            style: AppTypography.sectionTitle(context),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '默认不预装在线音源。请前往「音源」页面同步仓库并按需安装（本地有声书可在「书架」右上角直接导入）。',
+                            textAlign: TextAlign.center,
+                            style: AppTypography.mutedBody(context),
+                          ),
+                          const SizedBox(height: 18),
+                          FilledButton.icon(
+                            onPressed: widget.onGoToSources,
+                            icon: const Icon(Icons.extension_rounded),
+                            label: const Text('前往音源页安装'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
+
         final selectedManifest = sources.firstWhere(
           (s) => s.id == _selectedSourceId,
           orElse: () => sources.first,
         );
-        final needsConfig =
+        final needsInitialConfig = selectedManifest.auth.fields.isNotEmpty &&
+            selectedManifest.rules?.latest?.requiresAuth == true &&
             !widget.controller.isSourceConfigured(selectedManifest);
 
         return RefreshIndicator(
-          onRefresh: _loadFromSelectedSource,
+          onRefresh: () => _loadFromSelectedSource(selectedManifest),
           child: CustomScrollView(
             slivers: [
               SliverAppBar(
@@ -95,7 +170,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 actions: [
                   IconButton(
                     tooltip: '加载当前音源内容',
-                    onPressed: _loading ? null : _loadFromSelectedSource,
+                    onPressed: _loading
+                        ? null
+                        : () => _loadFromSelectedSource(selectedManifest),
                     icon: const Icon(Icons.refresh_rounded),
                   ),
                 ],
@@ -107,13 +184,15 @@ class _DiscoverPageState extends State<DiscoverPage> {
                     TextField(
                       controller: _searchController,
                       textInputAction: TextInputAction.search,
-                      onSubmitted: (_) => _loadFromSelectedSource(),
+                      onSubmitted: (_) =>
+                          _loadFromSelectedSource(selectedManifest),
                       decoration: InputDecoration(
                         hintText: '搜索「${selectedManifest.name}」有声书或播客…',
                         prefixIcon: const Icon(Icons.search_rounded),
                         suffixIcon: IconButton(
                           tooltip: '搜索',
-                          onPressed: _loadFromSelectedSource,
+                          onPressed: () =>
+                              _loadFromSelectedSource(selectedManifest),
                           icon: const Icon(Icons.arrow_forward_rounded),
                         ),
                         filled: true,
@@ -142,9 +221,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
                                   _selectedSourceId = source.id;
                                   _results = const [];
                                   _error = null;
+                                  _authRequiredError = false;
                                   _hasLoadedOnce = false;
                                 });
-                                _loadFromSelectedSource();
+                                _loadFromSelectedSource(source);
                               },
                             ),
                           );
@@ -152,9 +232,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    if (needsConfig)
+                    if (needsInitialConfig)
                       _ConfigPromptCard(
                         manifest: selectedManifest,
+                        title: '「${selectedManifest.name}」需要先配置或登录',
                         onConfigure: () async {
                           final saved = await showSourceConfigSheet(
                             context,
@@ -162,7 +243,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                             selectedManifest,
                           );
                           if (saved) {
-                            await _loadFromSelectedSource();
+                            await _loadFromSelectedSource(selectedManifest);
                           }
                         },
                       )
@@ -179,14 +260,40 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           child: Column(
                             children: [
                               Text(
-                                '加载失败\n$_error',
+                                _authRequiredError
+                                    ? '需要登录账号或凭证已过期\n$_error'
+                                    : '加载失败\n$_error',
                                 textAlign: TextAlign.center,
                                 style: AppTypography.mutedBody(context),
                               ),
                               const SizedBox(height: 12),
-                              FilledButton(
-                                onPressed: _loadFromSelectedSource,
-                                child: const Text('重试'),
+                              Wrap(
+                                spacing: 10,
+                                children: [
+                                  if (_authRequiredError)
+                                    FilledButton.icon(
+                                      onPressed: () async {
+                                        final saved =
+                                            await showSourceConfigSheet(
+                                          context,
+                                          widget.controller,
+                                          selectedManifest,
+                                        );
+                                        if (saved) {
+                                          await _loadFromSelectedSource(
+                                            selectedManifest,
+                                          );
+                                        }
+                                      },
+                                      icon: const Icon(Icons.login_rounded),
+                                      label: const Text('去登录 / 配置'),
+                                    ),
+                                  OutlinedButton(
+                                    onPressed: () =>
+                                        _loadFromSelectedSource(selectedManifest),
+                                    child: const Text('重试'),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
@@ -214,7 +321,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
                               ),
                               const SizedBox(height: 14),
                               FilledButton.icon(
-                                onPressed: _loadFromSelectedSource,
+                                onPressed: () =>
+                                    _loadFromSelectedSource(selectedManifest),
                                 icon: const Icon(Icons.explore_rounded),
                                 label: Text('浏览「${selectedManifest.name}」'),
                               ),
@@ -227,9 +335,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                         padding: const EdgeInsets.symmetric(vertical: 36),
                         child: Center(
                           child: Text(
-                            selectedManifest.id == 'local-audio'
-                                ? '暂无本地扫描结果，请在「书架」右上角 + 导入本地目录。'
-                                : '未找到相关内容，换个关键词或下拉刷新试试。',
+                            '未找到相关内容，换个关键词或下拉刷新试试。',
                             textAlign: TextAlign.center,
                             style: AppTypography.mutedBody(context),
                           ),
@@ -269,10 +375,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
 class _ConfigPromptCard extends StatelessWidget {
   const _ConfigPromptCard({
     required this.manifest,
+    required this.title,
     required this.onConfigure,
   });
 
   final SourceManifest manifest;
+  final String title;
   final VoidCallback onConfigure;
 
   @override
@@ -292,7 +400,7 @@ class _ConfigPromptCard extends StatelessWidget {
             Icon(Icons.tune_rounded, size: 32, color: colorScheme.primary),
             const SizedBox(height: 12),
             Text(
-              '「${manifest.name}」需要先填写配置',
+              title,
               style: AppTypography.sectionTitle(context),
             ),
             const SizedBox(height: 6),

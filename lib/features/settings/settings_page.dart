@@ -222,7 +222,7 @@ class SettingsPage extends StatelessWidget {
                         ListTile(
                           leading: Icon(Icons.layers_outlined),
                           title: Text('EchoShelf · 回声书架'),
-                          subtitle: Text('v0.4.0 · 模块化有声书与播客客户端'),
+                          subtitle: Text('v0.5.0 · 模块化有声书与播客客户端'),
                         ),
                         Divider(height: 1),
                         ListTile(

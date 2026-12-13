@@ -1,0 +1,511 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import '../../models/audiobook.dart';
+import '../../models/chapter.dart';
+import '../../models/source_manifest.dart';
+import '../audio_source_provider.dart';
+
+/// Thrown when a source requires login or its saved session has expired.
+class SourceAuthExpiredException implements Exception {
+  const SourceAuthExpiredException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Protocol-driven generic JSON API source provider aligned with Declarative Source Spec v1.1.
+class DeclarativeApiSourceProvider implements AudioSourceProvider {
+  DeclarativeApiSourceProvider({
+    required SourceManifest manifest,
+    required SourceCredentialStore credentialStore,
+    http.Client? httpClient,
+  })  : _manifest = manifest,
+        _credentialStore = credentialStore,
+        _httpClient = httpClient ?? http.Client();
+
+  final SourceManifest _manifest;
+  final SourceCredentialStore _credentialStore;
+  final http.Client _httpClient;
+
+  final Map<String, Audiobook> _bookCache = {};
+  final Map<String, List<AudioChapter>> _chapterCache = {};
+
+  @override
+  SourceManifest get manifest => _manifest;
+
+  SourceRulesConfig get _rules => _manifest.rules ?? const SourceRulesConfig();
+
+  @override
+  Future<List<Audiobook>> browseLatest({int page = 1}) async {
+    final action = _rules.latest;
+    if (action == null || action.path.isEmpty) return const [];
+    final json = await _executeAction(action, params: {'page': '$page'});
+    return _parseBookList(json, action);
+  }
+
+  @override
+  Future<List<Audiobook>> search(String query, {int page = 1}) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      return browseLatest(page: page);
+    }
+    final action = _rules.search;
+    if (action == null || action.path.isEmpty) return const [];
+    final json = await _executeAction(
+      action,
+      params: {
+        'query': Uri.encodeQueryComponent(trimmed),
+        'page': '$page',
+      },
+    );
+    return _parseBookList(json, action);
+  }
+
+  @override
+  Future<Audiobook> getDetail(String bookId) async {
+    final action = _rules.detail;
+    if (action == null || action.path.isEmpty) {
+      final cached = _bookCache[bookId];
+      if (cached != null) return cached;
+      throw StateError('音源未声明 detail 解析规则');
+    }
+
+    final json = await _executeAction(
+      action,
+      params: {'bookId': Uri.encodeQueryComponent(bookId)},
+    );
+    final rawObj = action.dataPath.isNotEmpty
+        ? extractByPath(json, action.dataPath)
+        : json;
+    if (rawObj is! Map<String, dynamic>) {
+      throw StateError('书籍详情响应格式异常');
+    }
+    final parsed = _mapBook(rawObj, action.fields, fallbackId: bookId);
+    _bookCache[parsed.id] = parsed;
+    return parsed;
+  }
+
+  @override
+  Future<List<AudioChapter>> getChapters(String bookId) async {
+    final action = _rules.chapters;
+    if (action == null || action.path.isEmpty) {
+      return _chapterCache[bookId] ?? const [];
+    }
+
+    final maxCap = action.maxPageSize > 0 ? action.maxPageSize : 100;
+    final pageSize = action.pageSize.clamp(1, maxCap);
+    final allChapters = <AudioChapter>[];
+    var totalExpected = 0;
+
+    for (var page = 1; page <= 60; page++) {
+      final json = await _executeAction(
+        action,
+        params: {
+          'bookId': Uri.encodeQueryComponent(bookId),
+          'page': '$page',
+          'pageSize': '$pageSize',
+        },
+      );
+
+      if (action.totalPath.isNotEmpty && totalExpected == 0) {
+        final rawTotal = extractByPath(json, action.totalPath);
+        totalExpected = int.tryParse(rawTotal?.toString() ?? '') ?? 0;
+      }
+
+      final rawItems = action.itemsPath.isNotEmpty
+          ? extractByPath(json, action.itemsPath)
+          : json;
+      if (rawItems is! List || rawItems.isEmpty) {
+        break;
+      }
+
+      for (var i = 0; i < rawItems.length; i++) {
+        final item = rawItems[i];
+        if (item is! Map<String, dynamic>) continue;
+        allChapters.add(
+          _mapChapter(
+            item,
+            action.fields,
+            bookId: bookId,
+            fallbackIndex: allChapters.length,
+          ),
+        );
+      }
+
+      if (totalExpected > 0 && allChapters.length >= totalExpected) {
+        break;
+      }
+      if (rawItems.length < pageSize) {
+        break;
+      }
+    }
+
+    _chapterCache[bookId] = allChapters;
+    return allChapters;
+  }
+
+  @override
+  Future<AudioStreamSource> resolveStream(AudioChapter chapter) async {
+    final action = _rules.stream;
+    if (action == null || action.path.isEmpty) {
+      return AudioStreamSource(url: chapter.streamUrl, headers: chapter.headers);
+    }
+
+    final creds = await _credentialStore.readCredentials(_manifest.id);
+    final qualityParam = _resolveQualityParam(creds);
+
+    final json = await _executeAction(
+      action,
+      params: {
+        'bookId': Uri.encodeQueryComponent(chapter.bookId),
+        'chapterId': Uri.encodeQueryComponent(chapter.id),
+        'section': '${chapter.index + 1}',
+        'quality': Uri.encodeQueryComponent(qualityParam),
+      },
+      creds: creds,
+    );
+
+    final dataNode = action.dataPath.isNotEmpty
+        ? extractByPath(json, action.dataPath)
+        : json;
+    if (dataNode is! Map<String, dynamic>) {
+      throw StateError('音频流解析响应格式异常');
+    }
+
+    for (final rejectPath in action.rejectIfNonEmpty) {
+      final val = extractByPath(dataNode, rejectPath);
+      if (val != null && val.toString().trim().isNotEmpty) {
+        throw StateError('该音质为受保护加密格式，当前不支持播放或下载');
+      }
+    }
+
+    final urlExpr = action.fields['url'] ?? 'url';
+    final streamUrl = extractWithFallback(dataNode, urlExpr);
+    if (streamUrl.isEmpty) {
+      throw StateError('未获取到可用音频播放地址（可能需开通对应资源权益）');
+    }
+
+    final playback = _manifest.playback;
+    final streamHeaders = <String, String>{
+      if (playback != null) ...playback.streamHeaders,
+    };
+    if (playback?.streamRequiresCookie == true) {
+      final cookie = _extractAuthHeaderValue(creds);
+      if (cookie.isNotEmpty) {
+        streamHeaders[_manifest.auth.cookieHeader] = cookie;
+      }
+    }
+
+    return AudioStreamSource(
+      url: streamUrl,
+      headers: streamHeaders,
+    );
+  }
+
+  /// Checks current saved credentials against `auth.checkEndpoint` and extracts `userInfoFields`.
+  Future<Map<String, String>> checkAuth() async {
+    final endpoint = _manifest.auth.checkEndpoint.trim();
+    if (endpoint.isEmpty) return const {};
+
+    final creds = await _credentialStore.readCredentials(_manifest.id);
+    final json = await _requestAndValidate(
+      method: 'GET',
+      path: endpoint,
+      requiresAuth: true,
+      creds: creds,
+    );
+
+    final info = <String, String>{};
+    for (final entry in _manifest.auth.userInfoFields.entries) {
+      final val = extractWithFallback(json, entry.value);
+      if (val.isNotEmpty) {
+        info[entry.key] = val;
+      }
+    }
+    return info;
+  }
+
+  /// Calls `auth.logoutEndpoint` if configured and clears locally stored credentials.
+  Future<void> logout() async {
+    final endpoint = _manifest.auth.logoutEndpoint.trim();
+    if (endpoint.isNotEmpty) {
+      try {
+        final creds = await _credentialStore.readCredentials(_manifest.id);
+        await _requestAndValidate(
+          method: 'GET',
+          path: endpoint,
+          requiresAuth: false,
+          creds: creds,
+        );
+      } catch (_) {
+        // Ignore network errors while clearing local credentials.
+      }
+    }
+    await _credentialStore.clearCredentials(_manifest.id);
+  }
+
+  Future<Map<String, dynamic>> _executeAction(
+    SourceRuleAction action, {
+    required Map<String, String> params,
+    Map<String, String>? creds,
+  }) async {
+    var path = action.path;
+    params.forEach((key, value) {
+      path = path.replaceAll('{$key}', value);
+    });
+
+    final loadedCreds =
+        creds ?? await _credentialStore.readCredentials(_manifest.id);
+    return _requestAndValidate(
+      method: action.method,
+      path: path,
+      requiresAuth: action.requiresAuth,
+      creds: loadedCreds,
+    );
+  }
+
+  Future<Map<String, dynamic>> _requestAndValidate({
+    required String method,
+    required String path,
+    required bool requiresAuth,
+    required Map<String, String> creds,
+  }) async {
+    final authValue = _extractAuthHeaderValue(creds);
+    if (requiresAuth && authValue.isEmpty) {
+      throw const SourceAuthExpiredException('当前操作需要先登录或配置音源凭据');
+    }
+
+    final uri = _resolveUri(path);
+    final headers = <String, String>{
+      'Accept': 'application/json, text/plain, */*',
+      ..._manifest.headers,
+    };
+    if (authValue.isNotEmpty) {
+      headers[_manifest.auth.cookieHeader] = authValue;
+    }
+
+    final response = method == 'POST'
+        ? await _httpClient.post(uri, headers: headers)
+        : await _httpClient.get(uri, headers: headers);
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception('音源请求失败 (HTTP ${response.statusCode})');
+    }
+
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('音源返回内容不是 JSON 对象');
+    }
+
+    final statusField = _rules.statusField;
+    if (statusField.isNotEmpty) {
+      final statusRaw = extractByPath(decoded, statusField);
+      if (statusRaw != null) {
+        final statusStr = statusRaw.toString();
+        final msg = _rules.messageField.isNotEmpty
+            ? extractWithFallback(decoded, _rules.messageField)
+            : '';
+
+        if (_manifest.auth.expiredStatuses.contains(statusStr)) {
+          throw SourceAuthExpiredException(
+            msg.isNotEmpty ? msg : '登录态已失效，请重新登录（状态码 $statusStr）',
+          );
+        }
+
+        if (_rules.successValues.isNotEmpty &&
+            !_rules.successValues.contains(statusStr)) {
+          throw Exception(
+            msg.isNotEmpty ? msg : '音源业务返回异常（状态码 $statusStr）',
+          );
+        }
+      }
+    }
+
+    return decoded;
+  }
+
+  Uri _resolveUri(String rawPath) {
+    final trimmed = rawPath.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return Uri.parse(trimmed);
+    }
+    final base = _manifest.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final suffix = trimmed.startsWith('/') ? trimmed : '/$trimmed';
+    return Uri.parse('$base$suffix');
+  }
+
+  String _extractAuthHeaderValue(Map<String, String> creds) {
+    final directCookie = (creds['cookie'] ?? '').trim();
+    if (directCookie.isNotEmpty) return directCookie;
+    for (final field in _manifest.auth.fields) {
+      if (field.key == '_quality') continue;
+      final val = (creds[field.key] ?? '').trim();
+      if (val.isNotEmpty) return val;
+    }
+    return '';
+  }
+
+  String _resolveQualityParam(Map<String, String> creds) {
+    final playback = _manifest.playback;
+    if (playback == null || playback.qualities.isEmpty) {
+      return (creds['_quality'] ?? '1').trim().isEmpty
+          ? '1'
+          : creds['_quality']!.trim();
+    }
+
+    final preferredId = (creds['_quality'] ?? playback.defaultQuality).trim();
+    for (final q in playback.qualities) {
+      if (q.id == preferredId || q.paramValue == preferredId) {
+        return q.paramValue;
+      }
+    }
+    for (final q in playback.qualities) {
+      if (q.isDefault) return q.paramValue;
+    }
+    return playback.qualities.first.paramValue;
+  }
+
+  List<Audiobook> _parseBookList(
+    Map<String, dynamic> json,
+    SourceRuleAction action,
+  ) {
+    final rawItems = action.itemsPath.isNotEmpty
+        ? extractByPath(json, action.itemsPath)
+        : json;
+    if (rawItems is! List) return const [];
+
+    final books = <Audiobook>[];
+    for (final item in rawItems) {
+      if (item is! Map<String, dynamic>) continue;
+      final book = _mapBook(item, action.fields);
+      if (book.id.isNotEmpty && book.title.isNotEmpty) {
+        _bookCache[book.id] = book;
+        books.add(book);
+      }
+    }
+    return books;
+  }
+
+  Audiobook _mapBook(
+    Map<String, dynamic> item,
+    Map<String, String> fields, {
+    String fallbackId = '',
+  }) {
+    String readStr(String key, String defaultPath) {
+      return extractWithFallback(item, fields[key] ?? defaultPath);
+    }
+
+    int readInt(String key, String defaultPath) {
+      final raw = readStr(key, defaultPath);
+      return int.tryParse(raw) ?? (double.tryParse(raw)?.round() ?? 0);
+    }
+
+    final id = readStr('id', 'id');
+    final tagsExpr = fields['tags'] ?? 'tags';
+    final tags = extractStringList(item, tagsExpr);
+
+    return Audiobook(
+      id: id.isEmpty ? fallbackId : id,
+      sourceId: _manifest.id,
+      title: readStr('title', 'title'),
+      author: readStr('author', 'author'),
+      narrator: readStr('narrator', 'narrator'),
+      coverUrl: readStr('coverUrl', 'coverUrl'),
+      description: _stripHtml(readStr('description', 'description')),
+      tags: tags,
+      totalChapters: readInt('totalChapters', 'totalChapters'),
+      defaultSkipIntroSec: readInt('openingDurationSec', 'openingDuration'),
+      defaultSkipOutroSec: readInt('endingDurationSec', 'endingDuration'),
+    );
+  }
+
+  AudioChapter _mapChapter(
+    Map<String, dynamic> item,
+    Map<String, String> fields, {
+    required String bookId,
+    required int fallbackIndex,
+  }) {
+    String readStr(String key, String defaultPath) {
+      return extractWithFallback(item, fields[key] ?? defaultPath);
+    }
+
+    final id = readStr('id', 'id');
+    final title = readStr('title', 'title');
+    final sectionNum = int.tryParse(readStr('section', 'section'));
+    final durationSec = double.tryParse(readStr('durationSec', 'durationSec')) ??
+        (double.tryParse(readStr('duration', 'duration')) ?? 0);
+    final payFlag =
+        num.tryParse(readStr('requiresAuthWhenPositive', 'payType')) ?? 0;
+
+    return AudioChapter(
+      id: id.isEmpty ? '${bookId}_$fallbackIndex' : id,
+      bookId: bookId,
+      title: title.isEmpty ? '第 ${fallbackIndex + 1} 章' : title,
+      index: (sectionNum != null && sectionNum > 0)
+          ? sectionNum - 1
+          : fallbackIndex,
+      durationMs: (durationSec * 1000).round(),
+      requiresAuth: payFlag > 0,
+    );
+  }
+
+  static String _stripHtml(String raw) {
+    return raw
+        .replaceAll(RegExp(r'<[^>]*>'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  /// Extracts a nested value by dot-separated path (e.g. `data.detail.name`).
+  static dynamic extractByPath(dynamic root, String path) {
+    if (root == null || path.trim().isEmpty) return null;
+    dynamic current = root;
+    for (final segment in path.trim().split('.')) {
+      if (current is Map) {
+        current = current[segment];
+      } else if (current is List) {
+        final idx = int.tryParse(segment);
+        if (idx == null || idx < 0 || idx >= current.length) return null;
+        current = current[idx];
+      } else {
+        return null;
+      }
+      if (current == null) return null;
+    }
+    return current;
+  }
+
+  /// Extracts a trimmed string using `|` fallback paths (e.g. `bestCover|cover`).
+  static String extractWithFallback(dynamic root, String expr) {
+    for (final candidate in expr.split('|')) {
+      final value = extractByPath(root, candidate.trim());
+      if (value != null) {
+        final str = value.toString().trim();
+        if (str.isNotEmpty) return str;
+      }
+    }
+    return '';
+  }
+
+  /// Extracts a deduplicated list of strings using `,` combined paths.
+  static List<String> extractStringList(dynamic root, String expr) {
+    final result = <String>[];
+    for (final part in expr.split(',')) {
+      final raw = extractByPath(root, part.trim());
+      if (raw is List) {
+        for (final el in raw) {
+          final s = el.toString().trim();
+          if (s.isNotEmpty && !result.contains(s)) result.add(s);
+        }
+      } else if (raw != null) {
+        final s = raw.toString().trim();
+        if (s.isNotEmpty && !result.contains(s)) result.add(s);
+      }
+    }
+    return result;
+  }
+}

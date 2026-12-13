@@ -51,53 +51,10 @@ class SubscribedRepo {
   }
 }
 
-/// Registry for built-in sources and subscribed remote repositories.
+/// Registry managing subscribed source repositories, catalog manifests, and user-installed sources.
 class SourceRegistry {
   static const String defaultOfficialRepoUrl =
       'https://raw.githubusercontent.com/MIKUKANO/echo-shelf-sources/main/index.min.json';
-
-  static const SourceManifest localAudioManifest = SourceManifest(
-    id: 'local-audio',
-    name: '本地音频库',
-    version: '1.0.0',
-    lang: 'zh',
-    type: 'local',
-    description: '扫描设备本机文件夹内的 MP3 / M4A / M4B / FLAC 有声书。',
-    author: 'EchoShelf',
-  );
-
-  static const List<SourceManifest> builtInRemoteFallbacks = [
-    SourceManifest(
-      id: 'librivox',
-      name: 'LibriVox 公开有声书',
-      version: '1.0.0',
-      lang: 'en',
-      type: 'api_json',
-      baseUrl: 'https://librivox.org/api/feed/audiobooks',
-      description: '由志愿者朗读的公版领域免费有声书库（LibriVox 官方公开 API）。',
-      author: 'EchoShelf',
-    ),
-    SourceManifest(
-      id: 'podcast-rss',
-      name: 'RSS 播客订阅',
-      version: '1.0.0',
-      lang: 'zh',
-      type: 'rss',
-      description: '通用标准 RSS / Podcast 2.0 音频订阅源，支持导入任意公开或个人订阅 Feed。',
-      author: 'EchoShelf',
-      auth: SourceAuthConfig(
-        mode: 'none',
-        fields: [
-          SourceAuthField(
-            key: 'feedUrl',
-            label: 'RSS 订阅地址',
-            required: true,
-            placeholder: 'https://example.com/feed.xml',
-          ),
-        ],
-      ),
-    ),
-  ];
 
   final List<SubscribedRepo> _repos = [
     const SubscribedRepo(
@@ -107,6 +64,7 @@ class SourceRegistry {
   ];
 
   final Map<String, SourceRepoIndex> _repoIndexes = {};
+  final List<SourceManifest> _installedSources = [];
   final Map<String, AudioSourceProvider> _providers = {};
 
   List<SubscribedRepo> get repos => List.unmodifiable(_repos);
@@ -114,29 +72,40 @@ class SourceRegistry {
   Map<String, SourceRepoIndex> get repoIndexes =>
       Map.unmodifiable(_repoIndexes);
 
-  List<SourceManifest> get availableSources {
-    final merged = <String, SourceManifest>{
-      localAudioManifest.id: localAudioManifest,
-    };
+  /// User-installed remote audio sources (empty by default).
+  List<SourceManifest> get installedSources =>
+      List.unmodifiable(_installedSources);
+
+  /// Catalog of available remote sources discovered from subscribed repo indexes.
+  List<SourceManifest> get catalogSources {
+    final merged = <String, SourceManifest>{};
     for (final repo in _repos) {
       if (!repo.enabled) continue;
       final index = _repoIndexes[repo.indexUrl];
-      if (index != null) {
-        for (final source in index.sources) {
-          merged[source.id] = source;
-        }
-      }
-    }
-    if (_repoIndexes.isEmpty) {
-      for (final fallback in builtInRemoteFallbacks) {
-        merged.putIfAbsent(fallback.id, () => fallback);
+      if (index == null) continue;
+      for (final source in index.sources) {
+        merged[source.id] = source;
       }
     }
     return merged.values.toList();
   }
 
-  List<AudioSourceProvider> get activeProviders =>
-      List.unmodifiable(_providers.values);
+  bool isInstalled(String sourceId) {
+    return _installedSources.any((s) => s.id == sourceId);
+  }
+
+  SourceManifest? installedManifestFor(String sourceId) {
+    for (final s in _installedSources) {
+      if (s.id == sourceId) return s;
+    }
+    return null;
+  }
+
+  bool hasUpdate(SourceManifest candidate) {
+    final current = installedManifestFor(candidate.id);
+    if (current == null) return false;
+    return current.version != candidate.version;
+  }
 
   void replaceRepos(List<SubscribedRepo> repos) {
     _repos
@@ -148,6 +117,26 @@ class SourceRegistry {
     _repoIndexes
       ..clear()
       ..addAll(indexes);
+  }
+
+  void replaceInstalledSources(List<SourceManifest> sources) {
+    _installedSources
+      ..clear()
+      ..addAll(sources);
+  }
+
+  void installSource(SourceManifest manifest) {
+    final idx = _installedSources.indexWhere((s) => s.id == manifest.id);
+    if (idx >= 0) {
+      _installedSources[idx] = manifest;
+    } else {
+      _installedSources.add(manifest);
+    }
+  }
+
+  void uninstallSource(String sourceId) {
+    _installedSources.removeWhere((s) => s.id == sourceId);
+    _providers.remove(sourceId);
   }
 
   void updateRepoIndex(String indexUrl, SourceRepoIndex index) {

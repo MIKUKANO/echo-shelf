@@ -1,4 +1,4 @@
-/// Immutable audiobook metadata model shared across local and remote sources.
+/// Immutable audiobook metadata model shared across built-in local library and remote sources.
 class Audiobook {
   const Audiobook({
     required this.id,
@@ -10,6 +10,8 @@ class Audiobook {
     this.description = '',
     this.tags = const [],
     this.totalChapters = 0,
+    this.defaultSkipIntroSec = 0,
+    this.defaultSkipOutroSec = 0,
   });
 
   final String id;
@@ -21,6 +23,8 @@ class Audiobook {
   final String description;
   final List<String> tags;
   final int totalChapters;
+  final int defaultSkipIntroSec;
+  final int defaultSkipOutroSec;
 
   factory Audiobook.fromJson(Map<String, dynamic> json) {
     final rawTags = json['tags'];
@@ -34,6 +38,10 @@ class Audiobook {
       description: (json['description'] ?? '').toString(),
       tags: rawTags is List ? rawTags.map((e) => e.toString()).toList() : const [],
       totalChapters: (json['totalChapters'] as num?)?.toInt() ?? 0,
+      defaultSkipIntroSec:
+          (json['defaultSkipIntroSec'] as num?)?.toInt() ?? 0,
+      defaultSkipOutroSec:
+          (json['defaultSkipOutroSec'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -48,6 +56,8 @@ class Audiobook {
       'description': description,
       'tags': tags,
       'totalChapters': totalChapters,
+      if (defaultSkipIntroSec > 0) 'defaultSkipIntroSec': defaultSkipIntroSec,
+      if (defaultSkipOutroSec > 0) 'defaultSkipOutroSec': defaultSkipOutroSec,
     };
   }
 }
