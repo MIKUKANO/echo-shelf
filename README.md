@@ -19,8 +19,8 @@
 ## 开发路线
 
 1. **Step 1（已完成）**：双仓库初始化、模块化工程骨架、源协议规范、GitHub Actions 自动构建 Android APK。
-2. **Step 2（当前）**：真实订阅仓库网络拉取、源配置弹窗、LibriVox / RSS / 本地音频目录解析、书架与书籍详情页。
-3. **Step 3**：基于 `just_audio` + `audio_service` 实现后台播放、锁屏控制、倍速、跳过片头片尾与定时关闭。
+2. **Step 2（已完成）**：真实订阅仓库网络拉取、源配置弹窗、LibriVox / RSS / 本地音频目录解析、书架与书籍详情页。
+3. **Step 3（当前）**：基于 `just_audio` + `audio_service` 实现后台播放、锁屏控制、沉浸式全屏播放器、倍速、跳过片头片尾与断点记忆。
 4. **Step 4**：SQLite 进度与章节缓存管理、WebDAV 接入与跨设备备份同步。
 
 ## GitHub Actions 自动构建
@@ -29,4 +29,4 @@
 
 ## 致谢
 
-- 界面质感与玻璃 Dock 交互灵感参考自原作者开源项目：[mikufoxxx/Wenku8_Flutter](https://github.com/mikufoxxx/Wenku8_Flutter)
+- 感谢作者 [mikufoxxx](https://github.com/mikufoxxx) 的开源项目 [Wenku8_Flutter](https://github.com/mikufoxxx/Wenku8_Flutter)（基于 [MewX/light-novel-library_Wenku8_Android](https://github.com/MewX/light-novel-library_Wenku8_Android)），本项目的磨砂玻璃交互与排版风格深受启发。

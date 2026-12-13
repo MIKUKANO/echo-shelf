@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import '../../app/app_controller.dart';
 import '../../core/models/audiobook.dart';
 import '../../core/models/chapter.dart';
+import '../../core/player/duration_formatter.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/book_cover_card.dart';
+import '../player/full_player_page.dart';
 
-/// Audiobook detail page displaying metadata, bookshelf toggle, and chapters.
+/// Audiobook detail page displaying metadata, bookshelf toggle, resume prompt, and chapters.
 class BookDetailPage extends StatefulWidget {
   const BookDetailPage({
     super.key,
@@ -61,19 +63,18 @@ class _BookDetailPageState extends State<BookDetailPage> {
     }
   }
 
-  String _formatDuration(int durationMs) {
-    if (durationMs <= 0) return '';
-    final totalSeconds = durationMs ~/ 1000;
-    final hours = totalSeconds ~/ 3600;
-    final minutes = (totalSeconds % 3600) ~/ 60;
-    final seconds = totalSeconds % 60;
-    if (hours > 0) {
-      return '${hours.toString().padLeft(2, '0')}:'
-          '${minutes.toString().padLeft(2, '0')}:'
-          '${seconds.toString().padLeft(2, '0')}';
-    }
-    return '${minutes.toString().padLeft(2, '0')}:'
-        '${seconds.toString().padLeft(2, '0')}';
+  Future<void> _startPlayback({int? startIndex}) async {
+    await widget.controller.playBook(
+      _book,
+      _chapters,
+      startIndex: startIndex,
+    );
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => FullPlayerPage(controller: widget.controller),
+      ),
+    );
   }
 
   @override
@@ -85,7 +86,17 @@ class _BookDetailPageState extends State<BookDetailPage> {
       builder: (context, _) {
         final inShelf =
             widget.controller.isInBookshelf(_book.id, _book.sourceId);
-        final activeChapter = widget.controller.currentChapter;
+        final activeBook = widget.controller.player.currentBook;
+        final activeChapter = widget.controller.player.currentChapter;
+        final savedProgress = widget.controller.getSavedProgress(_book);
+
+        final savedIndex = savedProgress == null
+            ? -1
+            : _chapters.indexWhere((c) => c.id == savedProgress.chapterId);
+        final primaryPlayLabel = savedIndex >= 0 && savedProgress != null
+            ? '继续播放 · 第${savedIndex + 1}章 '
+                '${formatPlaybackDuration(Duration(milliseconds: savedProgress.positionMs))}'
+            : '从首章播放';
 
         return Scaffold(
           appBar: AppBar(
@@ -155,26 +166,39 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                     ],
                                   ),
                                   const SizedBox(height: 12),
-                                  FilledButton.tonalIcon(
-                                    onPressed: () async {
-                                      final added = await widget.controller
-                                          .toggleBookshelf(_book);
-                                      if (!context.mounted) return;
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            added ? '已加入书架' : '已从书架移除',
-                                          ),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      if (_chapters.isNotEmpty)
+                                        FilledButton.icon(
+                                          onPressed: () => _startPlayback(),
+                                          icon: const Icon(
+                                              Icons.play_arrow_rounded),
+                                          label: Text(primaryPlayLabel),
                                         ),
-                                      );
-                                    },
-                                    icon: Icon(
-                                      inShelf
-                                          ? Icons.bookmark_added_rounded
-                                          : Icons.bookmark_add_outlined,
-                                    ),
-                                    label: Text(inShelf ? '已在书架' : '加入书架'),
+                                      FilledButton.tonalIcon(
+                                        onPressed: () async {
+                                          final added = await widget.controller
+                                              .toggleBookshelf(_book);
+                                          if (!context.mounted) return;
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                added ? '已加入书架' : '已从书架移除',
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                        icon: Icon(
+                                          inShelf
+                                              ? Icons.bookmark_added_rounded
+                                              : Icons.bookmark_add_outlined,
+                                        ),
+                                        label: Text(inShelf ? '已在书架' : '加入书架'),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
@@ -191,30 +215,9 @@ class _BookDetailPageState extends State<BookDetailPage> {
                           ),
                         ],
                         const SizedBox(height: 20),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              '章节目录 (${_chapters.length})',
-                              style: AppTypography.sectionTitle(context),
-                            ),
-                            if (_chapters.isNotEmpty)
-                              TextButton.icon(
-                                onPressed: () {
-                                  widget.controller
-                                      .selectChapter(_book, _chapters.first);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        '已选中「${_chapters.first.title}」（Step 3 将接入后台音频播放）',
-                                      ),
-                                    ),
-                                  );
-                                },
-                                icon: const Icon(Icons.play_arrow_rounded),
-                                label: const Text('从首章试听'),
-                              ),
-                          ],
+                        Text(
+                          '章节目录 (${_chapters.length})',
+                          style: AppTypography.sectionTitle(context),
                         ),
                       ],
                     ),
@@ -270,9 +273,14 @@ class _BookDetailPageState extends State<BookDetailPage> {
                       ),
                       itemBuilder: (context, index) {
                         final chapter = _chapters[index];
-                        final isSelected = activeChapter?.id == chapter.id &&
-                            activeChapter?.bookId == chapter.bookId;
-                        final durationLabel = _formatDuration(chapter.durationMs);
+                        final isSelected = activeBook?.id == _book.id &&
+                            activeBook?.sourceId == _book.sourceId &&
+                            activeChapter?.id == chapter.id;
+                        final durationLabel = chapter.durationMs > 0
+                            ? formatPlaybackDuration(
+                                Duration(milliseconds: chapter.durationMs),
+                              )
+                            : '';
 
                         return ListTile(
                           contentPadding:
@@ -310,16 +318,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                   style: AppTypography.caption(context),
                                 )
                               : null,
-                          onTap: () {
-                            widget.controller.selectChapter(_book, chapter);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  '已选中「${chapter.title}」（Step 3 将接入后台音频播放）',
-                                ),
-                              ),
-                            );
-                          },
+                          onTap: () => _startPlayback(startIndex: index),
                         );
                       },
                     ),

@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/models/audiobook.dart';
+import '../core/models/book_playback_settings.dart';
 import '../core/models/chapter.dart';
+import '../core/models/playback_state.dart';
 import '../core/models/source_manifest.dart';
+import '../core/player/audio_engine.dart';
+import '../core/player/just_audio_engine.dart';
+import '../core/player/player_controller.dart';
 import '../core/source/audio_source_provider.dart';
 import '../core/source/providers/librivox_provider.dart';
 import '../core/source/providers/local_audio_provider.dart';
@@ -14,17 +18,36 @@ import '../core/source/source_repo_client.dart';
 import '../core/storage/app_preferences.dart';
 import '../core/theme/app_palette.dart';
 
-/// Central application coordinator holding persisted preferences, bookshelf, and sources.
+/// Central application coordinator holding preferences, bookshelf, sources, and playback.
 class AppController extends ChangeNotifier {
   AppController({
     http.Client? httpClient,
+    AudioEngine? audioEngine,
     this.autoSyncOnInit = true,
-  }) : _httpClient = httpClient ?? http.Client();
+  })  : _httpClient = httpClient ?? http.Client(),
+        _audioEngine = audioEngine ?? JustAudioEngine() {
+    player = PlayerController(
+      engine: _audioEngine,
+      providerLookup: providerFor,
+      loadProgress: (key) => _prefs?.loadPlaybackProgress(key),
+      saveProgress: (key, progress) async {
+        await _prefs?.savePlaybackProgress(key, progress);
+      },
+      loadBookSettings: (key) =>
+          _prefs?.loadBookSettings(key) ?? const BookPlaybackSettings(),
+      saveBookSettings: (key, settings) async {
+        await _prefs?.saveBookSettings(key, settings);
+      },
+    );
+    player.addListener(_forwardPlayerChanges);
+  }
 
   final http.Client _httpClient;
+  final AudioEngine _audioEngine;
   final bool autoSyncOnInit;
 
   final SourceRegistry registry = SourceRegistry();
+  late final PlayerController player;
 
   AppPreferences? _prefs;
   SourceCredentialStore? _credentialStore;
@@ -40,10 +63,6 @@ class AppController extends ChangeNotifier {
   List<Audiobook> _bookshelf = [];
   List<String> _localFolders = [];
 
-  Audiobook? _currentBook;
-  AudioChapter? _currentChapter;
-  bool _isPlayingPreview = false;
-
   bool get initialized => _initialized;
   bool get isSyncingRepos => _isSyncingRepos;
   String? get syncError => _syncError;
@@ -51,9 +70,10 @@ class AppController extends ChangeNotifier {
   int get accentSeed => _accentSeed;
   List<Audiobook> get bookshelf => List.unmodifiable(_bookshelf);
   List<String> get localFolders => List.unmodifiable(_localFolders);
-  Audiobook? get currentBook => _currentBook;
-  AudioChapter? get currentChapter => _currentChapter;
-  bool get isPlayingPreview => _isPlayingPreview;
+
+  void _forwardPlayerChanges() {
+    notifyListeners();
+  }
 
   Future<void> init() async {
     if (_initialized) return;
@@ -210,16 +230,30 @@ class AppController extends ChangeNotifier {
     return requiredFields.every((f) => (creds[f.key] ?? '').trim().isNotEmpty);
   }
 
-  void selectChapter(Audiobook book, AudioChapter chapter) {
-    _currentBook = book;
-    _currentChapter = chapter;
-    _isPlayingPreview = true;
-    notifyListeners();
+  PlaybackProgress? getSavedProgress(Audiobook book) {
+    final key = PlayerController.bookKeyFor(book.sourceId, book.id);
+    return _prefs?.loadPlaybackProgress(key);
   }
 
-  void togglePreviewPlayback() {
-    if (_currentChapter == null) return;
-    _isPlayingPreview = !_isPlayingPreview;
-    notifyListeners();
+  Future<void> playBook(
+    Audiobook book,
+    List<AudioChapter> chapters, {
+    int? startIndex,
+    bool resumeSavedProgress = true,
+  }) async {
+    await _prefs?.saveLastPlayedBook(book);
+    await player.playBook(
+      book,
+      chapters,
+      startIndex: startIndex,
+      resumeSavedProgress: resumeSavedProgress,
+    );
+  }
+
+  @override
+  void dispose() {
+    player.removeListener(_forwardPlayerChanges);
+    player.dispose();
+    super.dispose();
   }
 }

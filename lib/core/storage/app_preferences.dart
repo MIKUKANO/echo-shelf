@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/audiobook.dart';
+import '../models/book_playback_settings.dart';
+import '../models/playback_state.dart';
 import '../models/source_manifest.dart';
 import '../source/audio_source_provider.dart';
 import '../source/source_registry.dart';
@@ -22,6 +24,9 @@ class AppPreferences {
   static const _repoIndexesKey = 'echo_repo_indexes_v1';
   static const _localFoldersKey = 'echo_local_folders_v1';
   static const _credPrefix = 'echo_source_cred_';
+  static const _progressPrefix = 'echo_book_progress_';
+  static const _bookSettingsPrefix = 'echo_book_settings_';
+  static const _lastBookKey = 'echo_last_played_book_v1';
 
   ThemeMode loadThemeMode() {
     final raw = _prefs.getString(_themeModeKey);
@@ -145,6 +150,68 @@ class AppPreferences {
 
   Future<void> clearSourceCredentials(String sourceId) async {
     await _prefs.remove('$_credPrefix$sourceId');
+  }
+
+  PlaybackProgress? loadPlaybackProgress(String bookKey) {
+    final raw = _prefs.getString('$_progressPrefix$bookKey');
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      return PlaybackProgress.fromJson(decoded);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> savePlaybackProgress(
+    String bookKey,
+    PlaybackProgress progress,
+  ) async {
+    await _prefs.setString(
+      '$_progressPrefix$bookKey',
+      jsonEncode(progress.toJson()),
+    );
+  }
+
+  BookPlaybackSettings loadBookSettings(String bookKey) {
+    final raw = _prefs.getString('$_bookSettingsPrefix$bookKey');
+    if (raw == null || raw.isEmpty) return const BookPlaybackSettings();
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) {
+        return const BookPlaybackSettings();
+      }
+      return BookPlaybackSettings.fromJson(decoded);
+    } catch (_) {
+      return const BookPlaybackSettings();
+    }
+  }
+
+  Future<void> saveBookSettings(
+    String bookKey,
+    BookPlaybackSettings settings,
+  ) async {
+    await _prefs.setString(
+      '$_bookSettingsPrefix$bookKey',
+      jsonEncode(settings.toJson()),
+    );
+  }
+
+  Audiobook? loadLastPlayedBook() {
+    final raw = _prefs.getString(_lastBookKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      return Audiobook.fromJson(decoded);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveLastPlayedBook(Audiobook book) async {
+    await _prefs.setString(_lastBookKey, jsonEncode(book.toJson()));
   }
 }
 

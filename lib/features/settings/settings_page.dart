@@ -163,14 +163,14 @@ class SettingsPage extends StatelessWidget {
                         ListTile(
                           leading: Icon(Icons.layers_outlined),
                           title: Text('EchoShelf · 回声书架'),
-                          subtitle: Text('v0.2.0 · 模块化有声书与播客客户端'),
+                          subtitle: Text('v0.3.0 · 模块化有声书与播客客户端'),
                         ),
                         Divider(height: 1),
                         ListTile(
                           leading: Icon(Icons.auto_awesome_outlined),
-                          title: Text('界面设计致谢'),
+                          title: Text('致谢 · Wenku8_Flutter'),
                           subtitle: Text(
-                            '磨砂玻璃交互与排版风格参考自原作者项目 mikufoxxx/Wenku8_Flutter',
+                            '感谢原作者 mikufoxxx（mikufoxxx/Wenku8_Flutter）带来的磨砂玻璃交互与排版灵感',
                           ),
                         ),
                         Divider(height: 1),
