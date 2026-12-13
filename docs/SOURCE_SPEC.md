@@ -1,6 +1,6 @@
 # EchoShelf Source Spec v1
 
-EchoShelf 采用 Mihon 风格的**订阅式音源仓库**架构，使 App 本体与具体音源定义分离维护、独立迭代。
+EchoShelf 采用**订阅式音源仓库**架构，使 App 本体与具体音源定义分离维护、独立迭代。
 
 ## 1. 仓库索引格式（`index.min.json`）
 
@@ -9,7 +9,7 @@ EchoShelf 采用 Mihon 风格的**订阅式音源仓库**架构，使 App 本体
 ```json
 {
   "schemaVersion": 1,
-  "repoName": "EchoShelf Official Sources",
+  "repoName": "EchoShelf 官方音源仓库",
   "repoUrl": "https://github.com/MIKUKANO/echo-shelf-sources",
   "sources": [
     {
@@ -52,7 +52,7 @@ EchoShelf 采用 Mihon 风格的**订阅式音源仓库**架构，使 App 本体
 
 ## 3. 源级独立鉴权配置（`auth`）
 
-为了支持需要账号权限或自定义参数的合规源（例如私人 WebDAV、自建 Audiobookshelf、带登录态的标准站点），清单可声明 `auth`：
+为了支持需要账号权限或自定义参数的合规源（例如私人 WebDAV、自建服务或自定义 RSS 地址），清单可声明 `auth`：
 
 ```json
 {
@@ -71,8 +71,8 @@ EchoShelf 采用 Mihon 风格的**订阅式音源仓库**架构，使 App 本体
 ```
 
 - `mode` 支持：`none`、`header`、`cookie`、`basic`、`web_login`。
-- `secret: true` 的字段在本地会通过 `SourceCredentialStore` 加密持久化，不会写入明文日志或导出文件。
-- 所有请求严格遵循原账号已有权限边界，不涉及 DRM 绕过或未授权访问。
+- `secret: true` 的字段在本地会通过 `SourceCredentialStore` 持久化保存，不会写入明文日志或导出文件。
+- 所有请求严格遵循原账号已有权限边界。
 
 ## 4. 本体 `AudioSourceProvider` 接口
 
@@ -82,4 +82,4 @@ EchoShelf 采用 Mihon 风格的**订阅式音源仓库**架构，使 App 本体
 - `browseLatest({page})`
 - `getDetail(bookId)`
 - `getChapters(bookId)`
-- `resolveStream(chapterId)` -> 返回带可选请求头的 `AudioStreamSource`
+- `resolveStream(chapter)` -> 返回带可选请求头的 `AudioStreamSource`

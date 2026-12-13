@@ -1,30 +1,24 @@
 import 'package:flutter/material.dart';
 
-import '../core/source/source_registry.dart';
 import '../core/theme/glass_surface.dart';
 import '../features/bookshelf/bookshelf_page.dart';
 import '../features/discover/discover_page.dart';
 import '../features/player/mini_player_bar.dart';
 import '../features/settings/settings_page.dart';
 import '../features/sources/sources_page.dart';
+import 'app_controller.dart';
 
 /// Main application shell hosting the 4 modular tabs and floating GlassDock.
 class HomeShell extends StatefulWidget {
-  const HomeShell({
-    super.key,
-    required this.themeMode,
-    required this.onThemeModeChanged,
-  });
+  const HomeShell({super.key, required this.controller});
 
-  final ThemeMode themeMode;
-  final ValueChanged<ThemeMode> onThemeModeChanged;
+  final AppController controller;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
 }
 
 class _HomeShellState extends State<HomeShell> {
-  final SourceRegistry _registry = SourceRegistry();
   int _currentIndex = 0;
 
   static const List<GlassDockItem> _dockItems = [
@@ -53,13 +47,10 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final pages = [
-      const BookshelfPage(),
-      DiscoverPage(registry: _registry),
-      SourcesPage(registry: _registry),
-      SettingsPage(
-        themeMode: widget.themeMode,
-        onThemeModeChanged: widget.onThemeModeChanged,
-      ),
+      BookshelfPage(controller: widget.controller),
+      DiscoverPage(controller: widget.controller),
+      SourcesPage(controller: widget.controller),
+      SettingsPage(controller: widget.controller),
     ];
 
     return Scaffold(
@@ -79,7 +70,7 @@ class _HomeShellState extends State<HomeShell> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const MiniPlayerBar(),
+                  MiniPlayerBar(controller: widget.controller),
                   const SizedBox(height: 10),
                   GlassDock(
                     items: _dockItems,
