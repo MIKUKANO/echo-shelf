@@ -1,7 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
+import '../../crypto/qmc2_media.dart';
 import '../../models/audiobook.dart';
 import '../../models/chapter.dart';
 import '../../models/source_manifest.dart';
@@ -23,16 +28,20 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
     required SourceManifest manifest,
     required SourceCredentialStore credentialStore,
     http.Client? httpClient,
+    Future<Directory> Function()? decryptedCacheRootResolver,
   })  : _manifest = manifest,
         _credentialStore = credentialStore,
-        _httpClient = httpClient ?? http.Client();
+        _httpClient = httpClient ?? http.Client(),
+        _decryptedCacheRootResolver = decryptedCacheRootResolver;
 
   final SourceManifest _manifest;
   final SourceCredentialStore _credentialStore;
   final http.Client _httpClient;
+  final Future<Directory> Function()? _decryptedCacheRootResolver;
 
   final Map<String, Audiobook> _bookCache = {};
   final Map<String, List<AudioChapter>> _chapterCache = {};
+  final Map<String, Future<File>> _inflightDecryptions = {};
 
   @override
   SourceManifest get manifest => _manifest;
@@ -152,11 +161,14 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
   Future<AudioStreamSource> resolveStream(AudioChapter chapter) async {
     final action = _rules.stream;
     if (action == null || action.path.isEmpty) {
-      return AudioStreamSource(url: chapter.streamUrl, headers: chapter.headers);
+      return AudioStreamSource(
+          url: chapter.streamUrl, headers: chapter.headers);
     }
 
     final creds = await _credentialStore.readCredentials(_manifest.id);
-    final qualityParam = _resolveQualityParam(creds);
+    final qualityOption = _selectedQualityOption(creds);
+    final qualityParam =
+        qualityOption?.paramValue ?? _resolveQualityParam(creds);
 
     final json = await _executeAction(
       action,
@@ -176,7 +188,17 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
       throw StateError('音频流解析响应格式异常');
     }
 
+    final decryption = _manifest.playback?.decryption;
+    final ekeyExpression =
+        action.fields['ekey'] ?? decryption?.ekeyField ?? 'ekey';
+    final ekey = extractWithFallback(dataNode, ekeyExpression);
+
     for (final rejectPath in action.rejectIfNonEmpty) {
+      if (decryption?.enabled == true &&
+          (rejectPath == ekeyExpression || rejectPath == 'ekey')) {
+        // Decryption-capable clients deliberately consume the ekey field.
+        continue;
+      }
       final val = extractByPath(dataNode, rejectPath);
       if (val != null && val.toString().trim().isNotEmpty) {
         throw StateError('该音质为受保护加密格式，当前不支持播放或下载');
@@ -189,6 +211,25 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
       throw StateError('未获取到可用音频播放地址（可能需开通对应资源权益）');
     }
 
+    final urlExtension = _extensionOfUrl(streamUrl);
+    final urlLooksEncrypted = decryption?.encryptedExtensions
+            .map((e) => e.toLowerCase().replaceFirst('.', ''))
+            .contains(urlExtension) ??
+        false;
+    final qualityNeedsDecryption = qualityOption?.requiresDecryption == true;
+    final urlHasPlainAudioExtension =
+        _plainAudioExtensions.contains(urlExtension);
+    final encrypted = ekey.isNotEmpty &&
+        (urlLooksEncrypted ||
+            (!urlHasPlainAudioExtension && qualityNeedsDecryption));
+
+    if (encrypted && (decryption == null || !decryption.enabled)) {
+      throw StateError('该音质为受保护加密格式，当前音源未启用解密');
+    }
+    if (urlLooksEncrypted && ekey.isEmpty) {
+      throw StateError('该音质为 QMC2 加密流，但接口未返回解密密钥');
+    }
+
     final playback = _manifest.playback;
     final streamHeaders = <String, String>{
       if (playback != null) ...playback.streamHeaders,
@@ -198,6 +239,17 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
       if (cookie.isNotEmpty) {
         streamHeaders[_manifest.auth.cookieHeader] = cookie;
       }
+    }
+
+    if (encrypted) {
+      final decryptedFile = await _resolveDecryptedFile(
+        chapter: chapter,
+        quality: qualityParam,
+        streamUrl: streamUrl,
+        streamHeaders: streamHeaders,
+        ekey: ekey,
+      );
+      return AudioStreamSource(url: decryptedFile.path, isLocalFile: true);
     }
 
     return AudioStreamSource(
@@ -349,24 +401,133 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
     return '';
   }
 
-  String _resolveQualityParam(Map<String, String> creds) {
+  static const Set<String> _plainAudioExtensions = {
+    'mp3',
+    'm4a',
+    'm4b',
+    'aac',
+    'ogg',
+    'oga',
+    'flac',
+    'opus',
+    'wav',
+  };
+
+  SourceQualityOption? _selectedQualityOption(Map<String, String> creds) {
     final playback = _manifest.playback;
-    if (playback == null || playback.qualities.isEmpty) {
-      return (creds['_quality'] ?? '1').trim().isEmpty
-          ? '1'
-          : creds['_quality']!.trim();
-    }
+    if (playback == null || playback.qualities.isEmpty) return null;
 
     final preferredId = (creds['_quality'] ?? playback.defaultQuality).trim();
     for (final q in playback.qualities) {
       if (q.id == preferredId || q.paramValue == preferredId) {
-        return q.paramValue;
+        return q;
       }
     }
     for (final q in playback.qualities) {
-      if (q.isDefault) return q.paramValue;
+      if (q.isDefault) return q;
+    }
+    return playback.qualities.first;
+  }
+
+  String _resolveQualityParam(Map<String, String> creds) {
+    final selected = _selectedQualityOption(creds);
+    if (selected != null) return selected.paramValue;
+    final playback = _manifest.playback;
+    if (playback == null || playback.qualities.isEmpty) {
+      final raw = (creds['_quality'] ?? '1').trim();
+      return raw.isEmpty ? '1' : raw;
     }
     return playback.qualities.first.paramValue;
+  }
+
+  String _extensionOfUrl(String url) {
+    final path = Uri.tryParse(url)?.path ?? url;
+    final extension = p.extension(path).toLowerCase();
+    if (extension.isEmpty) return '';
+    return extension.replaceFirst('.', '');
+  }
+
+  Future<File> _resolveDecryptedFile({
+    required AudioChapter chapter,
+    required String quality,
+    required String streamUrl,
+    required Map<String, String> streamHeaders,
+    required String ekey,
+  }) async {
+    final directory = await _decryptedDirectoryFor(chapter);
+    final stem = '${_safeSlug(chapter.id)}_q${_safeSlug(quality)}';
+
+    final cached = await _findDecryptedFile(directory, stem);
+    if (cached != null) return cached;
+
+    final inflightKey = '${directory.path}|$stem';
+    final pending = _inflightDecryptions[inflightKey];
+    if (pending != null) return pending;
+
+    final future = () async {
+      final media =
+          await Qmc2MediaDownloader(client: _httpClient).downloadAndDecrypt(
+        uri: Uri.parse(streamUrl),
+        headers: streamHeaders,
+        ekey: ekey,
+        outputDir: directory,
+        fileStem: stem,
+      );
+      unawaited(_pruneDecryptedDirectory(directory));
+      return media.file;
+    }();
+
+    _inflightDecryptions[inflightKey] = future;
+    try {
+      return await future;
+    } finally {
+      _inflightDecryptions.remove(inflightKey);
+    }
+  }
+
+  Future<Directory> _decryptedDirectoryFor(AudioChapter chapter) async {
+    final root = await (_decryptedCacheRootResolver ?? _defaultCacheRoot)();
+    final directory = Directory(
+      p.join(root.path, _manifest.id, _safeSlug(chapter.bookId)),
+    );
+    await directory.create(recursive: true);
+    return directory;
+  }
+
+  static Future<Directory> _defaultCacheRoot() async {
+    final temp = await getTemporaryDirectory();
+    return Directory(p.join(temp.path, 'echo_shelf_decrypted'));
+  }
+
+  Future<File?> _findDecryptedFile(Directory directory, String stem) async {
+    for (final extension in const ['.mp3', '.ogg', '.flac', '.m4a']) {
+      final file = File(p.join(directory.path, '$stem$extension'));
+      if (await file.exists() && await file.length() > 0) {
+        return file;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _pruneDecryptedDirectory(Directory directory) async {
+    final cutoff = DateTime.now().subtract(const Duration(days: 7));
+    try {
+      await for (final entity in directory.list()) {
+        if (entity is! File) continue;
+        final stat = await entity.stat();
+        if (stat.modified.isBefore(cutoff)) {
+          await entity.delete();
+        }
+      }
+    } catch (_) {
+      // Cache pruning is best-effort.
+    }
+  }
+
+  String _safeSlug(String input) {
+    final normalized = input.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    if (normalized.isEmpty) return 'item';
+    return normalized.length > 48 ? normalized.substring(0, 48) : normalized;
   }
 
   List<Audiobook> _parseBookList(
@@ -436,8 +597,9 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
     final id = readStr('id', 'id');
     final title = readStr('title', 'title');
     final sectionNum = int.tryParse(readStr('section', 'section'));
-    final durationSec = double.tryParse(readStr('durationSec', 'durationSec')) ??
-        (double.tryParse(readStr('duration', 'duration')) ?? 0);
+    final durationSec =
+        double.tryParse(readStr('durationSec', 'durationSec')) ??
+            (double.tryParse(readStr('duration', 'duration')) ?? 0);
     final payFlag =
         num.tryParse(readStr('requiresAuthWhenPositive', 'payType')) ?? 0;
 

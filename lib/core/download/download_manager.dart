@@ -260,21 +260,27 @@ class DownloadManager extends ChangeNotifier {
       }
 
       final streamSource = await provider.resolveStream(chapter);
+      final rootDir = await _cacheRootResolver();
+      final bookDir = Directory(p.join(rootDir.path, _safeSlug(bKey)));
+      if (!await bookDir.exists()) {
+        await bookDir.create(recursive: true);
+      }
+
       if (streamSource.isLocalFile) {
-        _tasks.remove(eKey);
-        if (!_disposed) notifyListeners();
+        await _copyLocalMedia(
+          book: book,
+          chapter: chapter,
+          bookKey: bKey,
+          entryKey: eKey,
+          bookDir: bookDir,
+          sourcePath: streamSource.url,
+        );
         return;
       }
 
       final uri = Uri.tryParse(streamSource.url.trim());
       if (uri == null || !uri.hasScheme) {
         throw FormatException('无效音频流地址：${streamSource.url}');
-      }
-
-      final rootDir = await _cacheRootResolver();
-      final bookDir = Directory(p.join(rootDir.path, _safeSlug(bKey)));
-      if (!await bookDir.exists()) {
-        await bookDir.create(recursive: true);
       }
 
       final ext = _inferExtension(
@@ -359,6 +365,82 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
+  /// Copies a provider-produced local audio file (for example a decrypted
+  /// QMC2 stream) into the managed offline cache and records it.
+  Future<void> _copyLocalMedia({
+    required Audiobook book,
+    required AudioChapter chapter,
+    required String bookKey,
+    required String entryKey,
+    required Directory bookDir,
+    required String sourcePath,
+  }) async {
+    final sourceFile = File(sourcePath);
+    if (!await sourceFile.exists()) {
+      throw StateError('音源返回的本地音频文件不存在：$sourcePath');
+    }
+
+    final sourceSize = await sourceFile.length();
+    final ext = _inferExtension(sourcePath);
+    final targetPath = p.join(bookDir.path, '${_safeSlug(chapter.id)}$ext');
+    final partFile = File('$targetPath.part');
+    if (await partFile.exists()) {
+      await partFile.delete();
+    }
+
+    final sink = partFile.openWrite();
+    var received = 0;
+    var lastNotify = DateTime.now();
+    try {
+      await for (final chunk in sourceFile.openRead()) {
+        sink.add(chunk);
+        received += chunk.length;
+        final now = DateTime.now();
+        if (now.difference(lastNotify) >= const Duration(milliseconds: 120)) {
+          lastNotify = now;
+          _tasks[entryKey] = _tasks[entryKey]!.copyWith(
+            status: DownloadStatus.downloading,
+            receivedBytes: received,
+            totalBytes: sourceSize,
+          );
+          if (!_disposed) notifyListeners();
+        }
+      }
+      await sink.flush();
+      await sink.close();
+    } catch (_) {
+      try {
+        await sink.close();
+      } catch (_) {
+        // Ignore double-close errors.
+      }
+      if (await partFile.exists()) {
+        await partFile.delete();
+      }
+      rethrow;
+    }
+
+    final target = File(targetPath);
+    if (await target.exists()) {
+      await target.delete();
+    }
+    await partFile.rename(targetPath);
+
+    final fileSize = await target.length();
+    _records[entryKey] = CachedChapterRecord(
+      bookKey: bookKey,
+      bookTitle: book.title,
+      chapterId: chapter.id,
+      chapterTitle: chapter.title,
+      localPath: targetPath,
+      fileSizeBytes: fileSize,
+      downloadedAt: DateTime.now(),
+    );
+    _tasks.remove(entryKey);
+    await _saveRecords(_records.values.toList());
+    if (!_disposed) notifyListeners();
+  }
+
   Future<void> deleteChapterCache(String bookKey, String chapterId) async {
     final eKey = _entryKey(bookKey, chapterId);
     final rec = _records.remove(eKey);
@@ -374,8 +456,7 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<void> deleteBookCache(String bookKey) async {
-    final targets =
-        _records.values.where((r) => r.bookKey == bookKey).toList();
+    final targets = _records.values.where((r) => r.bookKey == bookKey).toList();
     for (final rec in targets) {
       _records.remove(_entryKey(rec.bookKey, rec.chapterId));
       _tasks.remove(_entryKey(rec.bookKey, rec.chapterId));
@@ -505,8 +586,7 @@ class DownloadManager extends ChangeNotifier {
   String _safeSlug(String input) {
     final hash = input.hashCode.toUnsigned(32).toRadixString(16);
     final cleaned = input.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final clipped =
-        cleaned.length > 36 ? cleaned.substring(0, 36) : cleaned;
+    final clipped = cleaned.length > 36 ? cleaned.substring(0, 36) : cleaned;
     return '${clipped}_$hash';
   }
 
@@ -516,9 +596,8 @@ class DownloadManager extends ChangeNotifier {
     if (allowed.contains(ext)) return ext;
     final cleanFallback = (fallbackFormat ?? '').trim().toLowerCase();
     if (cleanFallback.isNotEmpty) {
-      final dotExt = cleanFallback.startsWith('.')
-          ? cleanFallback
-          : '.$cleanFallback';
+      final dotExt =
+          cleanFallback.startsWith('.') ? cleanFallback : '.$cleanFallback';
       if (allowed.contains(dotExt)) return dotExt;
     }
     return '.mp3';

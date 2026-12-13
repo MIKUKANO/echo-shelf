@@ -166,6 +166,7 @@ class SourceQualityOption {
     required this.format,
     this.bitrateKbps = 0,
     this.requiresVip = false,
+    this.requiresDecryption = false,
     this.isDefault = false,
   });
 
@@ -175,6 +176,7 @@ class SourceQualityOption {
   final String format;
   final int bitrateKbps;
   final bool requiresVip;
+  final bool requiresDecryption;
   final bool isDefault;
 
   factory SourceQualityOption.fromJson(Map<String, dynamic> json) {
@@ -185,6 +187,7 @@ class SourceQualityOption {
       format: (json['format'] ?? '').toString(),
       bitrateKbps: (json['bitrateKbps'] as num?)?.toInt() ?? 0,
       requiresVip: json['requiresVip'] == true,
+      requiresDecryption: json['requiresDecryption'] == true,
       isDefault: json['default'] == true,
     );
   }
@@ -197,7 +200,44 @@ class SourceQualityOption {
       'format': format,
       if (bitrateKbps > 0) 'bitrateKbps': bitrateKbps,
       'requiresVip': requiresVip,
+      'requiresDecryption': requiresDecryption,
       'default': isDefault,
+    };
+  }
+}
+
+/// Optional QMC2 decryption declaration for encrypted stream qualities.
+class SourceDecryptionConfig {
+  const SourceDecryptionConfig({
+    this.enabled = false,
+    this.ekeyField = 'ekey',
+    this.encryptedExtensions = const ['mgg', 'mflac', 'mmp4'],
+    this.outputFormat = 'auto',
+  });
+
+  final bool enabled;
+  final String ekeyField;
+  final List<String> encryptedExtensions;
+  final String outputFormat;
+
+  factory SourceDecryptionConfig.fromJson(Map<String, dynamic> json) {
+    final rawExtensions = json['encryptedExtensions'];
+    return SourceDecryptionConfig(
+      enabled: json['enabled'] == true,
+      ekeyField: (json['ekeyField'] ?? 'ekey').toString(),
+      encryptedExtensions: rawExtensions is List
+          ? rawExtensions.map((e) => e.toString()).toList()
+          : const ['mgg', 'mflac', 'mmp4'],
+      outputFormat: (json['outputFormat'] ?? 'auto').toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'enabled': enabled,
+      'ekeyField': ekeyField,
+      'encryptedExtensions': encryptedExtensions,
+      'outputFormat': outputFormat,
     };
   }
 }
@@ -216,6 +256,7 @@ class SourcePlaybackConfig {
     this.defaultQuality = '',
     this.qualities = const [],
     this.streamHeaders = const {},
+    this.decryption,
   });
 
   final bool supportsDownload;
@@ -229,11 +270,13 @@ class SourcePlaybackConfig {
   final String defaultQuality;
   final List<SourceQualityOption> qualities;
   final Map<String, String> streamHeaders;
+  final SourceDecryptionConfig? decryption;
 
   factory SourcePlaybackConfig.fromJson(Map<String, dynamic> json) {
     final rawHosts = json['fallbackHosts'];
     final rawQualities = json['qualities'];
     final rawStreamHeaders = json['streamHeaders'];
+    final rawDecryption = json['decryption'];
 
     return SourcePlaybackConfig(
       supportsDownload: json['supportsDownload'] != false,
@@ -256,6 +299,9 @@ class SourcePlaybackConfig {
       streamHeaders: rawStreamHeaders is Map
           ? rawStreamHeaders.map((k, v) => MapEntry(k.toString(), v.toString()))
           : const {},
+      decryption: rawDecryption is Map<String, dynamic>
+          ? SourceDecryptionConfig.fromJson(rawDecryption)
+          : null,
     );
   }
 
@@ -272,6 +318,7 @@ class SourcePlaybackConfig {
       'defaultQuality': defaultQuality,
       'qualities': qualities.map((q) => q.toJson()).toList(),
       'streamHeaders': streamHeaders,
+      if (decryption != null) 'decryption': decryption!.toJson(),
     };
   }
 }

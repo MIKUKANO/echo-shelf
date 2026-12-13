@@ -22,12 +22,22 @@
 2. **Step 2（已完成）**：真实订阅仓库网络拉取、源配置弹窗、LibriVox / RSS / 本地音频目录解析、书架与书籍详情页。
 3. **Step 3（已完成）**：基于 `just_audio` + `audio_service` 实现后台播放、锁屏控制、沉浸式全屏播放器、倍速、跳过片头片尾与断点记忆。
 4. **Step 4（已完成）**：离线章节缓存与下载队列、播放历史记录、Android 原生文件夹选择与权限引导。
-5. **Step 5（已完成）**：对齐 v1.1 声明式音源规范（通用 JSON 解析器、WebView 网页登录、多音质选择），分离内置本地音频库，默认零预装音源按需安装。
+5. **Step 5（已完成）**：对齐 v1.1/v1.2 声明式音源规范（通用 JSON 解析器、WebView 网页登录、多音质选择、QMC2 加密流本机解密），分离内置本地音频库，默认零预装音源按需安装。
 6. **Step 6（当前）**：深度应用档案与牛奶玻璃视觉设计，重构全屏播放器、播放选项与自定义缓存目录。
 
 ## GitHub Actions 自动构建
 
 每次推送至 `main` 分支或触发 `workflow_dispatch`，GitHub Actions 会自动执行静态分析、单元测试与分架构 APK 构建（可在仓库 **Actions** 页面下载 `echo-shelf-android-apk`）；推送 `v*` 标签会自动创建中文更新说明的 GitHub Release。
+
+## 懒人听书加密音质联调
+
+用真实账号 Cookie 可直接验证「接口 → ekey → 本机解密 → 标准音频」整条链路：
+
+```bash
+dart run tool/lrts_verify.dart --cookie "<m.lrts.me 的完整 Cookie>" --book <bookId> --quality 3
+```
+
+脚本会调用 `getListenPath`、按音源声明解密，输出 `.ogg` / `.flac` / `.m4a` 标准音频（存在 `ffprobe` 时自动校验）。`--section` 可指定章节序号，`--out` 可指定输出目录。
 
 ## 致谢
 

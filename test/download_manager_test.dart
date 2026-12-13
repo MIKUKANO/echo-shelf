@@ -51,6 +51,17 @@ class _StubRemoteProvider implements AudioSourceProvider {
       const [];
 }
 
+class _StubLocalProvider extends _StubRemoteProvider {
+  _StubLocalProvider(this.localPath);
+
+  final String localPath;
+
+  @override
+  Future<AudioStreamSource> resolveStream(AudioChapter chapter) async {
+    return AudioStreamSource(url: localPath, isLocalFile: true);
+  }
+}
+
 class _CaptureAudioEngine implements AudioEngine {
   final StreamController<AudioEngineSnapshot> _controller =
       StreamController<AudioEngineSnapshot>.broadcast();
@@ -235,6 +246,55 @@ void main() {
     );
     expect(exportedPath.endsWith('0007_第一章.mp3'), isTrue);
     expect(File(exportedPath).existsSync(), isTrue);
+
+    manager.dispose();
+  });
+
+  test('imports provider-produced local decrypted audio into the cache',
+      () async {
+    final tempRoot =
+        await Directory.systemTemp.createTemp('echo_shelf_local_test_');
+    addTearDown(() async {
+      if (await tempRoot.exists()) {
+        await tempRoot.delete(recursive: true);
+      }
+    });
+
+    final decryptedBytes = List<int>.generate(640, (i) => (i * 7 + 3) & 0xFF);
+    final sourceFile = File('${tempRoot.path}/chapter.ogg');
+    await sourceFile.writeAsBytes(decryptedBytes);
+
+    final provider = _StubLocalProvider(sourceFile.path);
+    const book = Audiobook(
+      id: 'book-local',
+      sourceId: 'stub-remote',
+      title: '解密导入测试',
+    );
+    const chapter = AudioChapter(
+      id: 'ch-local',
+      bookId: 'book-local',
+      title: '解密章',
+      index: 0,
+    );
+
+    var persisted = <CachedChapterRecord>[];
+    final manager = DownloadManager(
+      cacheRootResolver: () async => tempRoot,
+      providerLookup: (_) => provider,
+      loadRecords: () => persisted,
+      saveRecords: (records) async => persisted = records,
+    );
+    await manager.init();
+
+    await manager.enqueueChapter(book, chapter);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+
+    final bookKey = DownloadManager.bookKeyFor(book.sourceId, book.id);
+    expect(manager.isCached(bookKey, chapter.id), isTrue);
+    final cachedPath = manager.cachedFilePath(bookKey, chapter.id)!;
+    expect(cachedPath.endsWith('.ogg'), isTrue);
+    expect(await File(cachedPath).readAsBytes(), decryptedBytes);
+    expect(persisted, hasLength(1));
 
     manager.dispose();
   });

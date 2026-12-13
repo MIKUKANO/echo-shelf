@@ -55,3 +55,22 @@ EchoShelf 采用**订阅式音源仓库**架构，使 App 本体与具体音源�
 - `getDetail(bookId)`
 - `getChapters(bookId)`
 - `resolveStream(chapter)` -> 返回带可选请求头的 `AudioStreamSource`
+
+## 6. QMC2 加密流解密（`playback.decryption`）
+
+`api_json` 音源可在 `playback.decryption` 中声明 QMC2 解密能力：
+
+```json
+"decryption": {
+  "enabled": true,
+  "ekeyField": "ekey",
+  "encryptedExtensions": ["mgg", "mflac", "mmp4"],
+  "outputFormat": "auto"
+}
+```
+
+- `ekey` 来自 `rules.stream` 的 `dataPath` 响应；支持裸 key、EncV1 与 `QQMusic EncV2,Key:` 双层封装。
+- 音质档位可用 `requiresDecryption: true` 标记加密流；URL 扩展名命中 `encryptedExtensions` 时也会强制按加密流处理。
+- `DeclarativeApiSourceProvider.resolveStream` 在本机解密到临时缓存后返回 `AudioStreamSource(isLocalFile: true)`；`DownloadManager` 会把该文件复制进离线缓存并记录，输出扩展名按解密后的音频头自动选择 `.mp3` / `.ogg` / `.flac` / `.m4a`。
+- 流尾若带 TME 元数据尾（`musicex` 或 `QTag`）会在解密时自动剥离，只保留纯音频字节。
+- 未声明 `decryption.enabled` 的旧客户端仍按 `rules.stream.rejectIfNonEmpty: ["ekey"]` 拒绝加密流。

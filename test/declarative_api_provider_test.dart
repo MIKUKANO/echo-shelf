@@ -1,5 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:echo_shelf/core/crypto/qmc2.dart';
 import 'package:echo_shelf/core/models/chapter.dart';
 import 'package:echo_shelf/core/models/source_manifest.dart';
 import 'package:echo_shelf/core/source/audio_source_provider.dart';
@@ -33,7 +36,7 @@ class _MemoryCredStore implements SourceCredentialStore {
   }
 }
 
-SourceManifest _buildSampleDeclarativeManifest() {
+SourceManifest _buildSampleDeclarativeManifest({bool enableDecryption = true}) {
   return SourceManifest.fromJson({
     'id': 'sample-api',
     'name': '声明式测试源',
@@ -72,8 +75,21 @@ SourceManifest _buildSampleDeclarativeManifest() {
           'format': 'm4a',
           'default': true,
         },
+        {
+          'id': 'high',
+          'label': '高品质加密流',
+          'paramValue': '2',
+          'format': 'mgg',
+          'requiresDecryption': true,
+        },
       ],
       'streamHeaders': {'User-Agent': 'StreamUA'},
+      'decryption': {
+        'enabled': enableDecryption,
+        'ekeyField': 'ekey',
+        'encryptedExtensions': ['mgg', 'mflac'],
+        'outputFormat': 'auto',
+      },
     },
     'rules': {
       'responseFormat': 'json',
@@ -123,7 +139,8 @@ SourceManifest _buildSampleDeclarativeManifest() {
         },
       },
       'chapters': {
-        'path': '/getBookMenu?bookId={bookId}&pageNum={page}&pageSize={pageSize}',
+        'path':
+            '/getBookMenu?bookId={bookId}&pageNum={page}&pageSize={pageSize}',
         'requiresAuth': false,
         'pageSize': 2,
         'maxPageSize': 50,
@@ -138,7 +155,8 @@ SourceManifest _buildSampleDeclarativeManifest() {
         },
       },
       'stream': {
-        'path': '/getListenPath?id={bookId}&resId={chapterId}&section={section}&quality={quality}',
+        'path':
+            '/getListenPath?id={bookId}&resId={chapterId}&section={section}&quality={quality}',
         'requiresAuth': true,
         'dataPath': 'data',
         'fields': {
@@ -152,17 +170,48 @@ SourceManifest _buildSampleDeclarativeManifest() {
 }
 
 void main() {
-  test('DeclarativeApiSourceProvider handles latest, detail, pagination, stream, and auth',
+  test(
+      'DeclarativeApiSourceProvider handles latest, detail, pagination, stream, and auth',
       () async {
+    final tempRoot =
+        await Directory.systemTemp.createTemp('echo_shelf_qmc2_test_');
+    addTearDown(() async {
+      if (await tempRoot.exists()) {
+        await tempRoot.delete(recursive: true);
+      }
+    });
+
+    final plainBytes = Uint8List.fromList([
+      0x4F,
+      0x67,
+      0x67,
+      0x53,
+      0x00,
+      0x02,
+      0x00,
+      0x00,
+      ...List<int>.generate(504, (i) => (i * 13 + 5) & 0xFF),
+    ]);
+    final rawKey = Uint8List.fromList(
+      List<int>.generate(512, (i) => (i * 31 + 7) & 0xFF),
+    );
+    final ekey = Qmc2Key.encodeEkey(rawKey);
+    final encryptedBytes = Uint8List.fromList(plainBytes);
+    Qmc2Cipher.fromKey(Qmc2Key.fromEkey(ekey)).transformAt(0, encryptedBytes);
+
     final manifest = _buildSampleDeclarativeManifest();
     final creds = _MemoryCredStore({
       'sample-api': {'cookie': 'uid=100; token=abc'},
     });
 
     final client = MockClient((request) async {
-      expect(request.headers['User-Agent'], 'MobileTestUA');
       final path = request.url.path;
       final qp = request.url.queryParameters;
+      if (request.url.host == 'cdn.example.com') {
+        expect(request.headers['User-Agent'], 'StreamUA');
+      } else {
+        expect(request.headers['User-Agent'], 'MobileTestUA');
+      }
 
       if (path.endsWith('/getBookRank')) {
         return http.Response.bytes(
@@ -218,8 +267,20 @@ void main() {
               'status': 0,
               'sections': 3,
               'list': [
-                {'id': 'c1', 'name': '第1集', 'section': 1, 'length': 300, 'payType': 0},
-                {'id': 'c2', 'name': '第2集', 'section': 2, 'length': 320, 'payType': 1},
+                {
+                  'id': 'c1',
+                  'name': '第1集',
+                  'section': 1,
+                  'length': 300,
+                  'payType': 0
+                },
+                {
+                  'id': 'c2',
+                  'name': '第2集',
+                  'section': 2,
+                  'length': 320,
+                  'payType': 1
+                },
               ],
             })),
             200,
@@ -230,11 +291,21 @@ void main() {
             'status': 0,
             'sections': 3,
             'list': [
-              {'id': 'c3', 'name': '第3集', 'section': 3, 'length': 280, 'payType': 1},
+              {
+                'id': 'c3',
+                'name': '第3集',
+                'section': 3,
+                'length': 280,
+                'payType': 1
+              },
             ],
           })),
           200,
         );
+      }
+
+      if (path.endsWith('/a.mgg')) {
+        return http.Response.bytes(encryptedBytes, 200);
       }
 
       if (path.endsWith('/getListenPath')) {
@@ -246,7 +317,7 @@ void main() {
               'status': 0,
               'data': {
                 'path': 'https://cdn.example.com/a.mgg',
-                'ekey': 'ENCRYPTED_704_CHARS',
+                'ekey': ekey,
               },
             })),
             200,
@@ -288,6 +359,7 @@ void main() {
       manifest: manifest,
       credentialStore: creds,
       httpClient: client,
+      decryptedCacheRootResolver: () async => tempRoot,
     );
 
     final latest = await provider.browseLatest();
@@ -314,8 +386,27 @@ void main() {
     expect(stream.headers['User-Agent'], 'StreamUA');
     expect(stream.headers.containsKey('Cookie'), isFalse);
 
+    final encryptedStream = await provider.resolveStream(
+      const AudioChapter(
+        id: 'c-encrypted',
+        bookId: '9001',
+        title: '加密集',
+        index: 0,
+      ),
+    );
+    expect(encryptedStream.isLocalFile, isTrue);
+    expect(encryptedStream.url.endsWith('.ogg'), isTrue);
+    expect(await File(encryptedStream.url).readAsBytes(), plainBytes);
+
+    // A client without decryption enabled keeps the old protected-stream guard.
+    final legacyProvider = DeclarativeApiSourceProvider(
+      manifest: _buildSampleDeclarativeManifest(enableDecryption: false),
+      credentialStore: creds,
+      httpClient: client,
+      decryptedCacheRootResolver: () async => tempRoot,
+    );
     await expectLater(
-      () => provider.resolveStream(
+      () => legacyProvider.resolveStream(
         const AudioChapter(
           id: 'c-encrypted',
           bookId: '9001',
@@ -333,5 +424,77 @@ void main() {
       () => provider.search('大奉'),
       throwsA(isA<SourceAuthExpiredException>()),
     );
+  });
+
+  test(
+      'DeclarativeApiSourceProvider decrypts a selected encrypted quality even without a file extension',
+      () async {
+    final tempRoot =
+        await Directory.systemTemp.createTemp('echo_shelf_qmc2_quality_');
+    addTearDown(() async {
+      if (await tempRoot.exists()) {
+        await tempRoot.delete(recursive: true);
+      }
+    });
+
+    final plainBytes = Uint8List.fromList([
+      0x4F,
+      0x67,
+      0x67,
+      0x53,
+      0x00,
+      0x02,
+      0x00,
+      0x00,
+      ...List<int>.generate(504, (i) => (i * 11 + 9) & 0xFF),
+    ]);
+    final ekey = Qmc2Key.encodeEkey(
+      List<int>.generate(512, (i) => (i * 29 + 3) & 0xFF),
+    );
+    final encryptedBytes = Uint8List.fromList(plainBytes);
+    Qmc2Cipher.fromKey(Qmc2Key.fromEkey(ekey)).transformAt(0, encryptedBytes);
+
+    // 音质高（requiresDecryption）且 CDN 地址没有扩展名时，必须按音质声明解密。
+    final client = MockClient((request) async {
+      final path = request.url.path;
+      if (path == '/stream') {
+        return http.Response.bytes(encryptedBytes, 200);
+      }
+      if (path.endsWith('/getListenPath')) {
+        expect(request.url.queryParameters['quality'], '2');
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'status': 0,
+            'data': {
+              'path': 'https://cdn.example.com/stream?id=1',
+              'ekey': ekey,
+            },
+          })),
+          200,
+        );
+      }
+      return http.Response('Not found', 404);
+    });
+
+    final provider = DeclarativeApiSourceProvider(
+      manifest: _buildSampleDeclarativeManifest(),
+      credentialStore: _MemoryCredStore({
+        'sample-api': {'cookie': 'uid=100; token=abc', '_quality': 'high'},
+      }),
+      httpClient: client,
+      decryptedCacheRootResolver: () async => tempRoot,
+    );
+
+    final stream = await provider.resolveStream(
+      const AudioChapter(
+        id: 'c-quality',
+        bookId: '9001',
+        title: '高音质集',
+        index: 0,
+      ),
+    );
+    expect(stream.isLocalFile, isTrue);
+    expect(stream.url.endsWith('.ogg'), isTrue);
+    expect(await File(stream.url).readAsBytes(), plainBytes);
   });
 }
