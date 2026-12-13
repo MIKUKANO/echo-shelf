@@ -35,7 +35,10 @@ Future<bool> showSourceConfigSheet(
   String? authStatusMessage;
   var checkingAuth = false;
 
-  Future<void> runAuthCheck(StateSetter setModalState) async {
+  Future<void> runAuthCheck(
+    BuildContext modalContext,
+    StateSetter setModalState,
+  ) async {
     if (manifest.auth.checkEndpoint.isEmpty) return;
     setModalState(() {
       checkingAuth = true;
@@ -43,14 +46,14 @@ Future<bool> showSourceConfigSheet(
     });
     try {
       final info = await controller.checkSourceAuth(manifest);
-      if (!sheetContext.mounted) return;
+      if (!modalContext.mounted) return;
       setModalState(() {
         userInfo = info;
         authStatusMessage = info.isEmpty ? '登录态有效' : null;
         checkingAuth = false;
       });
     } catch (err) {
-      if (!sheetContext.mounted) return;
+      if (!modalContext.mounted) return;
       setModalState(() {
         userInfo = null;
         authStatusMessage = '校验未通过：$err';
@@ -114,7 +117,7 @@ Future<bool> showSourceConfigSheet(
                               for (final entry in controllers.entries) {
                                 entry.value.text = updated[entry.key] ?? '';
                               }
-                              await runAuthCheck(setModalState);
+                              await runAuthCheck(context, setModalState);
                             }
                           },
                           icon: const Icon(Icons.login_rounded),
@@ -124,7 +127,7 @@ Future<bool> showSourceConfigSheet(
                           OutlinedButton.icon(
                             onPressed: checkingAuth
                                 ? null
-                                : () => runAuthCheck(setModalState),
+                                : () => runAuthCheck(context, setModalState),
                             icon: const Icon(Icons.verified_user_outlined),
                             label: Text(checkingAuth ? '检测中…' : '检测登录态'),
                           ),
