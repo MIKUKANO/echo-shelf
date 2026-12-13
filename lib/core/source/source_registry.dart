@@ -21,7 +21,7 @@ class SourceRegistry {
 
   final List<SubscribedRepo> _repos = [
     const SubscribedRepo(
-      name: 'EchoShelf Official Sources',
+      name: 'EchoShelf 官方音源仓库',
       indexUrl: defaultOfficialRepoUrl,
     ),
   ];

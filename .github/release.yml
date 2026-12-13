@@ -1,0 +1,22 @@
+changelog:
+  categories:
+    - title: ✨ 新功能
+      labels:
+        - enhancement
+        - feat
+    - title: 🐛 问题修复
+      labels:
+        - bug
+        - fix
+    - title: 🎨 界面与体验
+      labels:
+        - ui
+        - design
+    - title: 🔧 构建与维护
+      labels:
+        - ci
+        - chore
+        - docs
+    - title: 📦 其他变更
+      labels:
+        - '*'

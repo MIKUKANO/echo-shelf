@@ -19,7 +19,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(stack().index, 2);
     expect(find.text('音源订阅'), findsOneWidget);
-    expect(find.text('EchoShelf Official Sources'), findsOneWidget);
+    expect(find.text('EchoShelf 官方音源仓库'), findsOneWidget);
 
     await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
