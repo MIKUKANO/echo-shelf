@@ -280,26 +280,28 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final highlightedIndex = _dragPreviewIndex ?? widget.currentIndex;
 
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 336),
-      child: GlassSurface(
-        borderRadius: const BorderRadius.all(
-          Radius.circular(ArchiveDesign.dockRadius),
-        ),
-        padding: const EdgeInsets.all(_dockPadding),
-        child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onHorizontalDragStart: _handleDragStart,
-          onHorizontalDragUpdate: _handleDragUpdate,
-          onHorizontalDragEnd: _handleDragEnd,
-          onHorizontalDragCancel: () => _handleDragEnd(),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              _segmentWidth = constraints.maxWidth / widget.items.length;
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.15,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 336),
+        child: GlassSurface(
+          borderRadius: const BorderRadius.all(
+            Radius.circular(ArchiveDesign.dockRadius),
+          ),
+          padding: const EdgeInsets.all(_dockPadding),
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onHorizontalDragStart: _handleDragStart,
+            onHorizontalDragUpdate: _handleDragUpdate,
+            onHorizontalDragEnd: _handleDragEnd,
+            onHorizontalDragCancel: () => _handleDragEnd(),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                _segmentWidth = constraints.maxWidth / widget.items.length;
 
-              return SizedBox(
-                height: 46,
-                child: Stack(
+                return SizedBox(
+                  height: 52,
+                  child: Stack(
                   clipBehavior: Clip.none,
                   children: [
                     AnimatedBuilder(
@@ -452,6 +454,7 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
           ),
         ),
       ),
+    ),
     );
   }
 }

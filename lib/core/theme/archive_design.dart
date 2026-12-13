@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 
 /// Archive and milky-glass visual vocabulary inspired by mikufoxxx/Wenku8_Flutter.
@@ -35,6 +33,10 @@ abstract final class ArchiveDesign {
     return Theme.of(context).brightness == Brightness.dark
         ? darkSurface
         : surface;
+  }
+
+  static Color appBarBackground(BuildContext context) {
+    return Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.94);
   }
 
   static Color borderColor(BuildContext context) {
@@ -249,7 +251,7 @@ class ArchivePanel extends StatelessWidget {
   }
 }
 
-/// Progressive Gaussian blur and soft backdrop feathering beneath floating glass overlays.
+/// Smooth multi-stop edge feathering beneath floating glass overlays without stacked blur seams.
 class ProgressiveEdgeBlur extends StatelessWidget {
   const ProgressiveEdgeBlur({
     super.key,
@@ -265,49 +267,25 @@ class ProgressiveEdgeBlur extends StatelessWidget {
     final bg = Theme.of(context).scaffoldBackgroundColor;
     final begin = fromBottom ? Alignment.bottomCenter : Alignment.topCenter;
     final end = fromBottom ? Alignment.topCenter : Alignment.bottomCenter;
-    const sigmas = [9.0, 5.2, 2.4];
 
     return IgnorePointer(
       child: SizedBox(
         height: height,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            for (var i = 0; i < sigmas.length; i++)
-              Align(
-                alignment: fromBottom
-                    ? Alignment.bottomCenter
-                    : Alignment.topCenter,
-                child: FractionallySizedBox(
-                  heightFactor: 1.0 - (i * 0.24),
-                  widthFactor: 1.0,
-                  child: ClipRect(
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(
-                        sigmaX: sigmas[i],
-                        sigmaY: sigmas[i],
-                      ),
-                      child: const SizedBox.expand(),
-                    ),
-                  ),
-                ),
-              ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: begin,
-                  end: end,
-                  colors: [
-                    bg.withValues(alpha: 0.94),
-                    bg.withValues(alpha: 0.62),
-                    bg.withValues(alpha: 0.18),
-                    bg.withValues(alpha: 0.0),
-                  ],
-                  stops: const [0.0, 0.42, 0.74, 1.0],
-                ),
-              ),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: begin,
+              end: end,
+              colors: [
+                bg.withValues(alpha: 0.96),
+                bg.withValues(alpha: 0.80),
+                bg.withValues(alpha: 0.45),
+                bg.withValues(alpha: 0.14),
+                bg.withValues(alpha: 0.0),
+              ],
+              stops: const [0.0, 0.30, 0.56, 0.80, 1.0],
             ),
-          ],
+          ),
         ),
       ),
     );

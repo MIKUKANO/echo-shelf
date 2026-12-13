@@ -6,6 +6,7 @@ import 'package:echo_shelf/app/app_controller.dart';
 import 'package:echo_shelf/app/echo_shelf_app.dart';
 import 'package:echo_shelf/core/models/audiobook.dart';
 import 'package:echo_shelf/core/models/chapter.dart';
+import 'package:echo_shelf/core/models/source_manifest.dart';
 import 'package:echo_shelf/core/player/audio_engine.dart';
 import 'package:echo_shelf/core/source/audio_source_provider.dart';
 import 'package:echo_shelf/core/theme/archive_wave_shelf.dart';
@@ -15,6 +16,7 @@ import 'package:echo_shelf/features/downloads/downloads_page.dart';
 import 'package:echo_shelf/features/history/history_page.dart';
 import 'package:echo_shelf/features/player/full_player_page.dart';
 import 'package:echo_shelf/features/settings/settings_page.dart';
+import 'package:echo_shelf/features/sources/source_config_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -339,5 +341,145 @@ void main() {
     expect(find.text('发现新版本'), findsOneWidget);
     expect(find.text('下载安装包'), findsOneWidget);
     expect(find.textContaining('新增 3D 波浪书架性能调优'), findsOneWidget);
+  });
+
+  testWidgets(
+      'config sheet offers multi-mode login, normalized quality tiers, and handles large text scale',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final tempCacheDir =
+        Directory.systemTemp.createTempSync('echo_shelf_config_ui_');
+    addTearDown(() {
+      if (tempCacheDir.existsSync()) {
+        tempCacheDir.deleteSync(recursive: true);
+      }
+    });
+
+    final client = MockClient((_) async => http.Response('{}', 200));
+    final controller = AppController(
+      httpClient: client,
+      audioEngine: _TestAudioEngine(),
+      cacheRootResolver: () async => tempCacheDir,
+      autoSyncOnInit: false,
+    );
+    addTearDown(controller.dispose);
+    await controller.init();
+
+    const manifest = SourceManifest(
+      id: 'lrts',
+      name: '懒人听书',
+      version: '1.2.0',
+      lang: 'zh',
+      type: 'api_json',
+      baseUrl: 'https://m.lrts.me/ajax',
+      description: '测试音源描述',
+      auth: SourceAuthConfig(
+        mode: 'web_login',
+        loginUrl: 'https://m.lrts.me/login',
+        checkEndpoint: '/getUserInfo',
+        methods: ['qq', 'phone_sms', 'password'],
+        fields: [
+          SourceAuthField(
+            key: 'cookie',
+            label: '登录 Cookie',
+            secret: true,
+            required: true,
+          ),
+        ],
+      ),
+      playback: SourcePlaybackConfig(
+        mediaFormat: 'm4a',
+        defaultQuality: 'standard',
+        qualities: [
+          SourceQualityOption(
+            id: 'standard',
+            label: '标准音质 (48kbps M4A · 无加密直链)',
+            paramValue: '1',
+            format: 'm4a',
+            bitrateKbps: 48,
+            requiresVip: false,
+            isDefault: true,
+          ),
+          SourceQualityOption(
+            id: 'high',
+            label: '高品质 (≈128kbps · QMC2 加密流，解密后为标准格式)',
+            paramValue: '2',
+            format: 'mgg',
+            bitrateKbps: 128,
+            requiresVip: true,
+            requiresDecryption: true,
+          ),
+          SourceQualityOption(
+            id: 'super',
+            label: '超高品质 (≈320kbps · QMC2 加密流，解密后为标准格式)',
+            paramValue: '3',
+            format: 'mgg',
+            bitrateKbps: 320,
+            requiresVip: true,
+            requiresDecryption: true,
+          ),
+        ],
+      ),
+    );
+
+    await controller.installSource(manifest);
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(1.3)),
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Center(
+                child: ElevatedButton(
+                  onPressed: () =>
+                      showSourceConfigSheet(ctx, controller, manifest),
+                  child: const Text('打开配置'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('打开配置'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('App 内登录'), findsOneWidget);
+    expect(find.text('剪贴板导入'), findsOneWidget);
+    expect(find.text('手动凭据'), findsOneWidget);
+    expect(find.text('App 内直接登录'), findsOneWidget);
+    expect(find.text('桌面扫码视图'), findsOneWidget);
+
+    expect(find.text('低'), findsOneWidget);
+    expect(find.text('中'), findsOneWidget);
+    expect(find.text('高'), findsOneWidget);
+    expect(find.text('M4A'), findsOneWidget);
+    expect(find.text('OGG'), findsNWidgets(2));
+    expect(find.textContaining('QMC2 加密流'), findsNothing);
+
+    await tester.ensureVisible(find.text('中'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('中'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('保存配置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存配置'));
+    await tester.pumpAndSettle();
+
+    expect(controller.selectedSourceQuality(manifest), 'high');
+
+    // Verify main app shell also renders cleanly under 1.3x text scale.
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(1.3)),
+        child: EchoShelfApp(controller: controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('回声书架'), findsOneWidget);
   });
 }

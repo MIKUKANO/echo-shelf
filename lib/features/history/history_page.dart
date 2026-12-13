@@ -1,12 +1,15 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/app_controller.dart';
 import '../../core/player/duration_formatter.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/archive_design.dart';
 import '../../core/theme/book_cover_card.dart';
+import '../../core/theme/glass_controls.dart';
 import '../book_detail/book_detail_page.dart';
 
-/// Recent playback history page allowing quick resume or entry cleanup.
+/// Recent playback history page styled with ArchivePanel and tactile jelly tiles.
 class HistoryPage extends StatelessWidget {
   const HistoryPage({super.key, required this.controller});
 
@@ -47,8 +50,6 @@ class HistoryPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
@@ -56,14 +57,21 @@ class HistoryPage extends StatelessWidget {
 
         return Scaffold(
           appBar: AppBar(
-            title: const Text('播放历史记录'),
+            backgroundColor: ArchiveDesign.appBarBackground(context),
+            surfaceTintColor: Colors.transparent,
+            title: const ArchiveMasthead(
+              title: '播放历史记录',
+              code: 'ARCHIVE · HISTORY',
+            ),
             actions: [
-              if (entries.isNotEmpty)
-                IconButton(
+              if (entries.isNotEmpty) ...[
+                GlassIconChip(
                   tooltip: '清空历史',
-                  onPressed: () => _confirmClear(context),
-                  icon: const Icon(Icons.delete_sweep_outlined),
+                  icon: CupertinoIcons.trash,
+                  onTap: () => _confirmClear(context),
                 ),
+                const SizedBox(width: 14),
+              ],
             ],
           ),
           body: entries.isEmpty
@@ -86,47 +94,9 @@ class HistoryPage extends StatelessWidget {
                       Duration(milliseconds: entry.positionMs),
                     );
 
-                    return Card(
-                      elevation: 0,
-                      margin: const EdgeInsets.only(bottom: 10),
-                      shape: RoundedRectangleBorder(
-                        borderRadius:
-                            const BorderRadius.all(Radius.circular(16)),
-                        side: BorderSide(
-                          color: colorScheme.onSurface.withValues(alpha: 0.08),
-                        ),
-                      ),
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.all(12),
-                        leading: SizedBox(
-                          width: 48,
-                          height: 64,
-                          child: BookCoverImage(
-                            book: entry.book,
-                            borderRadius:
-                                const BorderRadius.all(Radius.circular(8)),
-                          ),
-                        ),
-                        title: Text(
-                          entry.book.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text(
-                          '第${entry.chapterIndex + 1}章 · ${entry.chapterTitle}\n'
-                          '听到 $posText · ${_formatDateTime(entry.playedAt)}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTypography.caption(context),
-                        ),
-                        isThreeLine: true,
-                        trailing: IconButton(
-                          tooltip: '移除记录',
-                          onPressed: () =>
-                              controller.removeHistory(entry.bookKey),
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                        ),
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: JellyTapSurface(
                         onTap: () {
                           Navigator.of(context).push(
                             MaterialPageRoute<void>(
@@ -137,6 +107,56 @@ class HistoryPage extends StatelessWidget {
                             ),
                           );
                         },
+                        child: ArchivePanel(
+                          padding: const EdgeInsets.all(12),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 48,
+                                height: 64,
+                                child: BookCoverImage(book: entry.book),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      entry.book.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '第${entry.chapterIndex + 1}章 · ${entry.chapterTitle}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTypography.caption(context),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '听到 $posText · ${_formatDateTime(entry.playedAt)}',
+                                      style: ArchiveDesign.codeStyle(context),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: '移除记录',
+                                onPressed: () =>
+                                    controller.removeHistory(entry.bookKey),
+                                icon: const Icon(
+                                  CupertinoIcons.xmark,
+                                  size: 17,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     );
                   },

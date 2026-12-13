@@ -336,6 +336,52 @@ class AppController extends ChangeNotifier {
     return const {};
   }
 
+  /// Validates candidate credentials in memory without mutating persisted settings.
+  Future<Map<String, String>> verifySourceCredentials(
+    SourceManifest manifest,
+    Map<String, String> candidateCreds,
+  ) async {
+    if (manifest.type != 'api_json' || manifest.rules == null) {
+      return const {};
+    }
+    final tempStore = _InMemoryCredentialStore(candidateCreds);
+    final tempProvider = DeclarativeApiSourceProvider(
+      manifest: manifest,
+      credentialStore: tempStore,
+      httpClient: _httpClient,
+    );
+    return tempProvider.checkAuth();
+  }
+
+  String selectedSourceQuality(SourceManifest manifest) {
+    final saved = (_prefs?.readSourceCredentials(manifest.id)['_quality'] ?? '')
+        .trim();
+    if (saved.isNotEmpty) return saved;
+    final def = (manifest.playback?.defaultQuality ?? '').trim();
+    if (def.isNotEmpty) return def;
+    final qualities = manifest.playback?.qualities ?? const [];
+    return qualities.isNotEmpty ? qualities.first.id : '';
+  }
+
+  Future<void> setSourceQuality(
+    SourceManifest manifest,
+    String qualityId,
+  ) async {
+    final existing = await readSourceConfig(manifest.id);
+    await saveSourceConfig(
+      manifest.id,
+      {
+        ...existing,
+        '_quality': qualityId.trim(),
+      },
+    );
+    if (player.hasActiveBook &&
+        player.currentBook?.sourceId == manifest.id &&
+        !player.isPlayingFromCache) {
+      await player.reloadCurrentChapter(keepPosition: true);
+    }
+  }
+
   Future<void> logoutSource(SourceManifest manifest) async {
     final provider = providerFor(manifest.id);
     if (provider is DeclarativeApiSourceProvider) {
@@ -599,5 +645,29 @@ class AppController extends ChangeNotifier {
     player.removeListener(_forwardChildChanges);
     player.dispose();
     super.dispose();
+  }
+}
+
+class _InMemoryCredentialStore implements SourceCredentialStore {
+  _InMemoryCredentialStore(Map<String, String> initial)
+      : _values = Map<String, String>.from(initial);
+
+  final Map<String, String> _values;
+
+  @override
+  Future<void> clearCredentials(String sourceId) async => _values.clear();
+
+  @override
+  Future<Map<String, String>> readCredentials(String sourceId) async =>
+      Map<String, String>.from(_values);
+
+  @override
+  Future<void> writeCredentials(
+    String sourceId,
+    Map<String, String> values,
+  ) async {
+    _values
+      ..clear()
+      ..addAll(values);
   }
 }

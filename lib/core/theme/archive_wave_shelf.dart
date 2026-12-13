@@ -110,107 +110,98 @@ class _ArchiveWaveShelfState extends State<ArchiveWaveShelf> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        SizedBox(
-          height: 214,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              final centerX = width / 2.0;
+        ClipRect(
+          child: SizedBox(
+            height: 226,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final width = constraints.maxWidth;
+                final centerX = width / 2.0;
 
-              return Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  // Subtle archival shelf ledge behind the extracted volumes.
-                  Positioned(
-                    left: 18,
-                    right: 18,
-                    bottom: 22,
-                    child: Container(
-                      height: 10,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            ArchiveDesign.borderColor(context)
-                                .withValues(alpha: 0.45),
-                            Colors.transparent,
-                          ],
-                        ),
-                        border: Border(
-                          top: BorderSide(
-                            color: ArchiveDesign.borderColor(context),
-                            width: 0.9,
+                return Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    // Subtle archival shelf ledge behind the extracted volumes.
+                    Positioned(
+                      left: 18,
+                      right: 18,
+                      bottom: 20,
+                      child: Container(
+                        height: 10,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              ArchiveDesign.borderColor(context)
+                                  .withValues(alpha: 0.45),
+                              Colors.transparent,
+                            ],
+                          ),
+                          border: Border(
+                            top: BorderSide(
+                              color: ArchiveDesign.borderColor(context),
+                              width: 0.9,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  // Wave deck rendered in back-to-front order by distance to focus.
-                  AnimatedBuilder(
-                    animation: _scrollController,
-                    builder: (context, _) {
-                      final offset = _scrollController.hasClients
-                          ? _scrollController.offset
-                          : _scrollOffset;
-                      final centerFloat = offset / _itemStride;
+                    // Wave deck rendered in back-to-front order by distance to focus.
+                    AnimatedBuilder(
+                      animation: _scrollController,
+                      builder: (context, _) {
+                        final offset = _scrollController.hasClients
+                            ? _scrollController.offset
+                            : _scrollOffset;
+                        final centerFloat = offset / _itemStride;
 
-                      final visible = <({int index, double dist})>[];
-                      for (var i = 0; i < widget.books.length; i++) {
-                        final dist = i - centerFloat;
-                        if (dist.abs() <= 6.5) {
-                          visible.add((index: i, dist: dist));
+                        final visible = <({int index, double dist})>[];
+                        for (var i = 0; i < widget.books.length; i++) {
+                          final dist = i - centerFloat;
+                          if (dist.abs() <= 6.5) {
+                            visible.add((index: i, dist: dist));
+                          }
                         }
-                      }
-                      visible.sort(
-                        (a, b) => b.dist.abs().compareTo(a.dist.abs()),
-                      );
+                        visible.sort(
+                          (a, b) => b.dist.abs().compareTo(a.dist.abs()),
+                        );
 
-                      return Stack(
-                        clipBehavior: Clip.none,
-                        children: visible.map((entry) {
-                          final index = entry.index;
-                          final dist = entry.dist;
-                          final book = widget.books[index];
-                          final weight = _extractWeight(dist);
-                          final spineCurve = (dist.clamp(-6.0, 6.0)).abs();
+                        return Stack(
+                          clipBehavior: Clip.none,
+                          children: visible.map((entry) {
+                            final index = entry.index;
+                            final dist = entry.dist;
+                            final book = widget.books[index];
+                            final weight = _extractWeight(dist);
+                            final spineCurve = (dist.clamp(-6.0, 6.0)).abs();
 
-                          final xShift = dist * 34.0 +
-                              (dist == 0 ? 0.0 : dist.sign * weight * 14.0);
-                          final xCenter = centerX + xShift;
-                          final liftY = -weight * 26.0 +
-                              (1.0 - weight) * (spineCurve * 2.2);
-                          final scale = 0.80 + 0.24 * weight;
-                          final yaw =
-                              (dist.clamp(-3.0, 3.0) * -0.18) * (1.0 - weight);
+                            final xShift = dist * 34.0 +
+                                (dist == 0 ? 0.0 : dist.sign * weight * 14.0);
+                            final xCenter = centerX + xShift;
+                            final liftY = -weight * 24.0 +
+                                (1.0 - weight) * (spineCurve * 2.2);
+                            final scale = 0.80 + 0.22 * weight;
+                            final yaw =
+                                (dist.clamp(-3.0, 3.0) * -0.18) * (1.0 - weight);
 
-                          final transform = Matrix4.identity()
-                            ..setEntry(3, 2, 0.0014)
-                            ..rotateY(yaw);
+                            final transform = Matrix4.identity()
+                              ..setEntry(3, 2, 0.0014)
+                              ..rotateY(yaw);
 
-                          final badge = widget.sourceLabel?.call(book);
+                            final badge = widget.sourceLabel?.call(book);
 
-                          return Positioned(
-                            left: xCenter - (_coverWidth / 2.0),
-                            top: 28.0 + liftY,
-                            width: _coverWidth,
-                            height: _coverHeight,
-                            child: Transform.scale(
-                              scale: scale,
-                              alignment: Alignment.bottomCenter,
-                              child: Transform(
-                                transform: transform,
-                                alignment: Alignment.center,
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () {
-                                    HapticFeedback.selectionClick();
-                                    if (dist.abs() < 0.45) {
-                                      widget.onOpen(book);
-                                    } else {
-                                      _focusBook(index);
-                                    }
-                                  },
+                            return Positioned(
+                              left: xCenter - (_coverWidth / 2.0),
+                              top: 40.0 + liftY,
+                              width: _coverWidth,
+                              height: _coverHeight,
+                              child: Transform.scale(
+                                scale: scale,
+                                alignment: Alignment.bottomCenter,
+                                child: Transform(
+                                  transform: transform,
+                                  alignment: Alignment.center,
                                   child: _WaveVolumeCard(
                                     book: book,
                                     extractWeight: weight,
@@ -220,18 +211,38 @@ class _ArchiveWaveShelfState extends State<ArchiveWaveShelf> {
                                   ),
                                 ),
                               ),
-                            ),
-                          );
-                        }).toList(),
-                      );
-                    },
-                  ),
-                  // Transparent horizontal scroll track driving fluid physics without stealing taps on center.
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      ignoring: false,
-                      child: NotificationListener<ScrollNotification>(
-                        onNotification: (_) => false,
+                            );
+                          }).toList(),
+                        );
+                      },
+                    ),
+                    // Transparent horizontal scroll track with accurate center-cover hit detection.
+                    Positioned.fill(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTapUp: (details) {
+                          if (widget.books.isEmpty) return;
+                          HapticFeedback.selectionClick();
+                          final dx = details.localPosition.dx - centerX;
+                          final activeIdx = _activeIndex.value
+                              .clamp(0, widget.books.length - 1);
+                          if (dx.abs() <= _coverWidth * 0.58) {
+                            widget.onOpen(widget.books[activeIdx]);
+                            return;
+                          }
+                          final offset = _scrollController.hasClients
+                              ? _scrollController.offset
+                              : _scrollOffset;
+                          final centerFloat = offset / _itemStride;
+                          final target = (centerFloat + dx / 36.0)
+                              .round()
+                              .clamp(0, widget.books.length - 1);
+                          if (target == activeIdx) {
+                            widget.onOpen(widget.books[activeIdx]);
+                          } else {
+                            _focusBook(target);
+                          }
+                        },
                         child: ListView.builder(
                           scrollDirection: Axis.horizontal,
                           controller: _scrollController,
@@ -245,30 +256,17 @@ class _ArchiveWaveShelfState extends State<ArchiveWaveShelf> {
                             ),
                           ),
                           itemCount: widget.books.length,
-                          itemBuilder: (context, index) {
-                            return GestureDetector(
-                              behavior: HitTestBehavior.translucent,
-                              onTap: () {
-                                HapticFeedback.selectionClick();
-                                if (_activeIndex.value == index) {
-                                  widget.onOpen(widget.books[index]);
-                                } else {
-                                  _focusBook(index);
-                                }
-                              },
-                              child: const SizedBox(
-                                width: _itemStride,
-                                height: 214,
-                              ),
-                            );
-                          },
+                          itemBuilder: (context, index) => const SizedBox(
+                            width: _itemStride,
+                            height: 226,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
-              );
-            },
+                  ],
+                );
+              },
+            ),
           ),
         ),
         const SizedBox(height: 8),
@@ -419,18 +417,16 @@ class _WaveVolumeCard extends StatelessWidget {
                     ),
                   ),
                   child: Center(
-                    child: RotatedBox(
-                      quarterTurns: 1,
-                      child: Text(
-                        book.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 8.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.6,
-                          color: Colors.white,
-                        ),
+                    child: Text(
+                      _verticalSpineTitle(book.title),
+                      textAlign: TextAlign.center,
+                      maxLines: 7,
+                      overflow: TextOverflow.clip,
+                      style: const TextStyle(
+                        fontSize: 8.5,
+                        height: 1.08,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
                       ),
                     ),
                   ),
@@ -545,4 +541,11 @@ class _ShelfLineArtPainter extends CustomPainter {
   bool shouldRepaint(covariant _ShelfLineArtPainter oldDelegate) {
     return oldDelegate.accent != accent || oldDelegate.ink != ink;
   }
+}
+
+String _verticalSpineTitle(String rawTitle) {
+  final compact = rawTitle.trim().replaceAll(RegExp(r'\s+'), '');
+  if (compact.isEmpty) return '';
+  final runes = compact.runes.take(6).map(String.fromCharCode).toList();
+  return runes.join('\n');
 }

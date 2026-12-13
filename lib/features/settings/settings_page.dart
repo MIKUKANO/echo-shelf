@@ -85,10 +85,13 @@ class SettingsPage extends StatelessWidget {
 
         return CustomScrollView(
           slivers: [
-            const SliverAppBar(
+            SliverAppBar(
               floating: true,
+              snap: true,
               toolbarHeight: 68,
-              title: ArchiveMasthead(
+              backgroundColor: ArchiveDesign.appBarBackground(context),
+              surfaceTintColor: Colors.transparent,
+              title: const ArchiveMasthead(
                 title: '设置与关于',
                 code: 'ARCHIVE · SETTINGS',
               ),

@@ -158,7 +158,10 @@ class _BookshelfPageState extends State<BookshelfPage> {
           slivers: [
             SliverAppBar(
               floating: true,
+              snap: true,
               toolbarHeight: 68,
+              backgroundColor: ArchiveDesign.appBarBackground(context),
+              surfaceTintColor: Colors.transparent,
               title: const ArchiveMasthead(
                 title: '回声书架',
                 code: 'ARCHIVE · BOOKSHELF',
@@ -297,15 +300,16 @@ class _BookshelfPageState extends State<BookshelfPage> {
                     child: ArchiveSectionHeader(
                       title: '全部藏书 (${books.length})',
                       code: 'ALL VOLUMES',
-                      trailing: GlassSegmentedControl<String>(
-                        selected: viewMode,
-                        onChanged: widget.controller.setBookshelfViewMode,
-                        segments: const [
-                          GlassSegment(value: 'wave', label: '波浪'),
-                          GlassSegment(value: 'grid', label: '网格'),
-                          GlassSegment(value: 'list', label: '列表'),
-                        ],
-                      ).let((widget) => SizedBox(width: 170, child: widget)),
+                      trailing: GlassPillButton(
+                        label: '$gridColumns 列',
+                        icon: CupertinoIcons.square_grid_2x2,
+                        onTap: () {
+                          final next = gridColumns == 3
+                              ? 2
+                              : (gridColumns == 2 ? 4 : 3);
+                          widget.controller.setGridColumns(next);
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -363,8 +367,4 @@ class _BookshelfPageState extends State<BookshelfPage> {
       ),
     );
   }
-}
-
-extension _WidgetWrapExt on Widget {
-  Widget let(Widget Function(Widget widget) transform) => transform(this);
 }

@@ -9,6 +9,7 @@ import '../../app/app_controller.dart';
 import '../../core/download/download_manager.dart';
 import '../../core/models/audiobook.dart';
 import '../../core/models/book_playback_settings.dart';
+import '../../core/models/quality_formatter.dart';
 import '../../core/player/duration_formatter.dart';
 import '../../core/player/player_controller.dart';
 import '../../core/theme/app_typography.dart';
@@ -382,6 +383,44 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                   children: [
                     Text('播放选项', style: AppTypography.sectionTitle(context)),
                     const SizedBox(height: 14),
+                    if (manifest != null &&
+                        manifest.playback != null &&
+                        manifest.playback!.qualities.isNotEmpty) ...[
+                      Text(
+                        '播放音质',
+                        style: AppTypography.caption(context),
+                      ),
+                      const SizedBox(height: 8),
+                      Builder(
+                        builder: (context) {
+                          final formatted = QualityDisplayFormatter.formatAll(
+                            manifest.playback!.qualities,
+                            fallbackFormat: manifest.playback!.mediaFormat,
+                          );
+                          final currentQ =
+                              widget.controller.selectedSourceQuality(manifest);
+                          return Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: formatted.map((q) {
+                              final label =
+                                  '${q.tierLabel} · ${q.formatLabel}';
+                              return GlassPillButton(
+                                label: label,
+                                selected: q.option.id == currentQ,
+                                onTap: () {
+                                  widget.controller.setSourceQuality(
+                                    manifest,
+                                    q.option.id,
+                                  );
+                                },
+                              );
+                            }).toList(),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     Text(
                       '播完当前章后行为',
                       style: AppTypography.caption(context),

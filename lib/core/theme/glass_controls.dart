@@ -143,107 +143,110 @@ class GlassSegmentedControl<T> extends StatelessWidget {
         ? colorScheme.primary.withValues(alpha: 0.24)
         : Colors.white.withValues(alpha: 0.96);
 
-    return Container(
-      height: 44,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: trackBg,
-        borderRadius: const BorderRadius.all(
-          Radius.circular(ArchiveDesign.panelRadius + 4),
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.15,
+      child: Container(
+        height: 44,
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: trackBg,
+          borderRadius: const BorderRadius.all(
+            Radius.circular(ArchiveDesign.panelRadius + 4),
+          ),
+          border: Border.all(
+            color: ArchiveDesign.borderColor(context),
+            width: 0.8,
+          ),
         ),
-        border: Border.all(
-          color: ArchiveDesign.borderColor(context),
-          width: 0.8,
-        ),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final segmentWidth = constraints.maxWidth / segments.length;
-          return Stack(
-            children: [
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOutCubic,
-                left: activeIndex * segmentWidth,
-                top: 0,
-                bottom: 0,
-                width: segmentWidth,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: pillColor,
-                    borderRadius: const BorderRadius.all(
-                      Radius.circular(ArchiveDesign.panelRadius + 2),
-                    ),
-                    border: Border.all(
-                      color: isDark
-                          ? colorScheme.primary.withValues(alpha: 0.38)
-                          : Colors.black.withValues(alpha: 0.08),
-                      width: 0.8,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black
-                            .withValues(alpha: isDark ? 0.24 : 0.06),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Row(
-                children: segments.map((segment) {
-                  final isSelected = segment.value == selected;
-                  final fg = isSelected
-                      ? colorScheme.primary
-                      : colorScheme.onSurface.withValues(alpha: 0.7);
-                  return Expanded(
-                    child: InkWell(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final segmentWidth = constraints.maxWidth / segments.length;
+            return Stack(
+              children: [
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  left: activeIndex * segmentWidth,
+                  top: 0,
+                  bottom: 0,
+                  width: segmentWidth,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: pillColor,
                       borderRadius: const BorderRadius.all(
                         Radius.circular(ArchiveDesign.panelRadius + 2),
                       ),
-                      onTap: () {
-                        if (!isSelected) {
-                          HapticFeedback.selectionClick();
-                          onChanged(segment.value);
-                        }
-                      },
-                      child: Center(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              if (segment.icon != null) ...[
-                                Icon(segment.icon, size: 15, color: fg),
-                                const SizedBox(width: 5),
-                              ],
-                              Flexible(
-                                child: Text(
-                                  segment.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: isSelected
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
-                                    color: fg,
+                      border: Border.all(
+                        color: isDark
+                            ? colorScheme.primary.withValues(alpha: 0.38)
+                            : Colors.black.withValues(alpha: 0.08),
+                        width: 0.8,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black
+                              .withValues(alpha: isDark ? 0.24 : 0.06),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Row(
+                  children: segments.map((segment) {
+                    final isSelected = segment.value == selected;
+                    final fg = isSelected
+                        ? colorScheme.primary
+                        : colorScheme.onSurface.withValues(alpha: 0.7);
+                    return Expanded(
+                      child: InkWell(
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(ArchiveDesign.panelRadius + 2),
+                        ),
+                        onTap: () {
+                          if (!isSelected) {
+                            HapticFeedback.selectionClick();
+                            onChanged(segment.value);
+                          }
+                        },
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (segment.icon != null) ...[
+                                  Icon(segment.icon, size: 15, color: fg),
+                                  const SizedBox(width: 4),
+                                ],
+                                Flexible(
+                                  child: Text(
+                                    segment.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: fg,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ],
-          );
-        },
+                    );
+                  }).toList(),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }

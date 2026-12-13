@@ -115,10 +115,13 @@ class _DiscoverPageState extends State<DiscoverPage> {
         if (sources.isEmpty) {
           return CustomScrollView(
             slivers: [
-              const SliverAppBar(
+              SliverAppBar(
                 floating: true,
+                snap: true,
                 toolbarHeight: 68,
-                title: ArchiveMasthead(
+                backgroundColor: ArchiveDesign.appBarBackground(context),
+                surfaceTintColor: Colors.transparent,
+                title: const ArchiveMasthead(
                   title: '发现',
                   code: 'ARCHIVE · DISCOVER',
                 ),
@@ -176,7 +179,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
             slivers: [
               SliverAppBar(
                 floating: true,
+                snap: true,
                 toolbarHeight: 68,
+                backgroundColor: ArchiveDesign.appBarBackground(context),
+                surfaceTintColor: Colors.transparent,
                 title: const ArchiveMasthead(
                   title: '发现',
                   code: 'ARCHIVE · DISCOVER',
@@ -245,8 +251,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           final selected = source.id == selectedManifest.id;
                           return Padding(
                             padding: const EdgeInsets.only(right: 8),
-                            child: GlassPillButton(
-                              label: source.name,
+                            child: _SourceChip(
+                              source: source,
                               selected: selected,
                               onTap: () {
                                 setState(() {
@@ -436,6 +442,85 @@ class _ConfigPromptCard extends StatelessWidget {
             onTap: onConfigure,
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SourceChip extends StatelessWidget {
+  const _SourceChip({
+    required this.source,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final SourceManifest source;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final iconUrl = source.iconUrl.trim();
+
+    return JellyTapSurface(
+      onTap: onTap,
+      borderRadius: const BorderRadius.all(Radius.circular(20)),
+      enableHaptic: true,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected
+              ? colorScheme.primary.withValues(alpha: isDark ? 0.26 : 0.14)
+              : (isDark
+                  ? ArchiveDesign.darkSurface
+                  : ArchiveDesign.milk.withValues(alpha: 0.92)),
+          borderRadius: const BorderRadius.all(Radius.circular(20)),
+          border: Border.all(
+            color: selected
+                ? colorScheme.primary.withValues(alpha: 0.45)
+                : ArchiveDesign.borderColor(context),
+            width: 0.8,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (iconUrl.isNotEmpty) ...[
+              ClipRRect(
+                borderRadius: const BorderRadius.all(Radius.circular(9)),
+                child: Image.network(
+                  iconUrl,
+                  width: 17,
+                  height: 17,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Icon(
+                    CupertinoIcons.square_stack_3d_up,
+                    size: 14,
+                    color: selected
+                        ? colorScheme.primary
+                        : colorScheme.onSurface.withValues(alpha: 0.68),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              source.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected
+                    ? colorScheme.primary
+                    : colorScheme.onSurface.withValues(alpha: 0.84),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

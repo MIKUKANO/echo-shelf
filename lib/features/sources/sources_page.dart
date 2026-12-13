@@ -86,7 +86,10 @@ class _SourcesPageState extends State<SourcesPage> {
             slivers: [
               SliverAppBar(
                 floating: true,
+                snap: true,
                 toolbarHeight: 68,
+                backgroundColor: ArchiveDesign.appBarBackground(context),
+                surfaceTintColor: Colors.transparent,
                 title: const ArchiveMasthead(
                   title: '音源管理',
                   code: 'ARCHIVE · SOURCES',
@@ -159,6 +162,7 @@ class _SourcesPageState extends State<SourcesPage> {
                         return ArchivePanel(
                           margin: const EdgeInsets.only(bottom: 10),
                           child: ListTile(
+                            leading: _SourceAvatar(iconUrl: source.iconUrl),
                             title: Text(
                               '${source.name} (${source.lang.toUpperCase()})',
                             ),
@@ -275,6 +279,7 @@ class _SourcesPageState extends State<SourcesPage> {
                         return ArchivePanel(
                           margin: const EdgeInsets.only(bottom: 10),
                           child: ListTile(
+                            leading: _SourceAvatar(iconUrl: candidate.iconUrl),
                             title: Text(
                               '${candidate.name} (${candidate.lang.toUpperCase()})',
                             ),
@@ -311,6 +316,48 @@ class _SourcesPageState extends State<SourcesPage> {
           ),
         );
       },
+    );
+  }
+}
+
+class _SourceAvatar extends StatelessWidget {
+  const _SourceAvatar({required this.iconUrl});
+
+  final String iconUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final trimmed = iconUrl.trim();
+    final fallback = Container(
+      width: 34,
+      height: 34,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: colorScheme.primary.withValues(alpha: 0.12),
+        borderRadius: const BorderRadius.all(
+          Radius.circular(ArchiveDesign.panelRadius),
+        ),
+      ),
+      child: Icon(
+        CupertinoIcons.square_stack_3d_up,
+        size: 18,
+        color: colorScheme.primary,
+      ),
+    );
+
+    if (trimmed.isEmpty) return fallback;
+    return ClipRRect(
+      borderRadius: const BorderRadius.all(
+        Radius.circular(ArchiveDesign.panelRadius),
+      ),
+      child: Image.network(
+        trimmed,
+        width: 34,
+        height: 34,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => fallback,
+      ),
     );
   }
 }

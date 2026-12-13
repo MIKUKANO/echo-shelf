@@ -293,6 +293,14 @@ class PlayerController extends ChangeNotifier {
     );
   }
 
+  /// Reloads the current chapter stream (e.g., after switching quality) while preserving position.
+  Future<void> reloadCurrentChapter({bool keepPosition = true}) async {
+    if (!hasActiveBook) return;
+    final resumePos = keepPosition ? _position : Duration(seconds: _skipIntroSec);
+    await _persistCurrentProgress(force: true);
+    await _loadCurrentChapter(initialPosition: resumePos);
+  }
+
   Future<void> setSpeed(double newSpeed) async {
     final clamped = newSpeed.clamp(0.5, 3.0).toDouble();
     _speed = clamped;
