@@ -37,6 +37,9 @@ jobs:
             if [ -f android/app/src/main/AndroidManifest.xml ]; then
               sed -i 's/android:label="echo_shelf"/android:label="EchoShelf"/g' android/app/src/main/AndroidManifest.xml
             fi
+            if [ -f android/app/build.gradle.kts ]; then
+              sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 37/g' android/app/build.gradle.kts
+            fi
           fi
 
       - name: Install dependencies
