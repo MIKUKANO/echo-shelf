@@ -35,6 +35,9 @@ class AppPreferences {
   static const _rewindSecKey = 'echo_seek_rewind_sec_v1';
   static const _forwardSecKey = 'echo_seek_forward_sec_v1';
   static const _customCacheDirKey = 'echo_custom_cache_dir_v1';
+  static const _ignoredUpdateTagKey = 'echo_ignored_update_tag_v1';
+  static const _bookshelfViewModeKey = 'echo_bookshelf_view_mode_v1';
+  static const _gridColumnsKey = 'echo_grid_columns_v1';
 
   ThemeMode loadThemeMode() {
     final raw = _prefs.getString(_themeModeKey);
@@ -311,6 +314,41 @@ class AppPreferences {
     } else {
       await _prefs.setString(_customCacheDirKey, trimmed);
     }
+  }
+
+  String? loadIgnoredUpdateTag() {
+    final raw = _prefs.getString(_ignoredUpdateTagKey)?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    return raw;
+  }
+
+  Future<void> saveIgnoredUpdateTag(String? tag) async {
+    final trimmed = tag?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      await _prefs.remove(_ignoredUpdateTagKey);
+    } else {
+      await _prefs.setString(_ignoredUpdateTagKey, trimmed);
+    }
+  }
+
+  String loadBookshelfViewMode() {
+    final raw = _prefs.getString(_bookshelfViewModeKey);
+    if (raw == 'wave' || raw == 'grid' || raw == 'list') {
+      return raw!;
+    }
+    return 'wave';
+  }
+
+  Future<void> saveBookshelfViewMode(String mode) async {
+    await _prefs.setString(_bookshelfViewModeKey, mode);
+  }
+
+  int loadGridColumns() {
+    return (_prefs.getInt(_gridColumnsKey) ?? 3).clamp(2, 4);
+  }
+
+  Future<void> saveGridColumns(int columns) async {
+    await _prefs.setInt(_gridColumnsKey, columns.clamp(2, 4));
   }
 }
 

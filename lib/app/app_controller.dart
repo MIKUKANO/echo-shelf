@@ -27,6 +27,7 @@ import '../core/source/source_repo_client.dart';
 import '../core/storage/app_preferences.dart';
 import '../core/storage/local_folder_picker.dart';
 import '../core/theme/app_palette.dart';
+import '../core/update/update_service.dart';
 
 /// Central application coordinator holding preferences, bookshelf, installed sources, downloads, history, and playback.
 class AppController extends ChangeNotifier {
@@ -35,11 +36,16 @@ class AppController extends ChangeNotifier {
     AudioEngine? audioEngine,
     Future<Directory> Function()? cacheRootResolver,
     LocalFolderPickerService? folderPicker,
+    AppUpdateService? updateService,
     this.autoSyncOnInit = true,
+    bool? autoCheckUpdatesOnInit,
   })  : _httpClient = httpClient ?? http.Client(),
         _audioEngine = audioEngine ?? JustAudioEngine(),
         _overrideCacheRootResolver = cacheRootResolver,
-        _folderPicker = folderPicker ?? const LocalFolderPickerService() {
+        _folderPicker = folderPicker ?? const LocalFolderPickerService(),
+        _autoCheckUpdatesOnInit = autoCheckUpdatesOnInit ?? autoSyncOnInit {
+    _updateService =
+        updateService ?? AppUpdateService(httpClient: _httpClient);
     _localAudioProvider = LocalAudioSourceProvider(
       foldersReader: () => _localFolders,
     );
@@ -82,11 +88,13 @@ class AppController extends ChangeNotifier {
   final Future<Directory> Function()? _overrideCacheRootResolver;
   final LocalFolderPickerService _folderPicker;
   final bool autoSyncOnInit;
+  final bool _autoCheckUpdatesOnInit;
 
   final SourceRegistry registry = SourceRegistry();
   late final LocalAudioSourceProvider _localAudioProvider;
   late final DownloadManager downloads;
   late final PlayerController player;
+  late final AppUpdateService _updateService;
 
   AppPreferences? _prefs;
   SourceCredentialStore? _credentialStore;
@@ -103,6 +111,10 @@ class AppController extends ChangeNotifier {
   List<String> _localFolders = [];
   List<PlaybackHistoryEntry> _history = [];
   String? _customCacheDir;
+  UpdateCheckResult _updateState = const UpdateCheckResult();
+  String? _ignoredUpdateTag;
+  String _bookshelfViewMode = 'wave';
+  int _gridColumns = 3;
 
   bool get initialized => _initialized;
   bool get isSyncingRepos => _isSyncingRepos;
@@ -115,6 +127,19 @@ class AppController extends ChangeNotifier {
   List<SourceManifest> get installedSources => registry.installedSources;
   List<SourceManifest> get catalogSources => registry.catalogSources;
   String? get customCacheDir => _customCacheDir;
+  UpdateCheckResult get updateState => _updateState;
+  String? get ignoredUpdateTag => _ignoredUpdateTag;
+  String get bookshelfViewMode => _bookshelfViewMode;
+  int get gridColumns => _gridColumns;
+
+  bool get hasUnignoredUpdate {
+    if (_updateState.status != UpdateCheckStatus.updateAvailable) {
+      return false;
+    }
+    final release = _updateState.release;
+    if (release == null) return false;
+    return _ignoredUpdateTag != release.tagName;
+  }
 
   Future<Directory> _resolveDefaultCacheRoot() async {
     final override = _overrideCacheRootResolver;
@@ -198,6 +223,9 @@ class AppController extends ChangeNotifier {
     _localFolders = prefs.loadLocalFolders();
     _history = prefs.loadPlaybackHistory();
     _customCacheDir = prefs.loadCustomCacheDir();
+    _ignoredUpdateTag = prefs.loadIgnoredUpdateTag();
+    _bookshelfViewMode = prefs.loadBookshelfViewMode();
+    _gridColumns = prefs.loadGridColumns();
 
     await player.setSeekSteps(
       rewindSec: prefs.loadRewindSeconds(),
@@ -216,6 +244,10 @@ class AppController extends ChangeNotifier {
 
     if (autoSyncOnInit && registry.repoIndexes.isEmpty) {
       await refreshRepos();
+    }
+    if (_autoCheckUpdatesOnInit) {
+      // Check updates in the background without blocking startup.
+      checkForUpdates();
     }
   }
 
@@ -324,6 +356,51 @@ class AppController extends ChangeNotifier {
     _accentSeed = seed;
     notifyListeners();
     await _prefs?.saveAccentSeed(seed);
+  }
+
+  Future<void> setBookshelfViewMode(String mode) async {
+    if (mode != 'wave' && mode != 'grid' && mode != 'list') return;
+    _bookshelfViewMode = mode;
+    notifyListeners();
+    await _prefs?.saveBookshelfViewMode(mode);
+  }
+
+  Future<void> setGridColumns(int columns) async {
+    final clamped = columns.clamp(2, 4);
+    _gridColumns = clamped;
+    notifyListeners();
+    await _prefs?.saveGridColumns(clamped);
+  }
+
+  Future<UpdateCheckResult> checkForUpdates({bool userInitiated = false}) async {
+    if (_updateState.status == UpdateCheckStatus.checking) {
+      return _updateState;
+    }
+    _updateState = UpdateCheckResult(
+      status: UpdateCheckStatus.checking,
+      release: _updateState.release,
+    );
+    notifyListeners();
+
+    final result = await _updateService.checkForUpdates();
+    if (userInitiated &&
+        result.status == UpdateCheckStatus.updateAvailable &&
+        result.release != null &&
+        _ignoredUpdateTag == result.release!.tagName) {
+      _ignoredUpdateTag = null;
+      await _prefs?.saveIgnoredUpdateTag(null);
+    }
+    _updateState = result;
+    notifyListeners();
+    return result;
+  }
+
+  Future<void> ignoreUpdateTag(String tag) async {
+    final trimmed = tag.trim();
+    if (trimmed.isEmpty) return;
+    _ignoredUpdateTag = trimmed;
+    notifyListeners();
+    await _prefs?.saveIgnoredUpdateTag(trimmed);
   }
 
   bool isInBookshelf(String bookId, String sourceId) {

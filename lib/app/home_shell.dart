@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../core/theme/archive_design.dart';
@@ -9,7 +10,7 @@ import '../features/settings/settings_page.dart';
 import '../features/sources/sources_page.dart';
 import 'app_controller.dart';
 
-/// Main application shell hosting the 4 modular tabs, edge fade, and centered GlassDock.
+/// Main application shell hosting the 4 modular tabs, progressive edge blur, and spring GlassDock.
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key, required this.controller});
 
@@ -21,29 +22,6 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _currentIndex = 0;
-
-  static const List<GlassDockItem> _dockItems = [
-    GlassDockItem(
-      label: '书架',
-      icon: Icons.collections_bookmark_outlined,
-      activeIcon: Icons.collections_bookmark_rounded,
-    ),
-    GlassDockItem(
-      label: '发现',
-      icon: Icons.explore_outlined,
-      activeIcon: Icons.explore_rounded,
-    ),
-    GlassDockItem(
-      label: '音源',
-      icon: Icons.extension_outlined,
-      activeIcon: Icons.extension_rounded,
-    ),
-    GlassDockItem(
-      label: '我的',
-      icon: Icons.tune_outlined,
-      activeIcon: Icons.tune_rounded,
-    ),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -69,7 +47,7 @@ class _HomeShellState extends State<HomeShell> {
             left: 0,
             right: 0,
             bottom: 0,
-            child: ScrollEdgeFade(fromBottom: true, height: 148),
+            child: ProgressiveEdgeBlur(fromBottom: true, height: 156),
           ),
           Positioned(
             left: 14,
@@ -77,17 +55,48 @@ class _HomeShellState extends State<HomeShell> {
             bottom: 10,
             child: SafeArea(
               top: false,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  MiniPlayerBar(controller: widget.controller),
-                  const SizedBox(height: 8),
-                  GlassDock(
-                    items: _dockItems,
-                    currentIndex: _currentIndex,
-                    onTap: (index) => setState(() => _currentIndex = index),
-                  ),
-                ],
+              child: ListenableBuilder(
+                listenable: widget.controller,
+                builder: (context, _) {
+                  final dockItems = [
+                    const GlassDockItem(
+                      label: '书架',
+                      icon: CupertinoIcons.book,
+                      activeIcon: CupertinoIcons.book_fill,
+                    ),
+                    const GlassDockItem(
+                      label: '发现',
+                      icon: CupertinoIcons.compass,
+                      activeIcon: CupertinoIcons.compass_fill,
+                    ),
+                    const GlassDockItem(
+                      label: '音源',
+                      icon: CupertinoIcons.square_stack_3d_up,
+                      activeIcon: CupertinoIcons.square_stack_3d_up_fill,
+                    ),
+                    GlassDockItem(
+                      label: '我的',
+                      icon: CupertinoIcons.slider_horizontal_3,
+                      activeIcon: CupertinoIcons.person_crop_circle_fill,
+                      hasBadge: widget.controller.hasUnignoredUpdate,
+                    ),
+                  ];
+
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      MiniPlayerBar(controller: widget.controller),
+                      if (widget.controller.player.currentBook != null &&
+                          widget.controller.player.currentChapter != null)
+                        const SizedBox(height: 8),
+                      GlassDock(
+                        items: dockItems,
+                        currentIndex: _currentIndex,
+                        onTap: (index) => setState(() => _currentIndex = index),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ),

@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/app_controller.dart';
@@ -6,7 +7,9 @@ import '../../core/models/source_manifest.dart';
 import '../../core/source/providers/declarative_api_provider.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
+import '../../core/theme/archive_wave_shelf.dart';
 import '../../core/theme/book_cover_card.dart';
+import '../../core/theme/glass_controls.dart';
 import '../book_detail/book_detail_page.dart';
 import '../sources/source_config_sheet.dart';
 
@@ -89,6 +92,17 @@ class _DiscoverPageState extends State<DiscoverPage> {
     }
   }
 
+  void _openDetail(Audiobook book) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => BookDetailPage(
+          book: book,
+          controller: widget.controller,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -103,22 +117,22 @@ class _DiscoverPageState extends State<DiscoverPage> {
             slivers: [
               const SliverAppBar(
                 floating: true,
-                toolbarHeight: 64,
+                toolbarHeight: 68,
                 title: ArchiveMasthead(
                   title: '发现',
                   code: 'ARCHIVE · DISCOVER',
                 ),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 170),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 174),
                 sliver: SliverToBoxAdapter(
                   child: ArchivePanel(
                     padding: const EdgeInsets.all(24),
                     child: Column(
                       children: [
                         Icon(
-                          Icons.extension_off_outlined,
-                          size: 40,
+                          CupertinoIcons.square_stack_3d_up_slash,
+                          size: 38,
                           color: colorScheme.primary,
                         ),
                         const SizedBox(height: 14),
@@ -133,10 +147,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           style: AppTypography.mutedBody(context),
                         ),
                         const SizedBox(height: 18),
-                        FilledButton.icon(
-                          onPressed: widget.onGoToSources,
-                          icon: const Icon(Icons.extension_rounded),
-                          label: const Text('前往音源页安装'),
+                        GlassPillButton(
+                          label: '前往音源页安装',
+                          icon: CupertinoIcons.square_stack_3d_up,
+                          accent: true,
+                          onTap: widget.onGoToSources,
                         ),
                       ],
                     ),
@@ -161,23 +176,24 @@ class _DiscoverPageState extends State<DiscoverPage> {
             slivers: [
               SliverAppBar(
                 floating: true,
-                toolbarHeight: 64,
+                toolbarHeight: 68,
                 title: const ArchiveMasthead(
                   title: '发现',
                   code: 'ARCHIVE · DISCOVER',
                 ),
                 actions: [
-                  IconButton(
+                  GlassIconChip(
                     tooltip: '加载当前音源内容',
-                    onPressed: _loading
+                    icon: CupertinoIcons.arrow_clockwise,
+                    onTap: _loading
                         ? null
                         : () => _loadFromSelectedSource(selectedManifest),
-                    icon: const Icon(Icons.refresh_rounded),
                   ),
+                  const SizedBox(width: 14),
                 ],
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 170),
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 174),
                 sliver: SliverList.list(
                   children: [
                     TextField(
@@ -187,12 +203,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           _loadFromSelectedSource(selectedManifest),
                       decoration: InputDecoration(
                         hintText: '搜索「${selectedManifest.name}」有声书或播客…',
-                        prefixIcon: const Icon(Icons.search_rounded),
+                        prefixIcon: const Icon(CupertinoIcons.search, size: 19),
                         suffixIcon: IconButton(
                           tooltip: '搜索',
                           onPressed: () =>
                               _loadFromSelectedSource(selectedManifest),
-                          icon: const Icon(Icons.arrow_forward_rounded),
+                          icon: const Icon(CupertinoIcons.arrow_right, size: 18),
                         ),
                         filled: true,
                         fillColor: ArchiveDesign.panelColor(context),
@@ -203,6 +219,15 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           borderSide: BorderSide(
                             color: ArchiveDesign.borderColor(context),
                             width: 0.8,
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: const BorderRadius.all(
+                            Radius.circular(ArchiveDesign.panelRadius),
+                          ),
+                          borderSide: BorderSide(
+                            color: colorScheme.primary,
+                            width: 1.0,
                           ),
                         ),
                         border: const OutlineInputBorder(
@@ -220,11 +245,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           final selected = source.id == selectedManifest.id;
                           return Padding(
                             padding: const EdgeInsets.only(right: 8),
-                            child: ChoiceChip(
-                              label: Text(source.name),
+                            child: GlassPillButton(
+                              label: source.name,
                               selected: selected,
-                              onSelected: (isSelected) {
-                                if (!isSelected) return;
+                              onTap: () {
                                 setState(() {
                                   _selectedSourceId = source.id;
                                   _results = const [];
@@ -272,13 +296,16 @@ class _DiscoverPageState extends State<DiscoverPage> {
                               textAlign: TextAlign.center,
                               style: AppTypography.mutedBody(context),
                             ),
-                            const SizedBox(height: 12),
+                            const SizedBox(height: 14),
                             Wrap(
                               spacing: 10,
                               children: [
                                 if (_authRequiredError)
-                                  FilledButton.icon(
-                                    onPressed: () async {
+                                  GlassPillButton(
+                                    label: '去登录 / 配置',
+                                    icon: CupertinoIcons.person_crop_circle,
+                                    accent: true,
+                                    onTap: () async {
                                       final saved = await showSourceConfigSheet(
                                         context,
                                         widget.controller,
@@ -290,13 +317,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
                                         );
                                       }
                                     },
-                                    icon: const Icon(Icons.login_rounded),
-                                    label: const Text('去登录 / 配置'),
                                   ),
-                                OutlinedButton(
-                                  onPressed: () =>
+                                GlassPillButton(
+                                  label: '重试',
+                                  onTap: () =>
                                       _loadFromSelectedSource(selectedManifest),
-                                  child: const Text('重试'),
                                 ),
                               ],
                             ),
@@ -314,11 +339,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
                               style: AppTypography.mutedBody(context),
                             ),
                             const SizedBox(height: 14),
-                            FilledButton.icon(
-                              onPressed: () =>
+                            GlassPillButton(
+                              label: '浏览「${selectedManifest.name}」',
+                              icon: CupertinoIcons.compass,
+                              accent: true,
+                              onTap: () =>
                                   _loadFromSelectedSource(selectedManifest),
-                              icon: const Icon(Icons.explore_rounded),
-                              label: Text('浏览「${selectedManifest.name}」'),
                             ),
                           ],
                         ),
@@ -334,26 +360,32 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           ),
                         ),
                       )
-                    else
+                    else ...[
+                      if (_results.length >= 3) ...[
+                        ArchiveWaveShelf(
+                          books: _results.take(10).toList(),
+                          onOpen: _openDetail,
+                          sectionCode: selectedManifest.id.toUpperCase(),
+                        ),
+                        const SizedBox(height: 16),
+                        ArchiveSectionHeader(
+                          title: '浏览结果 (${_results.length})',
+                          code: 'CATALOG',
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                       ..._results.map(
                         (book) => BookCoverListTile(
                           book: book,
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => BookDetailPage(
-                                  book: book,
-                                  controller: widget.controller,
-                                ),
-                              ),
-                            );
-                          },
+                          onTap: () => _openDetail(book),
                           trailing: Icon(
-                            Icons.chevron_right_rounded,
+                            CupertinoIcons.chevron_right,
+                            size: 17,
                             color: colorScheme.onSurface.withValues(alpha: 0.45),
                           ),
                         ),
                       ),
+                    ],
                   ],
                 ),
               ),
@@ -384,7 +416,7 @@ class _ConfigPromptCard extends StatelessWidget {
       padding: const EdgeInsets.all(20),
       child: Column(
         children: [
-          Icon(Icons.tune_rounded, size: 32, color: colorScheme.primary),
+          Icon(CupertinoIcons.slider_horizontal_3, size: 32, color: colorScheme.primary),
           const SizedBox(height: 12),
           Text(
             title,
@@ -397,10 +429,11 @@ class _ConfigPromptCard extends StatelessWidget {
             style: AppTypography.mutedBody(context),
           ),
           const SizedBox(height: 14),
-          FilledButton.icon(
-            onPressed: onConfigure,
-            icon: const Icon(Icons.edit_note_rounded),
-            label: const Text('立即配置'),
+          GlassPillButton(
+            label: '立即配置',
+            icon: CupertinoIcons.pencil_ellipsis_rectangle,
+            accent: true,
+            onTap: onConfigure,
           ),
         ],
       ),

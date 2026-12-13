@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -6,10 +7,11 @@ import '../../core/player/duration_formatter.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
 import '../../core/theme/book_cover_card.dart';
+import '../../core/theme/glass_controls.dart';
 import '../../core/theme/glass_surface.dart';
 import 'full_player_page.dart';
 
-/// Floating milky-glass mini player bar anchored above the GlassDock.
+/// Floating milky-glass mini player capsule anchored above the GlassDock when playback is active.
 class MiniPlayerBar extends StatelessWidget {
   const MiniPlayerBar({super.key, required this.controller});
 
@@ -46,36 +48,35 @@ class MiniPlayerBar extends StatelessWidget {
         final player = controller.player;
         final book = player.currentBook;
         final chapter = player.currentChapter;
-        final hasActive = book != null && chapter != null;
+        if (book == null || chapter == null) {
+          return const SizedBox.shrink();
+        }
+
         final isPlaying = player.isPlaying;
         final isBuffering = player.isBuffering;
-
-        final title = hasActive ? chapter.title : '尚未播放有声书';
-        final progressText = hasActive && player.duration > Duration.zero
+        final progressText = player.duration > Duration.zero
             ? '${formatPlaybackDuration(player.position)} / '
                 '${formatPlaybackDuration(player.duration)}'
             : '';
-        final subtitle = hasActive
-            ? [
-                book.title,
-                if (progressText.isNotEmpty) progressText,
-              ].join(' · ')
-            : '从书架导入本地音频或从发现页打开作品';
+        final subtitle = [
+          book.title,
+          if (progressText.isNotEmpty) progressText,
+        ].join(' · ');
 
-        final ratio = (hasActive && player.duration.inMilliseconds > 0)
+        final ratio = player.duration.inMilliseconds > 0
             ? (player.position.inMilliseconds /
                     player.duration.inMilliseconds)
                 .clamp(0.0, 1.0)
             : 0.0;
 
         return ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: GlassSurface(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: JellyTapSurface(
+            onTap: () => _openFullPlayer(context),
             borderRadius: const BorderRadius.all(Radius.circular(20)),
-            padding: const EdgeInsets.fromLTRB(12, 8, 8, 7),
-            child: InkWell(
-              borderRadius: const BorderRadius.all(Radius.circular(14)),
-              onTap: hasActive ? () => _openFullPlayer(context) : null,
+            child: GlassSurface(
+              borderRadius: const BorderRadius.all(Radius.circular(20)),
+              padding: const EdgeInsets.fromLTRB(12, 8, 8, 7),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -84,36 +85,21 @@ class MiniPlayerBar extends StatelessWidget {
                       SizedBox(
                         width: 38,
                         height: 38,
-                        child: hasActive
-                            ? BookCoverImage(
-                                book: book,
-                                borderRadius: const BorderRadius.all(
-                                  Radius.circular(ArchiveDesign.coverRadius),
-                                ),
-                              )
-                            : DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: colorScheme.primary
-                                      .withValues(alpha: 0.14),
-                                  borderRadius: const BorderRadius.all(
-                                    Radius.circular(ArchiveDesign.coverRadius),
-                                  ),
-                                ),
-                                child: Icon(
-                                  Icons.graphic_eq_rounded,
-                                  color: colorScheme.primary,
-                                  size: 20,
-                                ),
-                              ),
+                        child: BookCoverImage(
+                          book: book,
+                          borderRadius: const BorderRadius.all(
+                            Radius.circular(ArchiveDesign.coverRadius),
+                          ),
+                        ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 11),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              title,
+                              chapter.title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -132,17 +118,15 @@ class MiniPlayerBar extends StatelessWidget {
                         ),
                       ),
                       IconButton(
-                        onPressed: hasActive
-                            ? () {
-                                HapticFeedback.lightImpact();
-                                player.togglePlayPause();
-                              }
-                            : null,
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          player.togglePlayPause();
+                        },
                         tooltip: isPlaying ? '暂停' : '播放',
                         icon: isBuffering
                             ? SizedBox(
-                                width: 22,
-                                height: 22,
+                                width: 20,
+                                height: 20,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2.2,
                                   color: colorScheme.primary,
@@ -150,29 +134,24 @@ class MiniPlayerBar extends StatelessWidget {
                               )
                             : Icon(
                                 isPlaying
-                                    ? Icons.pause_circle_filled_rounded
-                                    : Icons.play_circle_filled_rounded,
+                                    ? CupertinoIcons.pause_circle_fill
+                                    : CupertinoIcons.play_circle_fill,
                                 size: 30,
-                                color: hasActive
-                                    ? colorScheme.primary
-                                    : colorScheme.onSurface
-                                        .withValues(alpha: 0.35),
+                                color: colorScheme.primary,
                               ),
                       ),
                     ],
                   ),
-                  if (hasActive) ...[
-                    const SizedBox(height: 5),
-                    ClipRRect(
-                      borderRadius: const BorderRadius.all(Radius.circular(2)),
-                      child: LinearProgressIndicator(
-                        value: ratio,
-                        minHeight: 2.2,
-                        backgroundColor:
-                            colorScheme.onSurface.withValues(alpha: 0.08),
-                      ),
+                  const SizedBox(height: 5),
+                  ClipRRect(
+                    borderRadius: const BorderRadius.all(Radius.circular(2)),
+                    child: LinearProgressIndicator(
+                      value: ratio,
+                      minHeight: 2.2,
+                      backgroundColor:
+                          colorScheme.onSurface.withValues(alpha: 0.08),
                     ),
-                  ],
+                  ),
                 ],
               ),
             ),

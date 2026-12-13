@@ -1,9 +1,11 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/app_controller.dart';
 import '../../core/source/source_registry.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
+import '../../core/theme/glass_controls.dart';
 import 'source_config_sheet.dart';
 
 /// Subscribed source repositories, installable catalog, and user-installed sources page.
@@ -84,7 +86,7 @@ class _SourcesPageState extends State<SourcesPage> {
             slivers: [
               SliverAppBar(
                 floating: true,
-                toolbarHeight: 64,
+                toolbarHeight: 68,
                 title: const ArchiveMasthead(
                   title: '音源管理',
                   code: 'ARCHIVE · SOURCES',
@@ -92,7 +94,7 @@ class _SourcesPageState extends State<SourcesPage> {
                 actions: [
                   if (syncing)
                     const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 14),
+                      padding: EdgeInsets.symmetric(horizontal: 10),
                       child: SizedBox(
                         width: 20,
                         height: 20,
@@ -100,21 +102,22 @@ class _SourcesPageState extends State<SourcesPage> {
                       ),
                     )
                   else
-                    IconButton(
+                    GlassIconChip(
                       tooltip: '刷新所有源仓库',
-                      onPressed: widget.controller.refreshRepos,
-                      icon: const Icon(Icons.sync_rounded),
+                      icon: CupertinoIcons.arrow_2_circlepath,
+                      onTap: widget.controller.refreshRepos,
                     ),
-                  IconButton(
+                  const SizedBox(width: 8),
+                  GlassIconChip(
                     tooltip: '添加仓库地址',
-                    onPressed: _showAddRepoDialog,
-                    icon: const Icon(Icons.add_link_rounded),
+                    icon: CupertinoIcons.link,
+                    onTap: _showAddRepoDialog,
                   ),
-                  const SizedBox(width: 4),
+                  const SizedBox(width: 14),
                 ],
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 170),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 174),
                 sliver: SliverList.list(
                   children: [
                     if (syncError != null) ...[
@@ -131,9 +134,9 @@ class _SourcesPageState extends State<SourcesPage> {
                         ),
                       ),
                     ],
-                    Text(
-                      '已安装音源 (${installed.length})',
-                      style: AppTypography.sectionTitle(context),
+                    ArchiveSectionHeader(
+                      title: '已安装音源 (${installed.length})',
+                      code: 'INSTALLED',
                     ),
                     const SizedBox(height: 8),
                     if (installed.isEmpty)
@@ -168,20 +171,23 @@ class _SourcesPageState extends State<SourcesPage> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 if (hasConfig)
-                                  TextButton(
-                                    onPressed: () => showSourceConfigSheet(
+                                  GlassPillButton(
+                                    label: configured ? '配置' : '去登录/配置',
+                                    selected: !configured,
+                                    onTap: () => showSourceConfigSheet(
                                       context,
                                       widget.controller,
                                       source,
                                     ),
-                                    child: Text(configured ? '配置' : '去登录/配置'),
                                   ),
                                 IconButton(
                                   tooltip: '卸载音源',
                                   onPressed: () => widget.controller
                                       .uninstallSource(source.id),
-                                  icon:
-                                      const Icon(Icons.delete_outline_rounded),
+                                  icon: const Icon(
+                                    CupertinoIcons.trash,
+                                    size: 19,
+                                  ),
                                 ),
                               ],
                             ),
@@ -189,7 +195,10 @@ class _SourcesPageState extends State<SourcesPage> {
                         );
                       }),
                     const SizedBox(height: 16),
-                    Text('已订阅源仓库', style: AppTypography.sectionTitle(context)),
+                    const ArchiveSectionHeader(
+                      title: '已订阅源仓库',
+                      code: 'REPOSITORIES',
+                    ),
                     const SizedBox(height: 8),
                     ...repos.map((repo) {
                       final count = indexes[repo.indexUrl]?.sources.length;
@@ -199,7 +208,7 @@ class _SourcesPageState extends State<SourcesPage> {
                         margin: const EdgeInsets.only(bottom: 10),
                         child: ListTile(
                           leading: Icon(
-                            Icons.inventory_2_outlined,
+                            CupertinoIcons.archivebox,
                             color: colorScheme.primary,
                           ),
                           title: Text(repo.name),
@@ -213,21 +222,27 @@ class _SourcesPageState extends State<SourcesPage> {
                           ),
                           isThreeLine: true,
                           trailing: isDefault
-                              ? const Icon(Icons.verified_outlined)
+                              ? Icon(
+                                  CupertinoIcons.checkmark_seal,
+                                  color: colorScheme.primary,
+                                  size: 20,
+                                )
                               : IconButton(
                                   tooltip: '移除仓库',
                                   onPressed: () => widget.controller
                                       .removeRepo(repo.indexUrl),
-                                  icon:
-                                      const Icon(Icons.delete_outline_rounded),
+                                  icon: const Icon(
+                                    CupertinoIcons.trash,
+                                    size: 19,
+                                  ),
                                 ),
                         ),
                       );
                     }),
                     const SizedBox(height: 16),
-                    Text(
-                      '源仓库可安装目录 (${catalog.length})',
-                      style: AppTypography.sectionTitle(context),
+                    ArchiveSectionHeader(
+                      title: '源仓库可安装目录 (${catalog.length})',
+                      code: 'CATALOG',
                     ),
                     const SizedBox(height: 8),
                     if (catalog.isEmpty)
@@ -240,13 +255,14 @@ class _SourcesPageState extends State<SourcesPage> {
                               textAlign: TextAlign.center,
                               style: AppTypography.mutedBody(context),
                             ),
-                            const SizedBox(height: 12),
-                            FilledButton.tonalIcon(
-                              onPressed: syncing
+                            const SizedBox(height: 14),
+                            GlassPillButton(
+                              label: '立即同步仓库',
+                              icon: CupertinoIcons.arrow_2_circlepath,
+                              selected: true,
+                              onTap: syncing
                                   ? null
                                   : widget.controller.refreshRepos,
-                              icon: const Icon(Icons.sync_rounded),
-                              label: const Text('立即同步仓库'),
                             ),
                           ],
                         ),
@@ -268,16 +284,18 @@ class _SourcesPageState extends State<SourcesPage> {
                               overflow: TextOverflow.ellipsis,
                             ),
                             trailing: !isInstalled
-                                ? FilledButton.tonal(
-                                    onPressed: () => widget.controller
+                                ? GlassPillButton(
+                                    label: '安装',
+                                    selected: true,
+                                    onTap: () => widget.controller
                                         .installSource(candidate),
-                                    child: const Text('安装'),
                                   )
                                 : hasUpdate
-                                    ? FilledButton(
-                                        onPressed: () => widget.controller
+                                    ? GlassPillButton(
+                                        label: '更新',
+                                        accent: true,
+                                        onTap: () => widget.controller
                                             .installSource(candidate),
-                                        child: const Text('更新'),
                                       )
                                     : Text(
                                         '已安装',

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/app_controller.dart';
@@ -7,6 +8,7 @@ import '../../core/download/download_manager.dart';
 import '../../core/models/cached_chapter.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
+import '../../core/theme/glass_controls.dart';
 
 /// Offline chapter cache, custom cache location, migration, and export management page.
 class DownloadsPage extends StatefulWidget {
@@ -243,15 +245,16 @@ class _DownloadsPageState extends State<DownloadsPage> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        FilledButton.tonalIcon(
-                          onPressed: _showChangeCacheDirDialog,
-                          icon: const Icon(Icons.drive_folder_upload_outlined),
-                          label: const Text('更改目录'),
+                        GlassPillButton(
+                          label: '更改目录',
+                          icon: CupertinoIcons.folder_badge_plus,
+                          selected: true,
+                          onTap: _showChangeCacheDirDialog,
                         ),
                         if (isCustomDir)
-                          OutlinedButton(
-                            onPressed: _restoreDefaultCacheDir,
-                            child: const Text('恢复默认'),
+                          GlassPillButton(
+                            label: '恢复默认',
+                            onTap: _restoreDefaultCacheDir,
                           ),
                       ],
                     ),

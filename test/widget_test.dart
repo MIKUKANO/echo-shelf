@@ -8,6 +8,9 @@ import 'package:echo_shelf/core/models/audiobook.dart';
 import 'package:echo_shelf/core/models/chapter.dart';
 import 'package:echo_shelf/core/player/audio_engine.dart';
 import 'package:echo_shelf/core/source/audio_source_provider.dart';
+import 'package:echo_shelf/core/theme/archive_wave_shelf.dart';
+import 'package:echo_shelf/core/theme/glass_surface.dart';
+import 'package:echo_shelf/core/update/update_service.dart';
 import 'package:echo_shelf/features/downloads/downloads_page.dart';
 import 'package:echo_shelf/features/history/history_page.dart';
 import 'package:echo_shelf/features/player/full_player_page.dart';
@@ -233,5 +236,109 @@ void main() {
     expect(find.text('播放选项'), findsOneWidget);
     expect(find.text('顺序连播'), findsOneWidget);
     expect(find.text('单集循环'), findsOneWidget);
+  });
+
+  testWidgets(
+      'renders 3D wave shelf, supports dock drag switching, and shows update dialog',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final tempCacheDir =
+        Directory.systemTemp.createTempSync('echo_shelf_ui_v2_');
+    addTearDown(() {
+      if (tempCacheDir.existsSync()) {
+        tempCacheDir.deleteSync(recursive: true);
+      }
+    });
+
+    final client = MockClient((request) async {
+      if (request.url.path.contains('/releases/latest')) {
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'tag_name': 'v0.8.0',
+            'name': 'EchoShelf v0.8.0',
+            'body': '新增 3D 波浪书架性能调优',
+            'html_url':
+                'https://github.com/MIKUKANO/echo-shelf/releases/tag/v0.8.0',
+            'published_at': '2026-12-20T08:00:00Z',
+            'assets': [
+              {
+                'name': 'app-arm64-v8a-release.apk',
+                'browser_download_url':
+                    'https://github.com/MIKUKANO/echo-shelf/releases/download/v0.8.0/app-arm64-v8a-release.apk',
+                'size': 29000000,
+              },
+            ],
+          })),
+          200,
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    final controller = AppController(
+      httpClient: client,
+      audioEngine: _TestAudioEngine(),
+      cacheRootResolver: () async => tempCacheDir,
+      autoSyncOnInit: false,
+      updateService: AppUpdateService(
+        httpClient: client,
+        currentVersion: '0.7.0',
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await controller.init();
+    await controller.toggleBookshelf(
+      const Audiobook(
+        id: 'book-1',
+        sourceId: 'local-audio',
+        title: '沙丘有声剧',
+        author: '弗兰克·赫伯特',
+      ),
+    );
+    await controller.toggleBookshelf(
+      const Audiobook(
+        id: 'book-2',
+        sourceId: 'local-audio',
+        title: '银河帝国基地',
+        author: '阿西莫夫',
+      ),
+    );
+
+    await tester.pumpWidget(EchoShelfApp(controller: controller));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ArchiveWaveShelf), findsOneWidget);
+    expect(find.text('全部藏书 (2)'), findsOneWidget);
+
+    await controller.setBookshelfViewMode('grid');
+    await tester.pumpAndSettle();
+    expect(find.byType(ArchiveWaveShelf), findsNothing);
+
+    // Drag horizontally across the floating GlassDock to switch tab.
+    await tester.drag(find.byType(GlassDock), const Offset(100, 0));
+    await tester.pumpAndSettle();
+    final stack = tester.widget<IndexedStack>(find.byType(IndexedStack));
+    expect(stack.index, greaterThan(0));
+
+    // Open Settings and trigger manual update check.
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+
+    final settingsScrollable = find.descendant(
+      of: find.byType(SettingsPage),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('检查应用更新'),
+      140,
+      scrollable: settingsScrollable,
+    );
+    await tester.tap(find.text('检查应用更新'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('发现新版本'), findsOneWidget);
+    expect(find.text('下载安装包'), findsOneWidget);
+    expect(find.textContaining('新增 3D 波浪书架性能调优'), findsOneWidget);
   });
 }

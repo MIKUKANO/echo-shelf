@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -13,6 +14,7 @@ import '../../core/player/player_controller.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
 import '../../core/theme/book_cover_card.dart';
+import '../../core/theme/glass_controls.dart';
 import '../../core/theme/glass_surface.dart';
 import '../sources/source_config_sheet.dart';
 
@@ -65,13 +67,10 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                     runSpacing: 8,
                     children: presets.map((p) {
                       final selected = (player.speed - p).abs() < 0.04;
-                      return ChoiceChip(
-                        label: Text('${p}x'),
+                      return GlassPillButton(
+                        label: '${p}x',
                         selected: selected,
-                        onSelected: (_) {
-                          HapticFeedback.selectionClick();
-                          player.setSpeed(p);
-                        },
+                        onTap: () => player.setSpeed(p),
                       );
                     }).toList(),
                   ),
@@ -392,25 +391,25 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        ChoiceChip(
-                          label: const Text('顺序连播'),
+                        GlassPillButton(
+                          label: '顺序连播',
                           selected:
                               player.loopMode == PlaybackLoopMode.sequential,
-                          onSelected: (_) =>
+                          onTap: () =>
                               player.setLoopMode(PlaybackLoopMode.sequential),
                         ),
-                        ChoiceChip(
-                          label: const Text('单集循环'),
+                        GlassPillButton(
+                          label: '单集循环',
                           selected:
                               player.loopMode == PlaybackLoopMode.repeatOne,
-                          onSelected: (_) =>
+                          onTap: () =>
                               player.setLoopMode(PlaybackLoopMode.repeatOne),
                         ),
-                        ChoiceChip(
-                          label: const Text('播完本章停'),
+                        GlassPillButton(
+                          label: '播完本章停',
                           selected: player.loopMode ==
                               PlaybackLoopMode.stopAfterChapter,
-                          onSelected: (_) => player.setLoopMode(
+                          onTap: () => player.setLoopMode(
                             PlaybackLoopMode.stopAfterChapter,
                           ),
                         ),
@@ -426,11 +425,10 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                       spacing: 8,
                       runSpacing: 8,
                       children: stepPresets.map((sec) {
-                        return ChoiceChip(
-                          label: Text('-${sec}s'),
+                        return GlassPillButton(
+                          label: '-${sec}s',
                           selected: player.rewindSeconds == sec,
-                          onSelected: (_) =>
-                              player.setSeekSteps(rewindSec: sec),
+                          onTap: () => player.setSeekSteps(rewindSec: sec),
                         );
                       }).toList(),
                     ),
@@ -444,11 +442,10 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                       spacing: 8,
                       runSpacing: 8,
                       children: stepPresets.map((sec) {
-                        return ChoiceChip(
-                          label: Text('+${sec}s'),
+                        return GlassPillButton(
+                          label: '+${sec}s',
                           selected: player.forwardSeconds == sec,
-                          onSelected: (_) =>
-                              player.setSeekSteps(forwardSec: sec),
+                          onTap: () => player.setSeekSteps(forwardSec: sec),
                         );
                       }).toList(),
                     ),
@@ -632,13 +629,10 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                           children: [
                             Row(
                               children: [
-                                IconButton(
+                                GlassIconChip(
                                   tooltip: '收起',
-                                  onPressed: () => Navigator.of(context).pop(),
-                                  icon: const Icon(
-                                    Icons.keyboard_arrow_down_rounded,
-                                    size: 30,
-                                  ),
+                                  icon: CupertinoIcons.chevron_down,
+                                  onTap: () => Navigator.of(context).pop(),
                                 ),
                                 Expanded(
                                   child: Column(
@@ -661,17 +655,14 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                     ],
                                   ),
                                 ),
-                                IconButton(
+                                GlassIconChip(
                                   tooltip: inShelf ? '移出书架' : '加入书架',
-                                  onPressed: () {
-                                    HapticFeedback.selectionClick();
-                                    widget.controller.toggleBookshelf(book);
-                                  },
-                                  icon: Icon(
-                                    inShelf
-                                        ? Icons.bookmark_added_rounded
-                                        : Icons.bookmark_add_outlined,
-                                  ),
+                                  active: inShelf,
+                                  icon: inShelf
+                                      ? CupertinoIcons.bookmark_fill
+                                      : CupertinoIcons.bookmark,
+                                  onTap: () =>
+                                      widget.controller.toggleBookshelf(book),
                                 ),
                               ],
                             ),
@@ -959,7 +950,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                         MainAxisAlignment.spaceAround,
                                     children: [
                                       _ToolAction(
-                                        icon: Icons.speed_rounded,
+                                        icon: CupertinoIcons.speedometer,
                                         label:
                                             '${player.speed.toStringAsFixed(1)}x',
                                         active: (player.speed - 1.0).abs() >
@@ -967,7 +958,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                         onTap: () => _showSpeedSheet(player),
                                       ),
                                       _ToolAction(
-                                        icon: Icons.bedtime_outlined,
+                                        icon: CupertinoIcons.moon,
                                         label: _sleepLabel(player),
                                         active: player.sleepMode !=
                                             SleepTimerMode.off,
@@ -975,19 +966,20 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                             _showSleepTimerSheet(player),
                                       ),
                                       _ToolAction(
-                                        icon: Icons.content_cut_rounded,
+                                        icon: CupertinoIcons.scissors,
                                         label: '跳过',
                                         active: player.skipIntroSec > 0 ||
                                             player.skipOutroSec > 0,
                                         onTap: () => _showSkipSheet(player),
                                       ),
                                       _ToolAction(
-                                        icon: Icons.format_list_bulleted_rounded,
+                                        icon: CupertinoIcons.list_bullet,
                                         label: '目录',
                                         onTap: () => _showChaptersSheet(player),
                                       ),
                                       _ToolAction(
-                                        icon: Icons.tune_rounded,
+                                        icon:
+                                            CupertinoIcons.slider_horizontal_3,
                                         label: '选项',
                                         active: player.loopMode !=
                                             PlaybackLoopMode.sequential,

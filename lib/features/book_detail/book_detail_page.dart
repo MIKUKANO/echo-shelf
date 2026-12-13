@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/app_controller.dart';
@@ -8,6 +9,7 @@ import '../../core/player/duration_formatter.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
 import '../../core/theme/book_cover_card.dart';
+import '../../core/theme/glass_controls.dart';
 import '../player/full_player_page.dart';
 
 /// Audiobook detail page with ArchivePanel metadata, chapter order toggle, and offline caching.
@@ -150,11 +152,12 @@ class _BookDetailPageState extends State<BookDetailPage> {
               overflow: TextOverflow.ellipsis,
             ),
             actions: [
-              IconButton(
+              GlassIconChip(
                 tooltip: '刷新章节',
-                onPressed: _loadData,
-                icon: const Icon(Icons.refresh_rounded),
+                icon: CupertinoIcons.arrow_clockwise,
+                onTap: _loadData,
               ),
+              const SizedBox(width: 14),
             ],
           ),
           body: RefreshIndicator(
@@ -218,11 +221,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                         children: _book.tags
                                             .take(3)
                                             .map(
-                                              (t) => Chip(
-                                                label: Text(t),
-                                                visualDensity:
-                                                    VisualDensity.compact,
-                                              ),
+                                              (t) => BookSourceBadge(label: t),
                                             )
                                             .toList(),
                                       ),
@@ -239,13 +238,19 @@ class _BookDetailPageState extends State<BookDetailPage> {
                           runSpacing: 8,
                           children: [
                             if (_chapters.isNotEmpty)
-                              FilledButton.icon(
-                                onPressed: () => _startPlayback(),
-                                icon: const Icon(Icons.play_arrow_rounded),
-                                label: Text(primaryPlayLabel),
+                              GlassPillButton(
+                                label: primaryPlayLabel,
+                                icon: CupertinoIcons.play_fill,
+                                accent: true,
+                                onTap: () => _startPlayback(),
                               ),
-                            FilledButton.tonalIcon(
-                              onPressed: () async {
+                            GlassPillButton(
+                              label: inShelf ? '已在书架' : '加入书架',
+                              icon: inShelf
+                                  ? CupertinoIcons.bookmark_fill
+                                  : CupertinoIcons.bookmark,
+                              selected: inShelf,
+                              onTap: () async {
                                 final added = await widget.controller
                                     .toggleBookshelf(_book);
                                 if (!context.mounted) return;
@@ -255,16 +260,12 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                   ),
                                 );
                               },
-                              icon: Icon(
-                                inShelf
-                                    ? Icons.bookmark_added_rounded
-                                    : Icons.bookmark_add_outlined,
-                              ),
-                              label: Text(inShelf ? '已在书架' : '加入书架'),
                             ),
                             if (!isLocalSource && _chapters.isNotEmpty)
-                              OutlinedButton.icon(
-                                onPressed: () async {
+                              GlassPillButton(
+                                label: '全部缓存',
+                                icon: CupertinoIcons.arrow_down_circle,
+                                onTap: () async {
                                   await downloads.enqueueAll(_book, _chapters);
                                   if (!context.mounted) return;
                                   ScaffoldMessenger.of(context).showSnackBar(
@@ -273,10 +274,6 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                     ),
                                   );
                                 },
-                                icon: const Icon(
-                                  Icons.download_for_offline_outlined,
-                                ),
-                                label: const Text('全部缓存'),
                               ),
                           ],
                         ),
@@ -359,10 +356,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 36),
                     sliver: SliverList.separated(
                       itemCount: _chapters.length,
-                      separatorBuilder: (_, __) => Divider(
-                        height: 1,
-                        color: ArchiveDesign.borderColor(context),
-                      ),
+                      separatorBuilder: (_, __) => const ArchiveRule(),
                       itemBuilder: (context, displayIndex) {
                         final rawIndex = _descending
                             ? _chapters.length - 1 - displayIndex
