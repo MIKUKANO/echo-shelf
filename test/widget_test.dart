@@ -179,6 +179,8 @@ void main() {
     await tester.tap(find.text('离线缓存管理'));
     await tester.pumpAndSettle();
     expect(find.byType(DownloadsPage), findsOneWidget);
+    expect(find.text('缓存保存位置'), findsOneWidget);
+    expect(find.text('更改目录'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
 
@@ -224,5 +226,12 @@ void main() {
     expect(find.text('定时'), findsOneWidget);
     expect(find.text('跳过'), findsOneWidget);
     expect(find.text('目录'), findsOneWidget);
+    expect(find.text('选项'), findsOneWidget);
+
+    await tester.tap(find.text('选项'));
+    await tester.pumpAndSettle();
+    expect(find.text('播放选项'), findsOneWidget);
+    expect(find.text('顺序连播'), findsOneWidget);
+    expect(find.text('单集循环'), findsOneWidget);
   });
 }

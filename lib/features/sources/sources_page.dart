@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_controller.dart';
 import '../../core/source/source_registry.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/archive_design.dart';
 import 'source_config_sheet.dart';
 
 /// Subscribed source repositories, installable catalog, and user-installed sources page.
@@ -83,7 +84,11 @@ class _SourcesPageState extends State<SourcesPage> {
             slivers: [
               SliverAppBar(
                 floating: true,
-                title: Text('音源管理', style: AppTypography.pageTitle(context)),
+                toolbarHeight: 64,
+                title: const ArchiveMasthead(
+                  title: '音源管理',
+                  code: 'ARCHIVE · SOURCES',
+                ),
                 actions: [
                   if (syncing)
                     const Padding(
@@ -113,18 +118,15 @@ class _SourcesPageState extends State<SourcesPage> {
                 sliver: SliverList.list(
                   children: [
                     if (syncError != null) ...[
-                      Card(
+                      ArchivePanel(
                         color: colorScheme.errorContainer,
-                        elevation: 0,
                         margin: const EdgeInsets.only(bottom: 12),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Text(
-                            '仓库同步遇到问题：$syncError',
-                            style: TextStyle(
-                              color: colorScheme.onErrorContainer,
-                              fontSize: 13,
-                            ),
+                        padding: const EdgeInsets.all(12),
+                        child: Text(
+                          '仓库同步遇到问题：$syncError',
+                          style: TextStyle(
+                            color: colorScheme.onErrorContainer,
+                            fontSize: 13,
                           ),
                         ),
                       ),
@@ -135,23 +137,12 @@ class _SourcesPageState extends State<SourcesPage> {
                     ),
                     const SizedBox(height: 8),
                     if (installed.isEmpty)
-                      Card(
-                        elevation: 0,
+                      ArchivePanel(
                         margin: const EdgeInsets.only(bottom: 16),
-                        shape: RoundedRectangleBorder(
-                          borderRadius:
-                              const BorderRadius.all(Radius.circular(16)),
-                          side: BorderSide(
-                            color:
-                                colorScheme.onSurface.withValues(alpha: 0.08),
-                          ),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(18),
-                          child: Text(
-                            '当前未安装任何音源。默认不预装第三方源，请在下方「源仓库可安装目录」按需安装。',
-                            style: AppTypography.mutedBody(context),
-                          ),
+                        padding: const EdgeInsets.all(18),
+                        child: Text(
+                          '当前未安装任何音源。默认不预装第三方源，请在下方「源仓库可安装目录」按需安装。',
+                          style: AppTypography.mutedBody(context),
                         ),
                       )
                     else
@@ -162,17 +153,8 @@ class _SourcesPageState extends State<SourcesPage> {
                         final configured =
                             widget.controller.isSourceConfigured(source);
 
-                        return Card(
-                          elevation: 0,
+                        return ArchivePanel(
                           margin: const EdgeInsets.only(bottom: 10),
-                          shape: RoundedRectangleBorder(
-                            borderRadius:
-                                const BorderRadius.all(Radius.circular(16)),
-                            side: BorderSide(
-                              color:
-                                  colorScheme.onSurface.withValues(alpha: 0.08),
-                            ),
-                          ),
                           child: ListTile(
                             title: Text(
                               '${source.name} (${source.lang.toUpperCase()})',
@@ -198,7 +180,8 @@ class _SourcesPageState extends State<SourcesPage> {
                                   tooltip: '卸载音源',
                                   onPressed: () => widget.controller
                                       .uninstallSource(source.id),
-                                  icon: const Icon(Icons.delete_outline_rounded),
+                                  icon:
+                                      const Icon(Icons.delete_outline_rounded),
                                 ),
                               ],
                             ),
@@ -212,17 +195,8 @@ class _SourcesPageState extends State<SourcesPage> {
                       final count = indexes[repo.indexUrl]?.sources.length;
                       final isDefault =
                           repo.indexUrl == SourceRegistry.defaultOfficialRepoUrl;
-                      return Card(
-                        elevation: 0,
+                      return ArchivePanel(
                         margin: const EdgeInsets.only(bottom: 10),
-                        shape: RoundedRectangleBorder(
-                          borderRadius:
-                              const BorderRadius.all(Radius.circular(16)),
-                          side: BorderSide(
-                            color:
-                                colorScheme.onSurface.withValues(alpha: 0.08),
-                          ),
-                        ),
                         child: ListTile(
                           leading: Icon(
                             Icons.inventory_2_outlined,
@@ -257,35 +231,24 @@ class _SourcesPageState extends State<SourcesPage> {
                     ),
                     const SizedBox(height: 8),
                     if (catalog.isEmpty)
-                      Card(
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius:
-                              const BorderRadius.all(Radius.circular(16)),
-                          side: BorderSide(
-                            color:
-                                colorScheme.onSurface.withValues(alpha: 0.08),
-                          ),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(18),
-                          child: Column(
-                            children: [
-                              Text(
-                                '尚未拉取到仓库目录，请点击右上角同步按钮刷新仓库索引。',
-                                textAlign: TextAlign.center,
-                                style: AppTypography.mutedBody(context),
-                              ),
-                              const SizedBox(height: 12),
-                              FilledButton.tonalIcon(
-                                onPressed: syncing
-                                    ? null
-                                    : widget.controller.refreshRepos,
-                                icon: const Icon(Icons.sync_rounded),
-                                label: const Text('立即同步仓库'),
-                              ),
-                            ],
-                          ),
+                      ArchivePanel(
+                        padding: const EdgeInsets.all(18),
+                        child: Column(
+                          children: [
+                            Text(
+                              '尚未拉取到仓库目录，请点击右上角同步按钮刷新仓库索引。',
+                              textAlign: TextAlign.center,
+                              style: AppTypography.mutedBody(context),
+                            ),
+                            const SizedBox(height: 12),
+                            FilledButton.tonalIcon(
+                              onPressed: syncing
+                                  ? null
+                                  : widget.controller.refreshRepos,
+                              icon: const Icon(Icons.sync_rounded),
+                              label: const Text('立即同步仓库'),
+                            ),
+                          ],
                         ),
                       )
                     else
@@ -293,17 +256,8 @@ class _SourcesPageState extends State<SourcesPage> {
                         final isInstalled = registry.isInstalled(candidate.id);
                         final hasUpdate = registry.hasUpdate(candidate);
 
-                        return Card(
-                          elevation: 0,
+                        return ArchivePanel(
                           margin: const EdgeInsets.only(bottom: 10),
-                          shape: RoundedRectangleBorder(
-                            borderRadius:
-                                const BorderRadius.all(Radius.circular(16)),
-                            side: BorderSide(
-                              color:
-                                  colorScheme.onSurface.withValues(alpha: 0.08),
-                            ),
-                          ),
                           child: ListTile(
                             title: Text(
                               '${candidate.name} (${candidate.lang.toUpperCase()})',

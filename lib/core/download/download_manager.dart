@@ -388,6 +388,101 @@ class DownloadManager extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  Future<String> currentCacheDirectoryPath() async {
+    final dir = await _cacheRootResolver();
+    return dir.path;
+  }
+
+  /// Moves existing cached audio files into [newRoot] and updates persisted records.
+  Future<int> migrateCacheTo(Directory newRoot) async {
+    if (!await newRoot.exists()) {
+      await newRoot.create(recursive: true);
+    }
+
+    var moved = 0;
+    final entries = _records.entries.toList();
+    for (final entry in entries) {
+      final rec = entry.value;
+      final srcFile = File(rec.localPath);
+      if (!await srcFile.exists()) continue;
+
+      final bookDir = Directory(p.join(newRoot.path, _safeSlug(rec.bookKey)));
+      if (!await bookDir.exists()) {
+        await bookDir.create(recursive: true);
+      }
+
+      final destPath = p.join(bookDir.path, p.basename(rec.localPath));
+      if (p.equals(p.normalize(srcFile.path), p.normalize(destPath))) {
+        continue;
+      }
+
+      await srcFile.copy(destPath);
+      try {
+        await srcFile.delete();
+      } catch (_) {
+        // Ignore deletion error if source cannot be removed.
+      }
+
+      _records[entry.key] = CachedChapterRecord(
+        bookKey: rec.bookKey,
+        bookTitle: rec.bookTitle,
+        chapterId: rec.chapterId,
+        chapterTitle: rec.chapterTitle,
+        localPath: destPath,
+        fileSizeBytes: rec.fileSizeBytes,
+        downloadedAt: rec.downloadedAt,
+      );
+      moved++;
+    }
+
+    if (moved > 0) {
+      await _saveRecords(_records.values.toList());
+      if (!_disposed) notifyListeners();
+    }
+    return moved;
+  }
+
+  /// Copies a cached audio file into [targetDir] using [filenameTemplate].
+  Future<String> exportChapterToDirectory(
+    CachedChapterRecord record,
+    Directory targetDir, {
+    String? filenameTemplate,
+    int? sectionNumber,
+  }) async {
+    final srcFile = File(record.localPath);
+    if (!await srcFile.exists()) {
+      throw StateError('缓存文件已不存在：${record.localPath}');
+    }
+    if (!await targetDir.exists()) {
+      await targetDir.create(recursive: true);
+    }
+
+    final rawExt = p.extension(record.localPath).replaceFirst('.', '');
+    final ext = rawExt.isEmpty ? 'mp3' : rawExt;
+    final safeTitle = _sanitizeFileName(record.chapterTitle);
+    final sec = sectionNumber ?? 1;
+
+    var fileName = '$safeTitle.$ext';
+    final tpl = (filenameTemplate ?? '').trim();
+    if (tpl.isNotEmpty) {
+      fileName = tpl
+          .replaceAll('{section:04d}', sec.toString().padLeft(4, '0'))
+          .replaceAll('{section}', '$sec')
+          .replaceAll('{title}', safeTitle)
+          .replaceAll('{ext}', ext);
+      fileName = _sanitizeFileName(fileName);
+    }
+
+    final destPath = p.join(targetDir.path, fileName);
+    await srcFile.copy(destPath);
+    return destPath;
+  }
+
+  String _sanitizeFileName(String name) {
+    final cleaned = name.replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_').trim();
+    return cleaned.isEmpty ? 'chapter' : cleaned;
+  }
+
   Future<void> clearAllCache() async {
     final all = _records.values.toList();
     _records.clear();

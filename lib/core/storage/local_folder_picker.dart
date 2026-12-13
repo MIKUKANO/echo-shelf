@@ -7,12 +7,14 @@ import 'package:permission_handler/permission_handler.dart';
 class LocalFolderPickerService {
   const LocalFolderPickerService();
 
-  Future<String?> pickAudioDirectory() async {
+  Future<String?> pickAudioDirectory({
+    String dialogTitle = '选择有声书目录',
+  }) async {
     if (Platform.isAndroid) {
       await _ensureAndroidAudioPermission();
     }
     final selected = await FilePicker.getDirectoryPath(
-      dialogTitle: '选择有声书目录',
+      dialogTitle: dialogTitle,
     );
     if (selected == null || selected.trim().isEmpty) {
       return null;

@@ -2,11 +2,14 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/download/download_manager.dart';
 import '../core/models/audiobook.dart';
 import '../core/models/book_playback_settings.dart';
+import '../core/models/cached_chapter.dart';
 import '../core/models/chapter.dart';
 import '../core/models/playback_history.dart';
 import '../core/models/playback_state.dart';
@@ -35,6 +38,7 @@ class AppController extends ChangeNotifier {
     this.autoSyncOnInit = true,
   })  : _httpClient = httpClient ?? http.Client(),
         _audioEngine = audioEngine ?? JustAudioEngine(),
+        _overrideCacheRootResolver = cacheRootResolver,
         _folderPicker = folderPicker ?? const LocalFolderPickerService() {
     _localAudioProvider = LocalAudioSourceProvider(
       foldersReader: () => _localFolders,
@@ -42,7 +46,7 @@ class AppController extends ChangeNotifier {
 
     downloads = DownloadManager(
       httpClient: _httpClient,
-      cacheRootResolver: cacheRootResolver,
+      cacheRootResolver: _resolveEffectiveCacheRoot,
       providerLookup: providerFor,
       loadRecords: () => _prefs?.loadCachedChapters() ?? const [],
       saveRecords: (records) async {
@@ -65,12 +69,17 @@ class AppController extends ChangeNotifier {
       },
       cachedFileLookup: downloads.cachedFilePath,
       onHistoryUpdated: _recordPlaybackHistory,
+      onSaveSeekSteps: (rewindSec, forwardSec) async {
+        await _prefs?.saveRewindSeconds(rewindSec);
+        await _prefs?.saveForwardSeconds(forwardSec);
+      },
     );
     player.addListener(_forwardChildChanges);
   }
 
   final http.Client _httpClient;
   final AudioEngine _audioEngine;
+  final Future<Directory> Function()? _overrideCacheRootResolver;
   final LocalFolderPickerService _folderPicker;
   final bool autoSyncOnInit;
 
@@ -93,6 +102,7 @@ class AppController extends ChangeNotifier {
   List<Audiobook> _bookshelf = [];
   List<String> _localFolders = [];
   List<PlaybackHistoryEntry> _history = [];
+  String? _customCacheDir;
 
   bool get initialized => _initialized;
   bool get isSyncingRepos => _isSyncingRepos;
@@ -104,6 +114,69 @@ class AppController extends ChangeNotifier {
   List<PlaybackHistoryEntry> get history => List.unmodifiable(_history);
   List<SourceManifest> get installedSources => registry.installedSources;
   List<SourceManifest> get catalogSources => registry.catalogSources;
+  String? get customCacheDir => _customCacheDir;
+
+  Future<Directory> _resolveDefaultCacheRoot() async {
+    if (_overrideCacheRootResolver != null) {
+      return _overrideCacheRootResolver!();
+    }
+    final docs = await getApplicationDocumentsDirectory();
+    return Directory(p.join(docs.path, 'echo_shelf_cache'));
+  }
+
+  Future<Directory> _resolveEffectiveCacheRoot() async {
+    final custom = _customCacheDir?.trim();
+    if (custom != null && custom.isNotEmpty) {
+      return Directory(custom);
+    }
+    return _resolveDefaultCacheRoot();
+  }
+
+  Future<String> currentCacheDirectoryPath() =>
+      downloads.currentCacheDirectoryPath();
+
+  Future<String?> pickDirectoryPath({String dialogTitle = '选择目录'}) {
+    return _folderPicker.pickAudioDirectory(dialogTitle: dialogTitle);
+  }
+
+  Future<int> setCustomCacheDir(
+    String? newDir, {
+    bool migrateExisting = false,
+  }) async {
+    final trimmed = newDir?.trim();
+    final targetPath = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+
+    var moved = 0;
+    if (migrateExisting) {
+      final destDir = targetPath != null
+          ? Directory(targetPath)
+          : await _resolveDefaultCacheRoot();
+      moved = await downloads.migrateCacheTo(destDir);
+    }
+
+    _customCacheDir = targetPath;
+    await _prefs?.saveCustomCacheDir(targetPath);
+    notifyListeners();
+    return moved;
+  }
+
+  Future<String> exportCachedChapter(
+    CachedChapterRecord record,
+    Directory targetDir, {
+    int? sectionNumber,
+  }) async {
+    final parts = record.bookKey.split('::');
+    final sourceId = parts.isNotEmpty ? parts.first : '';
+    final manifest = registry.installedManifestFor(sourceId);
+    final template = manifest?.playback?.filenameTemplate;
+
+    return downloads.exportChapterToDirectory(
+      record,
+      targetDir,
+      filenameTemplate: template,
+      sectionNumber: sectionNumber,
+    );
+  }
 
   void _forwardChildChanges() {
     notifyListeners();
@@ -123,6 +196,12 @@ class AppController extends ChangeNotifier {
     _bookshelf = prefs.loadBookshelf();
     _localFolders = prefs.loadLocalFolders();
     _history = prefs.loadPlaybackHistory();
+    _customCacheDir = prefs.loadCustomCacheDir();
+
+    await player.setSeekSteps(
+      rewindSec: prefs.loadRewindSeconds(),
+      forwardSec: prefs.loadForwardSeconds(),
+    );
 
     registry.replaceRepos(prefs.loadSubscribedRepos());
     registry.replaceIndexes(prefs.loadRepoIndexes());

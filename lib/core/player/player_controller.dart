@@ -37,6 +37,9 @@ class PlayerController extends ChangeNotifier {
       int chapterIndex,
       int positionMs,
     )? onHistoryUpdated,
+    int initialRewindSeconds = 15,
+    int initialForwardSeconds = 30,
+    Future<void> Function(int rewindSec, int forwardSec)? onSaveSeekSteps,
   })  : _engine = engine,
         _providerLookup = providerLookup,
         _loadProgress = loadProgress,
@@ -44,7 +47,10 @@ class PlayerController extends ChangeNotifier {
         _loadBookSettings = loadBookSettings,
         _saveBookSettings = saveBookSettings,
         _cachedFileLookup = cachedFileLookup,
-        _onHistoryUpdated = onHistoryUpdated {
+        _onHistoryUpdated = onHistoryUpdated,
+        _rewindSeconds = initialRewindSeconds.clamp(5, 120),
+        _forwardSeconds = initialForwardSeconds.clamp(5, 120),
+        _onSaveSeekSteps = onSaveSeekSteps {
     _engine.setSkipCallbacks(
       onSkipToNext: skipToNext,
       onSkipToPrevious: skipToPrevious,
@@ -67,6 +73,7 @@ class PlayerController extends ChangeNotifier {
     int chapterIndex,
     int positionMs,
   )? _onHistoryUpdated;
+  final Future<void> Function(int rewindSec, int forwardSec)? _onSaveSeekSteps;
 
   late final StreamSubscription<AudioEngineSnapshot> _engineSub;
 
@@ -76,11 +83,15 @@ class PlayerController extends ChangeNotifier {
 
   bool _isPlaying = false;
   bool _isBuffering = false;
+  bool _isPlayingFromCache = false;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   double _speed = 1.0;
   int _skipIntroSec = 0;
   int _skipOutroSec = 0;
+  PlaybackLoopMode _loopMode = PlaybackLoopMode.sequential;
+  int _rewindSeconds;
+  int _forwardSeconds;
   String? _errorMessage;
 
   SleepTimerMode _sleepMode = SleepTimerMode.off;
@@ -102,11 +113,15 @@ class PlayerController extends ChangeNotifier {
   bool get hasActiveBook => _currentBook != null && currentChapter != null;
   bool get isPlaying => _isPlaying;
   bool get isBuffering => _isBuffering;
+  bool get isPlayingFromCache => _isPlayingFromCache;
   Duration get position => _position;
   Duration get duration => _duration;
   double get speed => _speed;
   int get skipIntroSec => _skipIntroSec;
   int get skipOutroSec => _skipOutroSec;
+  PlaybackLoopMode get loopMode => _loopMode;
+  int get rewindSeconds => _rewindSeconds;
+  int get forwardSeconds => _forwardSeconds;
   SleepTimerMode get sleepMode => _sleepMode;
   Duration? get sleepRemaining => _sleepRemaining;
   String? get errorMessage => _errorMessage;
@@ -157,6 +172,7 @@ class PlayerController extends ChangeNotifier {
     _speed = settings.speed;
     _skipIntroSec = settings.skipIntroSec;
     _skipOutroSec = settings.skipOutroSec;
+    _loopMode = settings.loopMode;
     _errorMessage = null;
 
     await _loadCurrentChapter(initialPosition: initialPosition);
@@ -183,6 +199,7 @@ class PlayerController extends ChangeNotifier {
 
     _handlingCompletion = false;
     _isBuffering = true;
+    _isPlayingFromCache = hasValidCache;
     _errorMessage = null;
     _position = initialPosition;
     _duration = chapter.durationMs > 0
@@ -295,6 +312,23 @@ class PlayerController extends ChangeNotifier {
     await _saveCurrentBookSettings();
   }
 
+  Future<void> setLoopMode(PlaybackLoopMode mode) async {
+    _loopMode = mode;
+    notifyListeners();
+    await _saveCurrentBookSettings();
+  }
+
+  Future<void> setSeekSteps({int? rewindSec, int? forwardSec}) async {
+    if (rewindSec != null) {
+      _rewindSeconds = rewindSec.clamp(5, 120);
+    }
+    if (forwardSec != null) {
+      _forwardSeconds = forwardSec.clamp(5, 120);
+    }
+    notifyListeners();
+    await _onSaveSeekSteps?.call(_rewindSeconds, _forwardSeconds);
+  }
+
   void setSleepTimer(Duration duration) {
     cancelSleepTimer(notify: false);
     if (duration <= Duration.zero) {
@@ -350,6 +384,7 @@ class PlayerController extends ChangeNotifier {
         skipIntroSec: _skipIntroSec,
         skipOutroSec: _skipOutroSec,
         speed: _speed,
+        loopMode: _loopMode,
       ),
     );
   }
@@ -418,6 +453,24 @@ class PlayerController extends ChangeNotifier {
   Future<void> _onChapterEnded() async {
     if (_sleepMode == SleepTimerMode.endOfChapter) {
       cancelSleepTimer(notify: false);
+      await _engine.pause();
+      await _persistCurrentProgress(force: true);
+      notifyListeners();
+      return;
+    }
+
+    if (_loopMode == PlaybackLoopMode.repeatOne) {
+      _handlingCompletion = false;
+      final intro = Duration(seconds: _skipIntroSec);
+      await _engine.seek(intro);
+      await _engine.play();
+      _position = intro;
+      await _persistCurrentProgress(force: true);
+      notifyListeners();
+      return;
+    }
+
+    if (_loopMode == PlaybackLoopMode.stopAfterChapter) {
       await _engine.pause();
       await _persistCurrentProgress(force: true);
       notifyListeners();

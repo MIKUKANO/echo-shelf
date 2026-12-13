@@ -4,13 +4,16 @@ import 'package:flutter/material.dart';
 
 import '../models/audiobook.dart';
 import 'app_typography.dart';
+import 'archive_design.dart';
 
-/// Editorial book cover widget supporting network images, local paths, and a typographic fallback.
+/// Editorial book cover widget supporting network images, local paths, and a typographic archive fallback.
 class BookCoverImage extends StatelessWidget {
   const BookCoverImage({
     super.key,
     required this.book,
-    this.borderRadius = const BorderRadius.all(Radius.circular(14)),
+    this.borderRadius = const BorderRadius.all(
+      Radius.circular(ArchiveDesign.coverRadius),
+    ),
   });
 
   final Audiobook book;
@@ -45,14 +48,19 @@ class BookCoverImage extends StatelessWidget {
         borderRadius: borderRadius,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.14),
+            color: Colors.black.withValues(alpha: 0.16),
             blurRadius: 12,
-            offset: const Offset(0, 6),
+            offset: const Offset(0, 5),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.06),
+            blurRadius: 4,
+            offset: const Offset(0, 2),
           ),
         ],
         border: Border.all(
-          color: colorScheme.onSurface.withValues(alpha: 0.08),
-          width: 0.6,
+          color: colorScheme.onSurface.withValues(alpha: 0.1),
+          width: 0.7,
         ),
       ),
       child: ClipRRect(
@@ -61,17 +69,18 @@ class BookCoverImage extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             inner,
-            // Subtle spine highlight on the left edge.
+            // Subtle book spine crease highlight on the left edge.
             Positioned(
               left: 0,
               top: 0,
               bottom: 0,
-              width: 6,
+              width: 7,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     colors: [
-                      Colors.white.withValues(alpha: 0.24),
+                      Colors.white.withValues(alpha: 0.28),
+                      Colors.black.withValues(alpha: 0.08),
                       Colors.transparent,
                     ],
                   ),
@@ -103,7 +112,7 @@ class _FallbackCover extends StatelessWidget {
           end: Alignment.bottomRight,
           colors: [
             colorScheme.primary.withValues(alpha: 0.22),
-            colorScheme.primary.withValues(alpha: 0.08),
+            colorScheme.primary.withValues(alpha: 0.07),
           ],
         ),
       ),
@@ -124,41 +133,59 @@ class _FallbackCover extends StatelessWidget {
             );
           }
 
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: SizedBox(
-                  width: (constraints.maxWidth - 20).clamp(48.0, 220.0),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        glyph,
-                        style: TextStyle(
-                          fontSize: 28,
-                          fontWeight: FontWeight.w700,
-                          color: colorScheme.primary,
-                        ),
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                        color: colorScheme.primary.withValues(alpha: 0.18),
+                        width: 0.8,
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        book.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: colorScheme.onSurface.withValues(alpha: 0.78),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: SizedBox(
+                      width: (constraints.maxWidth - 20).clamp(48.0, 220.0),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            glyph,
+                            style: TextStyle(
+                              fontSize: 28,
+                              fontWeight: FontWeight.w700,
+                              color: colorScheme.primary,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            book.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color:
+                                  colorScheme.onSurface.withValues(alpha: 0.82),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           );
         },
       ),
@@ -181,7 +208,9 @@ class BookCoverGridTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: const BorderRadius.all(Radius.circular(14)),
+      borderRadius: const BorderRadius.all(
+        Radius.circular(ArchiveDesign.coverRadius),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -217,7 +246,7 @@ class BookCoverGridTile extends StatelessWidget {
   }
 }
 
-/// List tile displaying an audiobook cover alongside metadata.
+/// Archive-styled list tile displaying an audiobook cover alongside metadata.
 class BookCoverListTile extends StatelessWidget {
   const BookCoverListTile({
     super.key,
@@ -232,76 +261,59 @@ class BookCoverListTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Card(
-      elevation: 0,
+    return ArchivePanel(
       margin: const EdgeInsets.only(bottom: 10),
-      shape: RoundedRectangleBorder(
-        borderRadius: const BorderRadius.all(Radius.circular(16)),
-        side: BorderSide(
-          color: colorScheme.onSurface.withValues(alpha: 0.08),
-        ),
-      ),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: const BorderRadius.all(Radius.circular(16)),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 56,
-                height: 76,
-                child: BookCoverImage(
-                  book: book,
-                  borderRadius: const BorderRadius.all(Radius.circular(10)),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      book.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      [
-                        if (book.author.isNotEmpty) book.author,
-                        if (book.totalChapters > 0) '${book.totalChapters} 章节',
-                      ].join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTypography.caption(context),
-                    ),
-                    if (book.description.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        book.description,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTypography.mutedBody(context)
-                            .copyWith(fontSize: 12),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (trailing != null) ...[
-                const SizedBox(width: 8),
-                trailing!,
-              ],
-            ],
+      padding: const EdgeInsets.all(12),
+      onTap: onTap,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 56,
+            height: 76,
+            child: BookCoverImage(book: book),
           ),
-        ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  book.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  [
+                    if (book.author.isNotEmpty) book.author,
+                    if (book.totalChapters > 0) '${book.totalChapters} 章节',
+                  ].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.caption(context),
+                ),
+                if (book.description.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    book.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        AppTypography.mutedBody(context).copyWith(fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (trailing != null) ...[
+            const SizedBox(width: 8),
+            trailing!,
+          ],
+        ],
       ),
     );
   }

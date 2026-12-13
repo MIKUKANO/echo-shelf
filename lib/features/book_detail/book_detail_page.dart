@@ -6,10 +6,11 @@ import '../../core/models/audiobook.dart';
 import '../../core/models/chapter.dart';
 import '../../core/player/duration_formatter.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/archive_design.dart';
 import '../../core/theme/book_cover_card.dart';
 import '../player/full_player_page.dart';
 
-/// Audiobook detail page displaying metadata, bookshelf toggle, offline cache controls, and chapters.
+/// Audiobook detail page with ArchivePanel metadata, chapter order toggle, and offline caching.
 class BookDetailPage extends StatefulWidget {
   const BookDetailPage({
     super.key,
@@ -28,6 +29,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
   late Audiobook _book = widget.book;
   List<AudioChapter> _chapters = const [];
   bool _loading = true;
+  bool _descending = false;
   String? _error;
 
   @override
@@ -165,111 +167,121 @@ class _BookDetailPageState extends State<BookDetailPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SizedBox(
-                              width: 108,
-                              height: 150,
-                              child: BookCoverImage(book: _book),
-                            ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    _book.title,
-                                    style: AppTypography.sectionTitle(context),
-                                  ),
-                                  if (_book.author.isNotEmpty) ...[
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      '作者 / 主播：${_book.author}',
-                                      style: AppTypography.mutedBody(context),
-                                    ),
-                                  ],
-                                  const SizedBox(height: 8),
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: 6,
-                                    children: [
-                                      Chip(
-                                        label: Text(_book.sourceId),
-                                        visualDensity: VisualDensity.compact,
-                                      ),
-                                      ..._book.tags.take(3).map(
-                                            (t) => Chip(
-                                              label: Text(t),
-                                              visualDensity:
-                                                  VisualDensity.compact,
-                                            ),
-                                          ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
-                                    children: [
-                                      if (_chapters.isNotEmpty)
-                                        FilledButton.icon(
-                                          onPressed: () => _startPlayback(),
-                                          icon: const Icon(
-                                              Icons.play_arrow_rounded),
-                                          label: Text(primaryPlayLabel),
-                                        ),
-                                      FilledButton.tonalIcon(
-                                        onPressed: () async {
-                                          final added = await widget.controller
-                                              .toggleBookshelf(_book);
-                                          if (!context.mounted) return;
-                                          ScaffoldMessenger.of(context)
-                                              .showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                added ? '已加入书架' : '已从书架移除',
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                        icon: Icon(
-                                          inShelf
-                                              ? Icons.bookmark_added_rounded
-                                              : Icons.bookmark_add_outlined,
-                                        ),
-                                        label: Text(inShelf ? '已在书架' : '加入书架'),
-                                      ),
-                                      if (!isLocalSource &&
-                                          _chapters.isNotEmpty)
-                                        OutlinedButton.icon(
-                                          onPressed: () async {
-                                            await downloads.enqueueAll(
-                                              _book,
-                                              _chapters,
-                                            );
-                                            if (!context.mounted) return;
-                                            ScaffoldMessenger.of(context)
-                                                .showSnackBar(
-                                              const SnackBar(
-                                                content: Text('已将全部未缓存章节加入下载队列'),
-                                              ),
-                                            );
-                                          },
-                                          icon: const Icon(
-                                            Icons.download_for_offline_outlined,
-                                          ),
-                                          label: const Text('全部缓存'),
-                                        ),
-                                    ],
-                                  ),
-                                ],
+                        ArchivePanel(
+                          padding: const EdgeInsets.all(14),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                width: 102,
+                                height: 142,
+                                child: BookCoverImage(book: _book),
                               ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _book.sourceId.toUpperCase(),
+                                      style: ArchiveDesign.codeStyle(
+                                        context,
+                                        color: colorScheme.primary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      _book.title,
+                                      style: AppTypography.sectionTitle(context),
+                                    ),
+                                    if (_book.author.isNotEmpty) ...[
+                                      const SizedBox(height: 5),
+                                      Text(
+                                        '作者：${_book.author}',
+                                        style: AppTypography.mutedBody(context)
+                                            .copyWith(fontSize: 13),
+                                      ),
+                                    ],
+                                    if (_book.narrator.isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '播讲：${_book.narrator}',
+                                        style: AppTypography.mutedBody(context)
+                                            .copyWith(fontSize: 13),
+                                      ),
+                                    ],
+                                    if (_book.tags.isNotEmpty) ...[
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 6,
+                                        children: _book.tags
+                                            .take(3)
+                                            .map(
+                                              (t) => Chip(
+                                                label: Text(t),
+                                                visualDensity:
+                                                    VisualDensity.compact,
+                                              ),
+                                            )
+                                            .toList(),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            if (_chapters.isNotEmpty)
+                              FilledButton.icon(
+                                onPressed: () => _startPlayback(),
+                                icon: const Icon(Icons.play_arrow_rounded),
+                                label: Text(primaryPlayLabel),
+                              ),
+                            FilledButton.tonalIcon(
+                              onPressed: () async {
+                                final added = await widget.controller
+                                    .toggleBookshelf(_book);
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(added ? '已加入书架' : '已从书架移除'),
+                                  ),
+                                );
+                              },
+                              icon: Icon(
+                                inShelf
+                                    ? Icons.bookmark_added_rounded
+                                    : Icons.bookmark_add_outlined,
+                              ),
+                              label: Text(inShelf ? '已在书架' : '加入书架'),
                             ),
+                            if (!isLocalSource && _chapters.isNotEmpty)
+                              OutlinedButton.icon(
+                                onPressed: () async {
+                                  await downloads.enqueueAll(_book, _chapters);
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('已将全部未缓存章节加入下载队列'),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(
+                                  Icons.download_for_offline_outlined,
+                                ),
+                                label: const Text('全部缓存'),
+                              ),
                           ],
                         ),
                         if (_book.description.isNotEmpty) ...[
-                          const SizedBox(height: 18),
+                          const SizedBox(height: 16),
                           Text('内容简介', style: AppTypography.sectionTitle(context)),
                           const SizedBox(height: 6),
                           Text(
@@ -277,10 +289,27 @@ class _BookDetailPageState extends State<BookDetailPage> {
                             style: AppTypography.mutedBody(context),
                           ),
                         ],
-                        const SizedBox(height: 20),
-                        Text(
-                          '章节目录 (${_chapters.length})',
-                          style: AppTypography.sectionTitle(context),
+                        const SizedBox(height: 18),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '章节目录 (${_chapters.length})',
+                              style: AppTypography.sectionTitle(context),
+                            ),
+                            if (_chapters.length > 1)
+                              TextButton.icon(
+                                onPressed: () =>
+                                    setState(() => _descending = !_descending),
+                                icon: Icon(
+                                  _descending
+                                      ? Icons.arrow_upward_rounded
+                                      : Icons.arrow_downward_rounded,
+                                  size: 16,
+                                ),
+                                label: Text(_descending ? '倒序' : '正序'),
+                              ),
+                          ],
                         ),
                       ],
                     ),
@@ -332,10 +361,13 @@ class _BookDetailPageState extends State<BookDetailPage> {
                       itemCount: _chapters.length,
                       separatorBuilder: (_, __) => Divider(
                         height: 1,
-                        color: colorScheme.onSurface.withValues(alpha: 0.06),
+                        color: ArchiveDesign.borderColor(context),
                       ),
-                      itemBuilder: (context, index) {
-                        final chapter = _chapters[index];
+                      itemBuilder: (context, displayIndex) {
+                        final rawIndex = _descending
+                            ? _chapters.length - 1 - displayIndex
+                            : displayIndex;
+                        final chapter = _chapters[rawIndex];
                         final isSelected = activeBook?.id == _book.id &&
                             activeBook?.sourceId == _book.sourceId &&
                             activeChapter?.id == chapter.id;
@@ -404,7 +436,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                 ? colorScheme.primary
                                 : colorScheme.primary.withValues(alpha: 0.1),
                             child: Text(
-                              '${index + 1}',
+                              '${rawIndex + 1}',
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -436,7 +468,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
                               if (downloadIcon != null) downloadIcon,
                             ],
                           ),
-                          onTap: () => _startPlayback(startIndex: index),
+                          onTap: () => _startPlayback(startIndex: rawIndex),
                         );
                       },
                     ),

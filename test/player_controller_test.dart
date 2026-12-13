@@ -235,4 +235,67 @@ void main() {
 
     controller.dispose();
   });
+
+  test('supports repeatOne, stopAfterChapter loop modes and custom seek steps',
+      () async {
+    final engine = _FakeAudioEngine();
+    final savedProgress = <String, PlaybackProgress>{};
+    final savedSettings = <String, BookPlaybackSettings>{
+      'stub::b1': const BookPlaybackSettings(skipIntroSec: 8),
+    };
+    int savedRewind = 15;
+    int savedForward = 30;
+
+    final controller = PlayerController(
+      engine: engine,
+      providerLookup: (_) => _StubProvider(),
+      loadProgress: (k) => savedProgress[k],
+      saveProgress: (k, p) async => savedProgress[k] = p,
+      loadBookSettings: (k) =>
+          savedSettings[k] ?? const BookPlaybackSettings(),
+      saveBookSettings: (k, s) async => savedSettings[k] = s,
+      onSaveSeekSteps: (r, f) async {
+        savedRewind = r;
+        savedForward = f;
+      },
+    );
+
+    await controller.setSeekSteps(rewindSec: 10, forwardSec: 60);
+    expect(controller.rewindSeconds, 10);
+    expect(controller.forwardSeconds, 60);
+    expect(savedRewind, 10);
+    expect(savedForward, 60);
+
+    await controller.playBook(book, chapters, startIndex: 0);
+    await controller.setLoopMode(PlaybackLoopMode.repeatOne);
+    expect(savedSettings['stub::b1']?.loopMode, PlaybackLoopMode.repeatOne);
+
+    engine.emitSnapshot(
+      const AudioEngineSnapshot(
+        playing: false,
+        position: Duration(seconds: 120),
+        duration: Duration(seconds: 120),
+        completed: true,
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.currentIndex, 0);
+    expect(engine.lastSeek, const Duration(seconds: 8));
+
+    await controller.setLoopMode(PlaybackLoopMode.stopAfterChapter);
+    final pausesBefore = engine.pauseCount;
+    engine.emitSnapshot(
+      const AudioEngineSnapshot(
+        playing: false,
+        position: Duration(seconds: 120),
+        duration: Duration(seconds: 120),
+        completed: true,
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.currentIndex, 0);
+    expect(engine.pauseCount, greaterThan(pausesBefore));
+
+    controller.dispose();
+  });
 }

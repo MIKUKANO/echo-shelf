@@ -1,30 +1,34 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-/// Frosted glass container inspired by Wenku8_Flutter's liquid-glass overlays.
+import 'archive_design.dart';
+
+/// Milky frosted-glass container inspired by mikufoxxx/Wenku8_Flutter.
 class GlassSurface extends StatelessWidget {
   const GlassSurface({
     super.key,
     required this.child,
     this.borderRadius = const BorderRadius.all(Radius.circular(24)),
     this.padding = const EdgeInsets.all(12),
-    this.blurSigma = 18,
+    this.blurSigma = 20,
+    this.tintOpacity = 0.84,
   });
 
   final Widget child;
   final BorderRadius borderRadius;
   final EdgeInsetsGeometry padding;
   final double blurSigma;
+  final double tintOpacity;
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final tint = isDark
-        ? const Color(0xFF1D2128).withValues(alpha: 0.78)
-        : Colors.white.withValues(alpha: 0.78);
+    final brightness = Theme.of(context).brightness;
+    final isDark = brightness == Brightness.dark;
+    final tint = ArchiveDesign.glassTint(brightness, opacity: tintOpacity);
     final border = isDark
-        ? Colors.white.withValues(alpha: 0.12)
+        ? Colors.white.withValues(alpha: 0.14)
         : Colors.black.withValues(alpha: 0.08);
 
     return ClipRRect(
@@ -39,8 +43,8 @@ class GlassSurface extends StatelessWidget {
             border: Border.all(color: border, width: 0.8),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.32 : 0.08),
-                blurRadius: 20,
+                color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.09),
+                blurRadius: 22,
                 offset: const Offset(0, 8),
               ),
             ],
@@ -64,7 +68,7 @@ class GlassDockItem {
   final IconData activeIcon;
 }
 
-/// Floating frosted-glass bottom navigation dock.
+/// Centered compact milky-glass floating bottom navigation capsule.
 class GlassDock extends StatelessWidget {
   const GlassDock({
     super.key,
@@ -80,58 +84,68 @@ class GlassDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return GlassSurface(
-      borderRadius: const BorderRadius.all(Radius.circular(28)),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: List.generate(items.length, (index) {
-          final item = items[index];
-          final selected = index == currentIndex;
-          final foreground = selected
-              ? colorScheme.primary
-              : colorScheme.onSurface.withValues(alpha: 0.62);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 320),
+      child: GlassSurface(
+        borderRadius: const BorderRadius.all(Radius.circular(28)),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
+          children: List.generate(items.length, (index) {
+            final item = items[index];
+            final selected = index == currentIndex;
+            final foreground = selected
+                ? colorScheme.primary
+                : colorScheme.onSurface.withValues(alpha: 0.62);
 
-          return Expanded(
-            child: InkWell(
-              borderRadius: const BorderRadius.all(Radius.circular(22)),
-              onTap: () => onTap(index),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                curve: Curves.easeOutCubic,
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? colorScheme.primary.withValues(alpha: 0.12)
-                      : Colors.transparent,
-                  borderRadius: const BorderRadius.all(Radius.circular(22)),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      selected ? item.activeIcon : item.icon,
-                      size: 22,
-                      color: foreground,
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      item.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            return Expanded(
+              child: InkWell(
+                borderRadius: const BorderRadius.all(Radius.circular(22)),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  onTap(index);
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? colorScheme.primary
+                            .withValues(alpha: isDark ? 0.22 : 0.12)
+                        : Colors.transparent,
+                    borderRadius: const BorderRadius.all(Radius.circular(22)),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        selected ? item.activeIcon : item.icon,
+                        size: 20,
                         color: foreground,
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 2),
+                      Text(
+                        item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
+                          color: foreground,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          );
-        }),
+            );
+          }),
+        ),
       ),
     );
   }

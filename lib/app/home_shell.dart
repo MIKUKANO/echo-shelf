@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/theme/archive_design.dart';
 import '../core/theme/glass_surface.dart';
 import '../features/bookshelf/bookshelf_page.dart';
 import '../features/discover/discover_page.dart';
@@ -8,7 +9,7 @@ import '../features/settings/settings_page.dart';
 import '../features/sources/sources_page.dart';
 import 'app_controller.dart';
 
-/// Main application shell hosting the 4 modular tabs and floating GlassDock.
+/// Main application shell hosting the 4 modular tabs, edge fade, and centered GlassDock.
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key, required this.controller});
 
@@ -64,17 +65,23 @@ class _HomeShellState extends State<HomeShell> {
             index: _currentIndex,
             children: pages,
           ),
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: ScrollEdgeFade(fromBottom: true, height: 148),
+          ),
           Positioned(
             left: 14,
             right: 14,
-            bottom: 12,
+            bottom: 10,
             child: SafeArea(
               top: false,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   MiniPlayerBar(controller: widget.controller),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   GlassDock(
                     items: _dockItems,
                     currentIndex: _currentIndex,

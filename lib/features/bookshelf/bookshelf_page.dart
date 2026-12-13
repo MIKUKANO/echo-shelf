@@ -4,6 +4,7 @@ import '../../app/app_controller.dart';
 import '../../core/models/audiobook.dart';
 import '../../core/player/duration_formatter.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/archive_design.dart';
 import '../../core/theme/book_cover_card.dart';
 import '../book_detail/book_detail_page.dart';
 import '../history/history_page.dart';
@@ -118,7 +119,11 @@ class _BookshelfPageState extends State<BookshelfPage> {
           slivers: [
             SliverAppBar(
               floating: true,
-              title: Text('回声书架', style: AppTypography.pageTitle(context)),
+              toolbarHeight: 64,
+              title: const ArchiveMasthead(
+                title: '回声书架',
+                code: 'ARCHIVE · BOOKSHELF',
+              ),
               actions: [
                 IconButton(
                   tooltip: '播放历史记录',
@@ -153,66 +158,54 @@ class _BookshelfPageState extends State<BookshelfPage> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                 sliver: SliverToBoxAdapter(
-                  child: Card(
-                    elevation: 0,
+                  child: ArchivePanel(
                     color: colorScheme.primary.withValues(alpha: 0.08),
-                    shape: RoundedRectangleBorder(
-                      borderRadius:
-                          const BorderRadius.all(Radius.circular(18)),
-                      side: BorderSide(
-                        color: colorScheme.primary.withValues(alpha: 0.16),
-                      ),
-                    ),
-                    child: InkWell(
-                      borderRadius:
-                          const BorderRadius.all(Radius.circular(18)),
-                      onTap: () => _openDetail(recent.book),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Row(
-                          children: [
-                            SizedBox(
-                              width: 44,
-                              height: 58,
-                              child: BookCoverImage(
-                                book: recent.book,
-                                borderRadius:
-                                    const BorderRadius.all(Radius.circular(8)),
-                              ),
+                    borderColor: colorScheme.primary.withValues(alpha: 0.2),
+                    padding: const EdgeInsets.all(12),
+                    onTap: () => _openDetail(recent.book),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 44,
+                          height: 58,
+                          child: BookCoverImage(
+                            book: recent.book,
+                            borderRadius: const BorderRadius.all(
+                              Radius.circular(ArchiveDesign.coverRadius),
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '继续收听 · ${recent.book.title}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    '第${recent.chapterIndex + 1}章 · '
-                                    '${recent.chapterTitle} '
-                                    '(${formatPlaybackDuration(Duration(milliseconds: recent.positionMs))})',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppTypography.caption(context),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              color: colorScheme.primary,
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '继续收听 · ${recent.book.title}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '第${recent.chapterIndex + 1}章 · '
+                                '${recent.chapterTitle} '
+                                '(${formatPlaybackDuration(Duration(milliseconds: recent.positionMs))})',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.caption(context),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: colorScheme.primary,
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -221,53 +214,43 @@ class _BookshelfPageState extends State<BookshelfPage> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 170),
                 sliver: SliverToBoxAdapter(
-                  child: Card(
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius:
-                          const BorderRadius.all(Radius.circular(20)),
-                      side: BorderSide(
-                        color: colorScheme.onSurface.withValues(alpha: 0.08),
-                      ),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        children: [
-                          Container(
-                            width: 60,
-                            height: 60,
-                            decoration: BoxDecoration(
-                              color:
-                                  colorScheme.primary.withValues(alpha: 0.12),
-                              borderRadius:
-                                  const BorderRadius.all(Radius.circular(18)),
-                            ),
-                            child: Icon(
-                              Icons.headphones_rounded,
-                              size: 30,
-                              color: colorScheme.primary,
+                  child: ArchivePanel(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 60,
+                          height: 60,
+                          decoration: BoxDecoration(
+                            color: colorScheme.primary.withValues(alpha: 0.12),
+                            borderRadius: const BorderRadius.all(
+                              Radius.circular(ArchiveDesign.panelRadius),
                             ),
                           ),
-                          const SizedBox(height: 16),
-                          Text(
-                            '书架还是空的',
-                            style: AppTypography.sectionTitle(context),
+                          child: Icon(
+                            Icons.headphones_rounded,
+                            size: 30,
+                            color: colorScheme.primary,
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '可导入本机 MP3 / M4B / FLAC 目录，或在「发现」页面浏览 LibriVox、RSS 播客后加入书架。',
-                            textAlign: TextAlign.center,
-                            style: AppTypography.mutedBody(context),
-                          ),
-                          const SizedBox(height: 18),
-                          FilledButton.icon(
-                            onPressed: _showAddLocalFolderDialog,
-                            icon: const Icon(Icons.folder_open_rounded),
-                            label: const Text('导入本地音频库'),
-                          ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          '书架还是空的',
+                          style: AppTypography.sectionTitle(context),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '可导入本机 MP3 / M4B / FLAC 目录，或在「发现」页面浏览已安装音源加入书架。',
+                          textAlign: TextAlign.center,
+                          style: AppTypography.mutedBody(context),
+                        ),
+                        const SizedBox(height: 18),
+                        FilledButton.icon(
+                          onPressed: _showAddLocalFolderDialog,
+                          icon: const Icon(Icons.folder_open_rounded),
+                          label: const Text('导入本地音频库'),
+                        ),
+                      ],
                     ),
                   ),
                 ),

@@ -32,6 +32,9 @@ class AppPreferences {
   static const _cachedChaptersKey = 'echo_cached_chapters_v1';
   static const _historyKey = 'echo_playback_history_v1';
   static const _installedSourcesKey = 'echo_installed_sources_v1';
+  static const _rewindSecKey = 'echo_seek_rewind_sec_v1';
+  static const _forwardSecKey = 'echo_seek_forward_sec_v1';
+  static const _customCacheDirKey = 'echo_custom_cache_dir_v1';
 
   ThemeMode loadThemeMode() {
     final raw = _prefs.getString(_themeModeKey);
@@ -277,6 +280,37 @@ class AppPreferences {
   Future<void> saveInstalledSources(List<SourceManifest> sources) async {
     final encoded = jsonEncode(sources.map((s) => s.toJson()).toList());
     await _prefs.setString(_installedSourcesKey, encoded);
+  }
+
+  int loadRewindSeconds() {
+    return (_prefs.getInt(_rewindSecKey) ?? 15).clamp(5, 120);
+  }
+
+  Future<void> saveRewindSeconds(int seconds) async {
+    await _prefs.setInt(_rewindSecKey, seconds.clamp(5, 120));
+  }
+
+  int loadForwardSeconds() {
+    return (_prefs.getInt(_forwardSecKey) ?? 30).clamp(5, 120);
+  }
+
+  Future<void> saveForwardSeconds(int seconds) async {
+    await _prefs.setInt(_forwardSecKey, seconds.clamp(5, 120));
+  }
+
+  String? loadCustomCacheDir() {
+    final raw = _prefs.getString(_customCacheDirKey)?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    return raw;
+  }
+
+  Future<void> saveCustomCacheDir(String? path) async {
+    final trimmed = path?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      await _prefs.remove(_customCacheDirKey);
+    } else {
+      await _prefs.setString(_customCacheDirKey, trimmed);
+    }
   }
 }
 

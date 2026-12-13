@@ -1,13 +1,23 @@
+import 'dart:io';
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app/app_controller.dart';
+import '../../core/download/download_manager.dart';
+import '../../core/models/audiobook.dart';
+import '../../core/models/book_playback_settings.dart';
 import '../../core/player/duration_formatter.dart';
 import '../../core/player/player_controller.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/archive_design.dart';
 import '../../core/theme/book_cover_card.dart';
 import '../../core/theme/glass_surface.dart';
+import '../sources/source_config_sheet.dart';
 
-/// Immersive full-screen audiobook player with speed, sleep timer, skip intro/outro, and chapter sheet.
+/// Immersive full-screen audiobook player with ambient cover blur, archive metadata flip,
+/// customizable playback options, and milky-glass tool dock.
 class FullPlayerPage extends StatefulWidget {
   const FullPlayerPage({super.key, required this.controller});
 
@@ -19,6 +29,7 @@ class FullPlayerPage extends StatefulWidget {
 
 class _FullPlayerPageState extends State<FullPlayerPage> {
   double? _dragSeconds;
+  bool _showDescriptionCard = false;
 
   Future<void> _showSpeedSheet(PlayerController player) async {
     const presets = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
@@ -43,9 +54,9 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                   Slider(
                     min: 0.5,
                     max: 3.0,
-                    divisions: 25,
+                    divisions: 50,
                     value: player.speed.clamp(0.5, 3.0),
-                    label: '${player.speed.toStringAsFixed(1)}x',
+                    label: '${player.speed.toStringAsFixed(2)}x',
                     onChanged: (v) => player.setSpeed(v),
                   ),
                   const SizedBox(height: 8),
@@ -53,11 +64,14 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                     spacing: 8,
                     runSpacing: 8,
                     children: presets.map((p) {
-                      final selected = (player.speed - p).abs() < 0.05;
+                      final selected = (player.speed - p).abs() < 0.04;
                       return ChoiceChip(
                         label: Text('${p}x'),
                         selected: selected,
-                        onSelected: (_) => player.setSpeed(p),
+                        onSelected: (_) {
+                          HapticFeedback.selectionClick();
+                          player.setSpeed(p);
+                        },
                       );
                     }).toList(),
                   ),
@@ -79,55 +93,57 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
           listenable: player,
           builder: (context, _) {
             return SafeArea(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 6,
-                    ),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        '睡眠定时关闭',
-                        style: AppTypography.sectionTitle(context),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 6,
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          '睡眠定时关闭',
+                          style: AppTypography.sectionTitle(context),
+                        ),
                       ),
                     ),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.timer_off_outlined),
-                    title: const Text('关闭定时'),
-                    trailing: player.sleepMode == SleepTimerMode.off
-                        ? const Icon(Icons.check_rounded)
-                        : null,
-                    onTap: () {
-                      player.cancelSleepTimer();
-                      Navigator.of(context).pop();
-                    },
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.skip_next_outlined),
-                    title: const Text('播完当前章节后停止'),
-                    trailing: player.sleepMode == SleepTimerMode.endOfChapter
-                        ? const Icon(Icons.check_rounded)
-                        : null,
-                    onTap: () {
-                      player.setSleepEndOfChapter();
-                      Navigator.of(context).pop();
-                    },
-                  ),
-                  for (final minutes in [15, 30, 45, 60])
                     ListTile(
-                      leading: const Icon(Icons.bedtime_outlined),
-                      title: Text('$minutes 分钟后停止'),
+                      leading: const Icon(Icons.timer_off_outlined),
+                      title: const Text('关闭定时'),
+                      trailing: player.sleepMode == SleepTimerMode.off
+                          ? const Icon(Icons.check_rounded)
+                          : null,
                       onTap: () {
-                        player.setSleepTimer(Duration(minutes: minutes));
+                        player.cancelSleepTimer();
                         Navigator.of(context).pop();
                       },
                     ),
-                  const SizedBox(height: 8),
-                ],
+                    ListTile(
+                      leading: const Icon(Icons.skip_next_outlined),
+                      title: const Text('播完当前章节后停止'),
+                      trailing: player.sleepMode == SleepTimerMode.endOfChapter
+                          ? const Icon(Icons.check_rounded)
+                          : null,
+                      onTap: () {
+                        player.setSleepEndOfChapter();
+                        Navigator.of(context).pop();
+                      },
+                    ),
+                    for (final minutes in [15, 30, 45, 60, 90])
+                      ListTile(
+                        leading: const Icon(Icons.bedtime_outlined),
+                        title: Text('$minutes 分钟后停止'),
+                        onTap: () {
+                          player.setSleepTimer(Duration(minutes: minutes));
+                          Navigator.of(context).pop();
+                        },
+                      ),
+                    const SizedBox(height: 8),
+                  ],
+                ),
               ),
             );
           },
@@ -150,11 +166,21 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '单书片头/片尾跳过设置',
-                    style: AppTypography.sectionTitle(context),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '单书片头/片尾跳过设置',
+                        style: AppTypography.sectionTitle(context),
+                      ),
+                      TextButton(
+                        onPressed: () =>
+                            player.updateSkipSettings(introSec: 0, outroSec: 0),
+                        child: const Text('重置'),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   Text('跳过片头：${player.skipIntroSec} 秒'),
                   Slider(
                     min: 0,
@@ -165,7 +191,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                     onChanged: (v) =>
                         player.updateSkipSettings(introSec: v.round()),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   Text('跳过片尾：${player.skipOutroSec} 秒'),
                   Slider(
                     min: 0,
@@ -186,43 +212,290 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
   }
 
   Future<void> _showChaptersSheet(PlayerController player) async {
+    var descending = false;
+    final scrollController = ScrollController();
+
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (sheetContext) {
-        final chapters = player.chapters;
-        final colorScheme = Theme.of(sheetContext).colorScheme;
-        return ListView.separated(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-          itemCount: chapters.length,
-          separatorBuilder: (_, __) => const Divider(height: 1),
-          itemBuilder: (context, index) {
-            final ch = chapters[index];
-            final active = index == player.currentIndex;
-            return ListTile(
-              leading: Text(
-                '${index + 1}',
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: active ? colorScheme.primary : null,
-                ),
-              ),
-              title: Text(
-                ch.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontWeight: active ? FontWeight.w700 : FontWeight.w400,
-                  color: active ? colorScheme.primary : null,
-                ),
-              ),
-              trailing: active
-                  ? Icon(Icons.graphic_eq_rounded, color: colorScheme.primary)
-                  : null,
-              onTap: () {
-                Navigator.of(context).pop();
-                player.jumpToChapter(index);
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            final chapters = player.chapters;
+            final colorScheme = Theme.of(context).colorScheme;
+            final book = player.currentBook;
+            final bookKey = book != null
+                ? DownloadManager.bookKeyFor(book.sourceId, book.id)
+                : '';
+
+            return DraggableScrollableSheet(
+              expand: false,
+              initialChildSize: 0.65,
+              maxChildSize: 0.9,
+              minChildSize: 0.4,
+              builder: (_, controller) {
+                return Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 12, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '章节目录 (${chapters.length})',
+                              style: AppTypography.sectionTitle(context),
+                            ),
+                          ),
+                          TextButton.icon(
+                            onPressed: () {
+                              final targetPos = descending
+                                  ? (chapters.length - 1 - player.currentIndex)
+                                  : player.currentIndex;
+                              final offset =
+                                  (targetPos * 56.0).clamp(0.0, 999999.0);
+                              if (scrollController.hasClients) {
+                                scrollController.animateTo(
+                                  offset,
+                                  duration: const Duration(milliseconds: 260),
+                                  curve: Curves.easeOutCubic,
+                                );
+                              }
+                            },
+                            icon: const Icon(Icons.my_location_rounded, size: 16),
+                            label: const Text('定位当前'),
+                          ),
+                          IconButton(
+                            tooltip: descending ? '切换正序' : '切换倒序',
+                            onPressed: () =>
+                                setModalState(() => descending = !descending),
+                            icon: Icon(
+                              descending
+                                  ? Icons.arrow_upward_rounded
+                                  : Icons.arrow_downward_rounded,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    Expanded(
+                      child: ListView.separated(
+                        controller: scrollController,
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                        itemCount: chapters.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (context, displayIdx) {
+                          final rawIndex = descending
+                              ? chapters.length - 1 - displayIdx
+                              : displayIdx;
+                          final ch = chapters[rawIndex];
+                          final active = rawIndex == player.currentIndex;
+                          final cached = bookKey.isNotEmpty &&
+                              widget.controller.downloads
+                                  .isCached(bookKey, ch.id);
+
+                          return ListTile(
+                            leading: Text(
+                              '${rawIndex + 1}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: active ? colorScheme.primary : null,
+                              ),
+                            ),
+                            title: Text(
+                              ch.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight:
+                                    active ? FontWeight.w700 : FontWeight.w400,
+                                color: active ? colorScheme.primary : null,
+                              ),
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (cached)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: Icon(
+                                      Icons.offline_pin_rounded,
+                                      size: 16,
+                                      color: colorScheme.primary,
+                                    ),
+                                  ),
+                                if (active)
+                                  Icon(
+                                    Icons.graphic_eq_rounded,
+                                    color: colorScheme.primary,
+                                  ),
+                              ],
+                            ),
+                            onTap: () {
+                              Navigator.of(context).pop();
+                              player.jumpToChapter(rawIndex);
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                );
               },
+            );
+          },
+        );
+      },
+    );
+    scrollController.dispose();
+  }
+
+  Future<void> _showPlaybackOptionsSheet(PlayerController player) async {
+    const stepPresets = [5, 10, 15, 30, 60];
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return ListenableBuilder(
+          listenable: widget.controller,
+          builder: (context, _) {
+            final book = player.currentBook;
+            final chapter = player.currentChapter;
+            final isLocal = book == null || book.sourceId == 'local-audio';
+            final manifest = book != null
+                ? widget.controller.registry.installedManifestFor(book.sourceId)
+                : null;
+            final bookKey = book != null
+                ? DownloadManager.bookKeyFor(book.sourceId, book.id)
+                : '';
+            final isCached = book != null &&
+                chapter != null &&
+                widget.controller.downloads.isCached(bookKey, chapter.id);
+
+            return SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('播放选项', style: AppTypography.sectionTitle(context)),
+                    const SizedBox(height: 14),
+                    Text(
+                      '播完当前章后行为',
+                      style: AppTypography.caption(context),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('顺序连播'),
+                          selected:
+                              player.loopMode == PlaybackLoopMode.sequential,
+                          onSelected: (_) =>
+                              player.setLoopMode(PlaybackLoopMode.sequential),
+                        ),
+                        ChoiceChip(
+                          label: const Text('单集循环'),
+                          selected:
+                              player.loopMode == PlaybackLoopMode.repeatOne,
+                          onSelected: (_) =>
+                              player.setLoopMode(PlaybackLoopMode.repeatOne),
+                        ),
+                        ChoiceChip(
+                          label: const Text('播完本章停'),
+                          selected: player.loopMode ==
+                              PlaybackLoopMode.stopAfterChapter,
+                          onSelected: (_) => player.setLoopMode(
+                            PlaybackLoopMode.stopAfterChapter,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      '快退步长：${player.rewindSeconds} 秒',
+                      style: AppTypography.caption(context),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: stepPresets.map((sec) {
+                        return ChoiceChip(
+                          label: Text('-${sec}s'),
+                          selected: player.rewindSeconds == sec,
+                          onSelected: (_) =>
+                              player.setSeekSteps(rewindSec: sec),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      '快进步长：${player.forwardSeconds} 秒',
+                      style: AppTypography.caption(context),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: stepPresets.map((sec) {
+                        return ChoiceChip(
+                          label: Text('+${sec}s'),
+                          selected: player.forwardSeconds == sec,
+                          onSelected: (_) =>
+                              player.setSeekSteps(forwardSec: sec),
+                        );
+                      }).toList(),
+                    ),
+                    if (!isLocal && book != null && chapter != null) ...[
+                      const SizedBox(height: 18),
+                      const Divider(height: 1),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          isCached
+                              ? Icons.offline_pin_rounded
+                              : Icons.download_outlined,
+                        ),
+                        title: Text(isCached ? '当前章节已离线缓存' : '离线缓存当前章节'),
+                        onTap: isCached
+                            ? null
+                            : () async {
+                                await widget.controller.downloads
+                                    .enqueueChapter(book, chapter);
+                                if (context.mounted) {
+                                  Navigator.of(context).pop();
+                                }
+                              },
+                      ),
+                      if (manifest != null)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.tune_rounded),
+                          title: const Text('音源配置与音质设置'),
+                          subtitle: Text(manifest.name),
+                          onTap: () {
+                            final hostContext = this.context;
+                            Navigator.of(sheetContext).pop();
+                            if (hostContext.mounted) {
+                              showSourceConfigSheet(
+                                hostContext,
+                                widget.controller,
+                                manifest,
+                              );
+                            }
+                          },
+                        ),
+                    ],
+                  ],
+                ),
+              ),
             );
           },
         );
@@ -240,6 +513,67 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
         final rem = player.sleepRemaining;
         return rem == null ? '定时' : formatPlaybackDuration(rem);
     }
+  }
+
+  Widget _buildAmbientBackdrop(BuildContext context, Audiobook book) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final brightness = Theme.of(context).brightness;
+    final isDark = brightness == Brightness.dark;
+    final cover = book.coverUrl.trim();
+    final isNetwork = cover.startsWith('http://') || cover.startsWith('https://');
+    final isLocal = cover.isNotEmpty && !isNetwork;
+
+    if (!isNetwork && !isLocal) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              colorScheme.primary.withValues(alpha: isDark ? 0.22 : 0.16),
+              Theme.of(context).scaffoldBackgroundColor,
+            ],
+          ),
+        ),
+      );
+    }
+
+    final coverImage = isNetwork
+        ? Image.network(
+            cover,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+          )
+        : Image.file(
+            File(cover),
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+          );
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ImageFiltered(
+          imageFilter: ImageFilter.blur(sigmaX: 36, sigmaY: 36),
+          child: Opacity(
+            opacity: isDark ? 0.28 : 0.24,
+            child: coverImage,
+          ),
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.45),
+                Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.92),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   @override
@@ -269,283 +603,449 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                 player.position.inSeconds.toDouble())
             .clamp(0.0, totalSeconds);
         final displayPosition = Duration(seconds: currentSeconds.round());
+        final remaining = player.duration > displayPosition
+            ? player.duration - displayPosition
+            : Duration.zero;
+        final sourceTag = player.isPlayingFromCache ? 'CACHE · 离线' : 'STREAM';
 
         return Scaffold(
-          body: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  colorScheme.primary.withValues(alpha: 0.16),
-                  Theme.of(context).scaffoldBackgroundColor,
-                ],
-              ),
-            ),
-            child: SafeArea(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final coverHeight =
-                      (constraints.maxHeight * 0.30).clamp(96.0, 250.0);
-                  final coverWidth = coverHeight * 0.78;
-                  final minBodyHeight =
-                      (constraints.maxHeight - 24).clamp(0.0, double.infinity);
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              _buildAmbientBackdrop(context, book),
+              SafeArea(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final coverHeight =
+                        (constraints.maxHeight * 0.29).clamp(96.0, 244.0);
+                    final coverWidth = coverHeight * 0.78;
+                    final minBodyHeight =
+                        (constraints.maxHeight - 24).clamp(0.0, double.infinity);
 
-                  return SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: minBodyHeight),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              IconButton(
-                                tooltip: '收起',
-                                onPressed: () => Navigator.of(context).pop(),
-                                icon: const Icon(
-                                  Icons.keyboard_arrow_down_rounded,
-                                  size: 30,
-                                ),
-                              ),
-                              Expanded(
-                                child: Center(
-                                  child: Chip(
-                                    label: Text(
-                                      book.sourceId,
-                                      style: const TextStyle(fontSize: 12),
-                                    ),
-                                    visualDensity: VisualDensity.compact,
-                                  ),
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: inShelf ? '移出书架' : '加入书架',
-                                onPressed: () =>
-                                    widget.controller.toggleBookshelf(book),
-                                icon: Icon(
-                                  inShelf
-                                      ? Icons.bookmark_added_rounded
-                                      : Icons.bookmark_add_outlined,
-                                ),
-                              ),
-                            ],
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
+                    return SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minHeight: minBodyHeight),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
                               children: [
-                                SizedBox(
-                                  width: coverWidth,
-                                  height: coverHeight,
-                                  child: BookCoverImage(
-                                    book: book,
-                                    borderRadius: const BorderRadius.all(
-                                      Radius.circular(20),
-                                    ),
+                                IconButton(
+                                  tooltip: '收起',
+                                  onPressed: () => Navigator.of(context).pop(),
+                                  icon: const Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: 30,
                                   ),
                                 ),
-                                const SizedBox(height: 16),
-                                Text(
-                                  chapter.title,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: AppTypography.sectionTitle(context)
-                                      .copyWith(fontSize: 18),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  [
-                                    book.title,
-                                    if (book.author.isNotEmpty) book.author,
-                                  ].join(' · '),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: AppTypography.mutedBody(context),
-                                ),
-                                if (player.errorMessage != null) ...[
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    player.errorMessage!,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: colorScheme.error,
-                                    ),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        '$sourceTag · CH ${player.currentIndex + 1}/${player.chapters.length}',
+                                        style: ArchiveDesign.codeStyle(
+                                          context,
+                                          color: colorScheme.primary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        book.sourceId,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTypography.caption(context),
+                                      ),
+                                    ],
                                   ),
-                                ],
+                                ),
+                                IconButton(
+                                  tooltip: inShelf ? '移出书架' : '加入书架',
+                                  onPressed: () {
+                                    HapticFeedback.selectionClick();
+                                    widget.controller.toggleBookshelf(book);
+                                  },
+                                  icon: Icon(
+                                    inShelf
+                                        ? Icons.bookmark_added_rounded
+                                        : Icons.bookmark_add_outlined,
+                                  ),
+                                ),
                               ],
                             ),
-                          ),
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Slider(
-                                min: 0,
-                                max: totalSeconds,
-                                value: currentSeconds,
-                                onChanged: player.duration > Duration.zero
-                                    ? (value) =>
-                                        setState(() => _dragSeconds = value)
-                                    : null,
-                                onChangeEnd: player.duration > Duration.zero
-                                    ? (value) {
-                                        setState(() => _dragSeconds = null);
-                                        player.seekTo(
-                                          Duration(seconds: value.round()),
-                                        );
-                                      }
-                                    : null,
-                              ),
-                              Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 10),
-                                child: Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      formatPlaybackDuration(displayPosition),
-                                      style: AppTypography.caption(context),
-                                    ),
-                                    Text(
-                                      formatPlaybackDuration(player.duration),
-                                      style: AppTypography.caption(context),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceEvenly,
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  IconButton(
-                                    tooltip: '上一章',
-                                    onPressed: player.hasPrevious
-                                        ? player.skipToPrevious
-                                        : null,
-                                    icon: const Icon(
-                                      Icons.skip_previous_rounded,
-                                      size: 32,
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: '快退 15 秒',
-                                    onPressed: () => player.seekRelative(
-                                      const Duration(seconds: -15),
-                                    ),
-                                    icon: const Icon(
-                                      Icons.replay_10_rounded,
-                                      size: 30,
-                                    ),
-                                  ),
-                                  SizedBox(
-                                    width: 64,
-                                    height: 64,
-                                    child: FilledButton(
-                                      style: FilledButton.styleFrom(
-                                        shape: const CircleBorder(),
-                                        padding: EdgeInsets.zero,
-                                      ),
-                                      onPressed: player.togglePlayPause,
-                                      child: player.isBuffering
+                                  GestureDetector(
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      setState(() {
+                                        _showDescriptionCard =
+                                            !_showDescriptionCard;
+                                      });
+                                    },
+                                    child: AnimatedSwitcher(
+                                      duration:
+                                          const Duration(milliseconds: 260),
+                                      child: _showDescriptionCard
                                           ? SizedBox(
-                                              width: 24,
-                                              height: 24,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2.5,
-                                                color: colorScheme.onPrimary,
+                                              key: const ValueKey('desc_card'),
+                                              width: (coverWidth * 1.45)
+                                                  .clamp(220.0, 320.0),
+                                              height: coverHeight,
+                                              child: ArchivePanel(
+                                                padding:
+                                                    const EdgeInsets.all(14),
+                                                child: SingleChildScrollView(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Text(
+                                                        'ARCHIVE NOTE · 点击切回封面',
+                                                        style: ArchiveDesign
+                                                            .codeStyle(context),
+                                                      ),
+                                                      const SizedBox(height: 8),
+                                                      if (book.narrator
+                                                          .isNotEmpty)
+                                                        Padding(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .only(
+                                                                  bottom: 6),
+                                                          child: Text(
+                                                            '播讲：${book.narrator}',
+                                                            style: const TextStyle(
+                                                              fontSize: 12.5,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w600,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      Text(
+                                                        book.description
+                                                                .isNotEmpty
+                                                            ? book.description
+                                                            : '暂无内容简介',
+                                                        style: AppTypography
+                                                                .mutedBody(
+                                                                    context)
+                                                            .copyWith(
+                                                                fontSize: 12.5),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
                                               ),
                                             )
-                                          : Icon(
-                                              player.isPlaying
-                                                  ? Icons.pause_rounded
-                                                  : Icons.play_arrow_rounded,
-                                              size: 34,
+                                          : AnimatedScale(
+                                              key: const ValueKey('cover_art'),
+                                              scale:
+                                                  player.isPlaying ? 1.0 : 0.94,
+                                              duration: const Duration(
+                                                  milliseconds: 260),
+                                              curve: Curves.easeOutCubic,
+                                              child: SizedBox(
+                                                width: coverWidth,
+                                                height: coverHeight,
+                                                child: BookCoverImage(
+                                                  book: book,
+                                                  borderRadius:
+                                                      const BorderRadius.all(
+                                                    Radius.circular(10),
+                                                  ),
+                                                ),
+                                              ),
                                             ),
                                     ),
                                   ),
-                                  IconButton(
-                                    tooltip: '快进 30 秒',
-                                    onPressed: () => player.seekRelative(
-                                      const Duration(seconds: 30),
-                                    ),
-                                    icon: const Icon(
-                                      Icons.forward_30_rounded,
-                                      size: 30,
-                                    ),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    chapter.title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: AppTypography.sectionTitle(context)
+                                        .copyWith(fontSize: 18),
                                   ),
-                                  IconButton(
-                                    tooltip: '下一章',
-                                    onPressed: player.hasNext
-                                        ? player.skipToNext
-                                        : null,
-                                    icon: const Icon(
-                                      Icons.skip_next_rounded,
-                                      size: 32,
-                                    ),
+                                  const SizedBox(height: 5),
+                                  Text(
+                                    [
+                                      book.title,
+                                      if (book.author.isNotEmpty) book.author,
+                                    ].join(' · '),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: AppTypography.mutedBody(context),
                                   ),
+                                  if (player.errorMessage != null) ...[
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      player.errorMessage!,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: colorScheme.error,
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
-                              const SizedBox(height: 14),
-                              GlassSurface(
-                                borderRadius: const BorderRadius.all(
-                                  Radius.circular(22),
+                            ),
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  height: 24,
+                                  child: _dragSeconds != null
+                                      ? Center(
+                                          child: GlassSurface(
+                                            borderRadius:
+                                                const BorderRadius.all(
+                                              Radius.circular(12),
+                                            ),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 2,
+                                            ),
+                                            child: Text(
+                                              '${formatPlaybackDuration(displayPosition)}  ·  剩余 ${formatPlaybackDuration(remaining)}',
+                                              style: ArchiveDesign.codeStyle(
+                                                context,
+                                                color: colorScheme.primary,
+                                              ),
+                                            ),
+                                          ),
+                                        )
+                                      : null,
                                 ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 6,
+                                Slider(
+                                  min: 0,
+                                  max: totalSeconds,
+                                  value: currentSeconds,
+                                  onChanged: player.duration > Duration.zero
+                                      ? (value) =>
+                                          setState(() => _dragSeconds = value)
+                                      : null,
+                                  onChangeEnd: player.duration > Duration.zero
+                                      ? (value) {
+                                          HapticFeedback.selectionClick();
+                                          setState(() => _dragSeconds = null);
+                                          player.seekTo(
+                                            Duration(seconds: value.round()),
+                                          );
+                                        }
+                                      : null,
                                 ),
-                                child: Row(
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        formatPlaybackDuration(displayPosition),
+                                        style: AppTypography.caption(context),
+                                      ),
+                                      Text(
+                                        formatPlaybackDuration(player.duration),
+                                        style: AppTypography.caption(context),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
                                   mainAxisAlignment:
-                                      MainAxisAlignment.spaceAround,
+                                      MainAxisAlignment.spaceEvenly,
                                   children: [
-                                    _ToolAction(
-                                      icon: Icons.speed_rounded,
-                                      label:
-                                          '${player.speed.toStringAsFixed(1)}x',
-                                      onTap: () => _showSpeedSheet(player),
+                                    IconButton(
+                                      tooltip: '上一章',
+                                      onPressed: player.hasPrevious
+                                          ? player.skipToPrevious
+                                          : null,
+                                      icon: const Icon(
+                                        Icons.skip_previous_rounded,
+                                        size: 32,
+                                      ),
                                     ),
-                                    _ToolAction(
-                                      icon: Icons.bedtime_outlined,
-                                      label: _sleepLabel(player),
-                                      active: player.sleepMode !=
-                                          SleepTimerMode.off,
-                                      onTap: () => _showSleepTimerSheet(player),
+                                    _SeekStepButton(
+                                      label: '-${player.rewindSeconds}s',
+                                      icon: Icons.replay_rounded,
+                                      onTap: () {
+                                        HapticFeedback.lightImpact();
+                                        player.seekRelative(
+                                          Duration(
+                                              seconds: -player.rewindSeconds),
+                                        );
+                                      },
                                     ),
-                                    _ToolAction(
-                                      icon: Icons.content_cut_rounded,
-                                      label: '跳过',
-                                      active: player.skipIntroSec > 0 ||
-                                          player.skipOutroSec > 0,
-                                      onTap: () => _showSkipSheet(player),
+                                    SizedBox(
+                                      width: 64,
+                                      height: 64,
+                                      child: FilledButton(
+                                        style: FilledButton.styleFrom(
+                                          shape: const CircleBorder(),
+                                          padding: EdgeInsets.zero,
+                                        ),
+                                        onPressed: () {
+                                          HapticFeedback.lightImpact();
+                                          player.togglePlayPause();
+                                        },
+                                        child: player.isBuffering
+                                            ? SizedBox(
+                                                width: 24,
+                                                height: 24,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 2.5,
+                                                  color: colorScheme.onPrimary,
+                                                ),
+                                              )
+                                            : Icon(
+                                                player.isPlaying
+                                                    ? Icons.pause_rounded
+                                                    : Icons.play_arrow_rounded,
+                                                size: 34,
+                                              ),
+                                      ),
                                     ),
-                                    _ToolAction(
-                                      icon: Icons.format_list_bulleted_rounded,
-                                      label: '目录',
-                                      onTap: () => _showChaptersSheet(player),
+                                    _SeekStepButton(
+                                      label: '+${player.forwardSeconds}s',
+                                      icon: Icons.forward_rounded,
+                                      onTap: () {
+                                        HapticFeedback.lightImpact();
+                                        player.seekRelative(
+                                          Duration(
+                                              seconds: player.forwardSeconds),
+                                        );
+                                      },
+                                    ),
+                                    IconButton(
+                                      tooltip: '下一章',
+                                      onPressed: player.hasNext
+                                          ? player.skipToNext
+                                          : null,
+                                      icon: const Icon(
+                                        Icons.skip_next_rounded,
+                                        size: 32,
+                                      ),
                                     ),
                                   ],
                                 ),
-                              ),
-                            ],
-                          ),
-                        ],
+                                const SizedBox(height: 14),
+                                GlassSurface(
+                                  borderRadius: const BorderRadius.all(
+                                    Radius.circular(22),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 5,
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceAround,
+                                    children: [
+                                      _ToolAction(
+                                        icon: Icons.speed_rounded,
+                                        label:
+                                            '${player.speed.toStringAsFixed(1)}x',
+                                        active: (player.speed - 1.0).abs() >
+                                            0.04,
+                                        onTap: () => _showSpeedSheet(player),
+                                      ),
+                                      _ToolAction(
+                                        icon: Icons.bedtime_outlined,
+                                        label: _sleepLabel(player),
+                                        active: player.sleepMode !=
+                                            SleepTimerMode.off,
+                                        onTap: () =>
+                                            _showSleepTimerSheet(player),
+                                      ),
+                                      _ToolAction(
+                                        icon: Icons.content_cut_rounded,
+                                        label: '跳过',
+                                        active: player.skipIntroSec > 0 ||
+                                            player.skipOutroSec > 0,
+                                        onTap: () => _showSkipSheet(player),
+                                      ),
+                                      _ToolAction(
+                                        icon: Icons.format_list_bulleted_rounded,
+                                        label: '目录',
+                                        onTap: () => _showChaptersSheet(player),
+                                      ),
+                                      _ToolAction(
+                                        icon: Icons.tune_rounded,
+                                        label: '选项',
+                                        active: player.loopMode !=
+                                            PlaybackLoopMode.sequential,
+                                        onTap: () =>
+                                            _showPlaybackOptionsSheet(player),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
-            ),
+            ],
           ),
         );
       },
+    );
+  }
+}
+
+class _SeekStepButton extends StatelessWidget {
+  const _SeekStepButton({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: const BorderRadius.all(Radius.circular(18)),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 24),
+            const SizedBox(height: 1),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -575,19 +1075,19 @@ class _ToolAction extends StatelessWidget {
         borderRadius: const BorderRadius.all(Radius.circular(16)),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          padding: const EdgeInsets.symmetric(vertical: 7),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 20, color: color),
-              const SizedBox(height: 4),
+              Icon(icon, size: 19, color: color),
+              const SizedBox(height: 3),
               Text(
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                  fontSize: 11,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                   color: color,
                 ),
               ),

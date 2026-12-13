@@ -209,6 +209,33 @@ void main() {
     expect(File(cachedPath).existsSync(), isFalse);
     expect(manager.totalCacheBytes, 0);
 
+    // Re-download and verify migration to custom cache dir + templated export.
+    await manager.enqueueChapter(book, ch1);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    final customDir =
+        await Directory.systemTemp.createTemp('echo_shelf_custom_cache_');
+    final exportDir =
+        await Directory.systemTemp.createTemp('echo_shelf_export_');
+    addTearDown(() async {
+      if (await customDir.exists()) await customDir.delete(recursive: true);
+      if (await exportDir.exists()) await exportDir.delete(recursive: true);
+    });
+
+    final movedCount = await manager.migrateCacheTo(customDir);
+    expect(movedCount, 1);
+    final migratedPath = manager.cachedFilePath(bKey, ch1.id)!;
+    expect(migratedPath.startsWith(customDir.path), isTrue);
+    expect(File(migratedPath).existsSync(), isTrue);
+
+    final exportedPath = await manager.exportChapterToDirectory(
+      manager.allRecords.first,
+      exportDir,
+      filenameTemplate: '{section:04d}_{title}.{ext}',
+      sectionNumber: 7,
+    );
+    expect(exportedPath.endsWith('0007_第一章.mp3'), isTrue);
+    expect(File(exportedPath).existsSync(), isTrue);
+
     manager.dispose();
   });
 }

@@ -4,6 +4,7 @@ import '../../app/app_controller.dart';
 import '../../core/download/download_manager.dart';
 import '../../core/theme/app_palette.dart';
 import '../../core/theme/app_typography.dart';
+import '../../core/theme/archive_design.dart';
 import '../downloads/downloads_page.dart';
 import '../history/history_page.dart';
 
@@ -24,12 +25,17 @@ class SettingsPage extends StatelessWidget {
         final cachedCount = controller.downloads.allRecords.length;
         final cachedBytes = controller.downloads.totalCacheBytes;
         final historyCount = controller.history.length;
+        final customDir = controller.customCacheDir;
 
         return CustomScrollView(
           slivers: [
-            SliverAppBar(
+            const SliverAppBar(
               floating: true,
-              title: Text('设置与关于', style: AppTypography.pageTitle(context)),
+              toolbarHeight: 64,
+              title: ArchiveMasthead(
+                title: '设置与关于',
+                code: 'ARCHIVE · SETTINGS',
+              ),
             ),
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 170),
@@ -66,7 +72,7 @@ class SettingsPage extends StatelessWidget {
                   Text('主题强调色', style: AppTypography.sectionTitle(context)),
                   const SizedBox(height: 10),
                   Wrap(
-                    spacing: 12,
+                    spacing: 10,
                     runSpacing: 10,
                     children: AppPalette.presets.map((preset) {
                       final selected = preset.seed == controller.accentSeed;
@@ -84,12 +90,11 @@ class SettingsPage extends StatelessWidget {
                                 const BorderRadius.all(Radius.circular(24)),
                             color: selected
                                 ? preset.color.withValues(alpha: 0.14)
-                                : colorScheme.onSurface.withValues(alpha: 0.04),
+                                : ArchiveDesign.panelColor(context),
                             border: Border.all(
                               color: selected
                                   ? preset.color
-                                  : colorScheme.onSurface
-                                      .withValues(alpha: 0.1),
+                                  : ArchiveDesign.borderColor(context),
                             ),
                           ),
                           child: Row(
@@ -118,14 +123,7 @@ class SettingsPage extends StatelessWidget {
                   const SizedBox(height: 22),
                   Text('存储与记录', style: AppTypography.sectionTitle(context)),
                   const SizedBox(height: 8),
-                  Card(
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: const BorderRadius.all(Radius.circular(16)),
-                      side: BorderSide(
-                        color: colorScheme.onSurface.withValues(alpha: 0.08),
-                      ),
-                    ),
+                  ArchivePanel(
                     child: Column(
                       children: [
                         ListTile(
@@ -133,7 +131,9 @@ class SettingsPage extends StatelessWidget {
                           title: const Text('离线缓存管理'),
                           subtitle: Text(
                             cachedCount == 0
-                                ? '暂无离线章节缓存'
+                                ? (customDir == null
+                                    ? '暂无离线章节缓存 · 默认位置'
+                                    : '暂无缓存 · 自定义：$customDir')
                                 : '已缓存 $cachedCount 章 · ${formatByteSize(cachedBytes)}',
                           ),
                           trailing: const Icon(Icons.chevron_right_rounded),
@@ -146,7 +146,10 @@ class SettingsPage extends StatelessWidget {
                             );
                           },
                         ),
-                        const Divider(height: 1),
+                        Divider(
+                          height: 1,
+                          color: ArchiveDesign.borderColor(context),
+                        ),
                         ListTile(
                           leading: const Icon(Icons.history_rounded),
                           title: const Text('播放历史记录'),
@@ -175,20 +178,15 @@ class SettingsPage extends StatelessWidget {
                       style: AppTypography.sectionTitle(context),
                     ),
                     const SizedBox(height: 8),
-                    Card(
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius:
-                            const BorderRadius.all(Radius.circular(16)),
-                        side: BorderSide(
-                          color: colorScheme.onSurface.withValues(alpha: 0.08),
-                        ),
-                      ),
+                    ArchivePanel(
                       child: Column(
                         children: folders
                             .map(
                               (folder) => ListTile(
-                                leading: const Icon(Icons.folder_outlined),
+                                leading: Icon(
+                                  Icons.folder_outlined,
+                                  color: colorScheme.primary,
+                                ),
                                 title: Text(
                                   folder,
                                   maxLines: 1,
@@ -209,31 +207,30 @@ class SettingsPage extends StatelessWidget {
                   const SizedBox(height: 22),
                   Text('关于与致谢', style: AppTypography.sectionTitle(context)),
                   const SizedBox(height: 8),
-                  Card(
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: const BorderRadius.all(Radius.circular(16)),
-                      side: BorderSide(
-                        color: colorScheme.onSurface.withValues(alpha: 0.08),
-                      ),
-                    ),
-                    child: const Column(
+                  ArchivePanel(
+                    child: Column(
                       children: [
-                        ListTile(
+                        const ListTile(
                           leading: Icon(Icons.layers_outlined),
                           title: Text('EchoShelf · 回声书架'),
-                          subtitle: Text('v0.5.0 · 模块化有声书与播客客户端'),
+                          subtitle: Text('v0.6.0 · 模块化有声书与播客客户端'),
                         ),
-                        Divider(height: 1),
-                        ListTile(
+                        Divider(
+                          height: 1,
+                          color: ArchiveDesign.borderColor(context),
+                        ),
+                        const ListTile(
                           leading: Icon(Icons.auto_awesome_outlined),
                           title: Text('致谢 · Wenku8_Flutter'),
                           subtitle: Text(
-                            '感谢原作者 mikufoxxx（mikufoxxx/Wenku8_Flutter）带来的磨砂玻璃交互与排版灵感',
+                            '感谢原作者 mikufoxxx（mikufoxxx/Wenku8_Flutter）带来的档案与牛奶玻璃视觉灵感',
                           ),
                         ),
-                        Divider(height: 1),
-                        ListTile(
+                        Divider(
+                          height: 1,
+                          color: ArchiveDesign.borderColor(context),
+                        ),
+                        const ListTile(
                           leading: Icon(Icons.extension_outlined),
                           title: Text('音源订阅仓库'),
                           subtitle: Text('MIKUKANO/echo-shelf-sources'),
