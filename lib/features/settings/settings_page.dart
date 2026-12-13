@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import '../../app/app_controller.dart';
 import '../../core/download/download_manager.dart';
 import '../../core/theme/app_palette.dart';
-import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
 import '../../core/theme/glass_controls.dart';
 import '../../core/update/app_version.dart';
