@@ -124,25 +124,20 @@ void main() {
     expect(stack().index, 3);
     expect(find.text('设置与关于'), findsOneWidget);
 
+    await tester.tap(find.text('陶土'));
+    await tester.pumpAndSettle();
+    expect(controller.accentSeed, 0xFF9A5B47);
+
     final settingsScrollable = find.descendant(
       of: find.byType(SettingsPage),
       matching: find.byType(Scrollable),
     );
     await tester.scrollUntilVisible(
-      find.textContaining('mikufoxxx（mikufoxxx/Wenku8_Flutter）'),
-      160,
+      find.text('致谢 · Wenku8_Flutter'),
+      120,
       scrollable: settingsScrollable,
-    );
-    expect(
-      find.textContaining('mikufoxxx（mikufoxxx/Wenku8_Flutter）'),
-      findsOneWidget,
     );
 
-    await tester.scrollUntilVisible(
-      find.text('离线缓存管理'),
-      -160,
-      scrollable: settingsScrollable,
-    );
     await tester.tap(find.text('离线缓存管理'));
     await tester.pumpAndSettle();
     expect(find.byType(DownloadsPage), findsOneWidget);
@@ -155,9 +150,15 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('陶土'));
-    await tester.pumpAndSettle();
-    expect(controller.accentSeed, 0xFF9A5B47);
+    await tester.scrollUntilVisible(
+      find.textContaining('mikufoxxx（mikufoxxx/Wenku8_Flutter）'),
+      120,
+      scrollable: settingsScrollable,
+    );
+    expect(
+      find.textContaining('mikufoxxx（mikufoxxx/Wenku8_Flutter）'),
+      findsOneWidget,
+    );
 
     const sampleBook = Audiobook(
       id: 'sample-1',
