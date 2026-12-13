@@ -283,210 +283,264 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
               ),
             ),
             child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        IconButton(
-                          tooltip: '收起',
-                          onPressed: () => Navigator.of(context).pop(),
-                          icon: const Icon(Icons.keyboard_arrow_down_rounded,
-                              size: 30),
-                        ),
-                        Expanded(
-                          child: Center(
-                            child: Chip(
-                              label: Text(
-                                book.sourceId,
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: inShelf ? '移出书架' : '加入书架',
-                          onPressed: () =>
-                              widget.controller.toggleBookshelf(book),
-                          icon: Icon(
-                            inShelf
-                                ? Icons.bookmark_added_rounded
-                                : Icons.bookmark_add_outlined,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const Spacer(),
-                    SizedBox(
-                      width: 210,
-                      height: 270,
-                      child: BookCoverImage(
-                        book: book,
-                        borderRadius:
-                            const BorderRadius.all(Radius.circular(20)),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    Text(
-                      chapter.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: AppTypography.sectionTitle(context)
-                          .copyWith(fontSize: 18),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      [
-                        book.title,
-                        if (book.author.isNotEmpty) book.author,
-                      ].join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: AppTypography.mutedBody(context),
-                    ),
-                    if (player.errorMessage != null) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        player.errorMessage!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: colorScheme.error,
-                        ),
-                      ),
-                    ],
-                    const Spacer(),
-                    Slider(
-                      min: 0,
-                      max: totalSeconds,
-                      value: currentSeconds,
-                      onChanged: player.duration > Duration.zero
-                          ? (value) => setState(() => _dragSeconds = value)
-                          : null,
-                      onChangeEnd: player.duration > Duration.zero
-                          ? (value) {
-                              setState(() => _dragSeconds = null);
-                              player.seekTo(Duration(seconds: value.round()));
-                            }
-                          : null,
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Row(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final coverHeight =
+                      (constraints.maxHeight * 0.30).clamp(96.0, 250.0);
+                  final coverWidth = coverHeight * 0.78;
+                  final minBodyHeight =
+                      (constraints.maxHeight - 24).clamp(0.0, double.infinity);
+
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: minBodyHeight),
+                      child: Column(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            formatPlaybackDuration(displayPosition),
-                            style: AppTypography.caption(context),
-                          ),
-                          Text(
-                            formatPlaybackDuration(player.duration),
-                            style: AppTypography.caption(context),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        IconButton(
-                          tooltip: '上一章',
-                          onPressed:
-                              player.hasPrevious ? player.skipToPrevious : null,
-                          icon: const Icon(Icons.skip_previous_rounded,
-                              size: 32),
-                        ),
-                        IconButton(
-                          tooltip: '快退 15 秒',
-                          onPressed: () => player
-                              .seekRelative(const Duration(seconds: -15)),
-                          icon: const Icon(Icons.replay_10_rounded, size: 30),
-                        ),
-                        SizedBox(
-                          width: 68,
-                          height: 68,
-                          child: FilledButton(
-                            style: FilledButton.styleFrom(
-                              shape: const CircleBorder(),
-                              padding: EdgeInsets.zero,
-                            ),
-                            onPressed: player.togglePlayPause,
-                            child: player.isBuffering
-                                ? SizedBox(
-                                    width: 26,
-                                    height: 26,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.5,
-                                      color: colorScheme.onPrimary,
+                          Row(
+                            children: [
+                              IconButton(
+                                tooltip: '收起',
+                                onPressed: () => Navigator.of(context).pop(),
+                                icon: const Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  size: 30,
+                                ),
+                              ),
+                              Expanded(
+                                child: Center(
+                                  child: Chip(
+                                    label: Text(
+                                      book.sourceId,
+                                      style: const TextStyle(fontSize: 12),
                                     ),
-                                  )
-                                : Icon(
-                                    player.isPlaying
-                                        ? Icons.pause_rounded
-                                        : Icons.play_arrow_rounded,
-                                    size: 36,
+                                    visualDensity: VisualDensity.compact,
                                   ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: inShelf ? '移出书架' : '加入书架',
+                                onPressed: () =>
+                                    widget.controller.toggleBookshelf(book),
+                                icon: Icon(
+                                  inShelf
+                                      ? Icons.bookmark_added_rounded
+                                      : Icons.bookmark_add_outlined,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                        IconButton(
-                          tooltip: '快进 30 秒',
-                          onPressed: () => player
-                              .seekRelative(const Duration(seconds: 30)),
-                          icon:
-                              const Icon(Icons.forward_30_rounded, size: 30),
-                        ),
-                        IconButton(
-                          tooltip: '下一章',
-                          onPressed: player.hasNext ? player.skipToNext : null,
-                          icon: const Icon(Icons.skip_next_rounded, size: 32),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    GlassSurface(
-                      borderRadius: const BorderRadius.all(Radius.circular(22)),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: [
-                          _ToolAction(
-                            icon: Icons.speed_rounded,
-                            label: '${player.speed.toStringAsFixed(1)}x',
-                            onTap: () => _showSpeedSheet(player),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  width: coverWidth,
+                                  height: coverHeight,
+                                  child: BookCoverImage(
+                                    book: book,
+                                    borderRadius: const BorderRadius.all(
+                                      Radius.circular(20),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  chapter.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: AppTypography.sectionTitle(context)
+                                      .copyWith(fontSize: 18),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  [
+                                    book.title,
+                                    if (book.author.isNotEmpty) book.author,
+                                  ].join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: AppTypography.mutedBody(context),
+                                ),
+                                if (player.errorMessage != null) ...[
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    player.errorMessage!,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: colorScheme.error,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
-                          _ToolAction(
-                            icon: Icons.bedtime_outlined,
-                            label: _sleepLabel(player),
-                            active: player.sleepMode != SleepTimerMode.off,
-                            onTap: () => _showSleepTimerSheet(player),
-                          ),
-                          _ToolAction(
-                            icon: Icons.content_cut_rounded,
-                            label: '跳过',
-                            active: player.skipIntroSec > 0 ||
-                                player.skipOutroSec > 0,
-                            onTap: () => _showSkipSheet(player),
-                          ),
-                          _ToolAction(
-                            icon: Icons.format_list_bulleted_rounded,
-                            label: '目录',
-                            onTap: () => _showChaptersSheet(player),
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Slider(
+                                min: 0,
+                                max: totalSeconds,
+                                value: currentSeconds,
+                                onChanged: player.duration > Duration.zero
+                                    ? (value) =>
+                                        setState(() => _dragSeconds = value)
+                                    : null,
+                                onChangeEnd: player.duration > Duration.zero
+                                    ? (value) {
+                                        setState(() => _dragSeconds = null);
+                                        player.seekTo(
+                                          Duration(seconds: value.round()),
+                                        );
+                                      }
+                                    : null,
+                              ),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      formatPlaybackDuration(displayPosition),
+                                      style: AppTypography.caption(context),
+                                    ),
+                                    Text(
+                                      formatPlaybackDuration(player.duration),
+                                      style: AppTypography.caption(context),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceEvenly,
+                                children: [
+                                  IconButton(
+                                    tooltip: '上一章',
+                                    onPressed: player.hasPrevious
+                                        ? player.skipToPrevious
+                                        : null,
+                                    icon: const Icon(
+                                      Icons.skip_previous_rounded,
+                                      size: 32,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '快退 15 秒',
+                                    onPressed: () => player.seekRelative(
+                                      const Duration(seconds: -15),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.replay_10_rounded,
+                                      size: 30,
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    width: 64,
+                                    height: 64,
+                                    child: FilledButton(
+                                      style: FilledButton.styleFrom(
+                                        shape: const CircleBorder(),
+                                        padding: EdgeInsets.zero,
+                                      ),
+                                      onPressed: player.togglePlayPause,
+                                      child: player.isBuffering
+                                          ? SizedBox(
+                                              width: 24,
+                                              height: 24,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2.5,
+                                                color: colorScheme.onPrimary,
+                                              ),
+                                            )
+                                          : Icon(
+                                              player.isPlaying
+                                                  ? Icons.pause_rounded
+                                                  : Icons.play_arrow_rounded,
+                                              size: 34,
+                                            ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '快进 30 秒',
+                                    onPressed: () => player.seekRelative(
+                                      const Duration(seconds: 30),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.forward_30_rounded,
+                                      size: 30,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '下一章',
+                                    onPressed: player.hasNext
+                                        ? player.skipToNext
+                                        : null,
+                                    icon: const Icon(
+                                      Icons.skip_next_rounded,
+                                      size: 32,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                              GlassSurface(
+                                borderRadius: const BorderRadius.all(
+                                  Radius.circular(22),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 6,
+                                ),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceAround,
+                                  children: [
+                                    _ToolAction(
+                                      icon: Icons.speed_rounded,
+                                      label:
+                                          '${player.speed.toStringAsFixed(1)}x',
+                                      onTap: () => _showSpeedSheet(player),
+                                    ),
+                                    _ToolAction(
+                                      icon: Icons.bedtime_outlined,
+                                      label: _sleepLabel(player),
+                                      active: player.sleepMode !=
+                                          SleepTimerMode.off,
+                                      onTap: () => _showSleepTimerSheet(player),
+                                    ),
+                                    _ToolAction(
+                                      icon: Icons.content_cut_rounded,
+                                      label: '跳过',
+                                      active: player.skipIntroSec > 0 ||
+                                          player.skipOutroSec > 0,
+                                      onTap: () => _showSkipSheet(player),
+                                    ),
+                                    _ToolAction(
+                                      icon: Icons.format_list_bulleted_rounded,
+                                      label: '目录',
+                                      onTap: () => _showChaptersSheet(player),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
                     ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
           ),

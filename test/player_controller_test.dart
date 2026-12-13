@@ -176,9 +176,10 @@ void main() {
     await controller.seekRelative(const Duration(seconds: -200));
     expect(engine.lastSeek, Duration.zero);
 
-    // Re-opening the same book resumes from saved position.
+    // Save a non-zero checkpoint and verify re-opening resumes from it.
+    await controller.seekTo(const Duration(seconds: 48));
     await controller.playBook(book, chapters);
-    expect(engine.lastInitialPosition, Duration.zero);
+    expect(engine.lastInitialPosition, const Duration(seconds: 48));
 
     controller.dispose();
   });
