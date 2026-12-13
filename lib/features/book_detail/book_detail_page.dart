@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/app_controller.dart';
+import '../../core/download/download_manager.dart';
 import '../../core/models/audiobook.dart';
 import '../../core/models/chapter.dart';
 import '../../core/player/duration_formatter.dart';
@@ -8,7 +9,7 @@ import '../../core/theme/app_typography.dart';
 import '../../core/theme/book_cover_card.dart';
 import '../player/full_player_page.dart';
 
-/// Audiobook detail page displaying metadata, bookshelf toggle, resume prompt, and chapters.
+/// Audiobook detail page displaying metadata, bookshelf toggle, offline cache controls, and chapters.
 class BookDetailPage extends StatefulWidget {
   const BookDetailPage({
     super.key,
@@ -77,9 +78,49 @@ class _BookDetailPageState extends State<BookDetailPage> {
     );
   }
 
+  Future<void> _onChapterDownloadTap(
+    String bookKey,
+    AudioChapter chapter,
+  ) async {
+    final downloads = widget.controller.downloads;
+    if (downloads.isCached(bookKey, chapter.id)) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) {
+          return AlertDialog(
+            title: const Text('删除离线缓存'),
+            content: Text('确定删除「${chapter.title}」的本地缓存文件吗？'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('保留'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('删除'),
+              ),
+            ],
+          );
+        },
+      );
+      if (confirmed == true) {
+        await downloads.deleteChapterCache(bookKey, chapter.id);
+      }
+      return;
+    }
+
+    await downloads.enqueueChapter(_book, chapter);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已加入离线缓存队列：${chapter.title}')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final bookKey = DownloadManager.bookKeyFor(_book.sourceId, _book.id);
+    final isLocalSource = _book.sourceId == 'local-audio';
 
     return ListenableBuilder(
       listenable: widget.controller,
@@ -89,6 +130,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
         final activeBook = widget.controller.player.currentBook;
         final activeChapter = widget.controller.player.currentChapter;
         final savedProgress = widget.controller.getSavedProgress(_book);
+        final downloads = widget.controller.downloads;
 
         final savedIndex = savedProgress == null
             ? -1
@@ -198,6 +240,27 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                         ),
                                         label: Text(inShelf ? '已在书架' : '加入书架'),
                                       ),
+                                      if (!isLocalSource &&
+                                          _chapters.isNotEmpty)
+                                        OutlinedButton.icon(
+                                          onPressed: () async {
+                                            await downloads.enqueueAll(
+                                              _book,
+                                              _chapters,
+                                            );
+                                            if (!context.mounted) return;
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              const SnackBar(
+                                                content: Text('已将全部未缓存章节加入下载队列'),
+                                              ),
+                                            );
+                                          },
+                                          icon: const Icon(
+                                            Icons.download_for_offline_outlined,
+                                          ),
+                                          label: const Text('全部缓存'),
+                                        ),
                                     ],
                                   ),
                                 ],
@@ -282,6 +345,56 @@ class _BookDetailPageState extends State<BookDetailPage> {
                               )
                             : '';
 
+                        final isCached = downloads.isCached(bookKey, chapter.id);
+                        final task = downloads.taskStateFor(bookKey, chapter.id);
+
+                        Widget? downloadIcon;
+                        if (!isLocalSource) {
+                          if (isCached) {
+                            downloadIcon = IconButton(
+                              tooltip: '已离线缓存（点击管理）',
+                              onPressed: () =>
+                                  _onChapterDownloadTap(bookKey, chapter),
+                              icon: Icon(
+                                Icons.offline_pin_rounded,
+                                size: 20,
+                                color: colorScheme.primary,
+                              ),
+                            );
+                          } else if (task != null &&
+                              (task.status == DownloadStatus.queued ||
+                                  task.status == DownloadStatus.downloading)) {
+                            downloadIcon = Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  value: task.progress,
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            );
+                          } else {
+                            downloadIcon = IconButton(
+                              tooltip: task?.status == DownloadStatus.failed
+                                  ? '下载失败，点击重试'
+                                  : '离线缓存本章',
+                              onPressed: () =>
+                                  _onChapterDownloadTap(bookKey, chapter),
+                              icon: Icon(
+                                task?.status == DownloadStatus.failed
+                                    ? Icons.error_outline_rounded
+                                    : Icons.download_outlined,
+                                size: 20,
+                                color: task?.status == DownloadStatus.failed
+                                    ? colorScheme.error
+                                    : null,
+                              ),
+                            );
+                          }
+                        }
+
                         return ListTile(
                           contentPadding:
                               const EdgeInsets.symmetric(horizontal: 6),
@@ -312,12 +425,17 @@ class _BookDetailPageState extends State<BookDetailPage> {
                               color: isSelected ? colorScheme.primary : null,
                             ),
                           ),
-                          trailing: durationLabel.isNotEmpty
-                              ? Text(
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (durationLabel.isNotEmpty)
+                                Text(
                                   durationLabel,
                                   style: AppTypography.caption(context),
-                                )
-                              : null,
+                                ),
+                              if (downloadIcon != null) downloadIcon,
+                            ],
+                          ),
                           onTap: () => _startPlayback(startIndex: index),
                         );
                       },

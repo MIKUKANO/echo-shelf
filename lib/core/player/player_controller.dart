@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -29,12 +30,21 @@ class PlayerController extends ChangeNotifier {
       String bookKey,
       BookPlaybackSettings settings,
     ) saveBookSettings,
+    String? Function(String bookKey, String chapterId)? cachedFileLookup,
+    Future<void> Function(
+      Audiobook book,
+      AudioChapter chapter,
+      int chapterIndex,
+      int positionMs,
+    )? onHistoryUpdated,
   })  : _engine = engine,
         _providerLookup = providerLookup,
         _loadProgress = loadProgress,
         _saveProgress = saveProgress,
         _loadBookSettings = loadBookSettings,
-        _saveBookSettings = saveBookSettings {
+        _saveBookSettings = saveBookSettings,
+        _cachedFileLookup = cachedFileLookup,
+        _onHistoryUpdated = onHistoryUpdated {
     _engine.setSkipCallbacks(
       onSkipToNext: skipToNext,
       onSkipToPrevious: skipToPrevious,
@@ -50,6 +60,13 @@ class PlayerController extends ChangeNotifier {
   final BookPlaybackSettings Function(String bookKey) _loadBookSettings;
   final Future<void> Function(String bookKey, BookPlaybackSettings settings)
       _saveBookSettings;
+  final String? Function(String bookKey, String chapterId)? _cachedFileLookup;
+  final Future<void> Function(
+    Audiobook book,
+    AudioChapter chapter,
+    int chapterIndex,
+    int positionMs,
+  )? _onHistoryUpdated;
 
   late final StreamSubscription<AudioEngineSnapshot> _engineSub;
 
@@ -152,8 +169,13 @@ class PlayerController extends ChangeNotifier {
     final chapter = currentChapter;
     if (book == null || chapter == null) return;
 
-    final provider = _providerLookup(book.sourceId);
-    if (provider == null) {
+    final bookKey = bookKeyFor(book.sourceId, book.id);
+    final cachedPath = _cachedFileLookup?.call(bookKey, chapter.id);
+    final hasValidCache =
+        cachedPath != null && cachedPath.isNotEmpty && File(cachedPath).existsSync();
+
+    final provider = hasValidCache ? null : _providerLookup(book.sourceId);
+    if (!hasValidCache && provider == null) {
       _errorMessage = '未找到对应音源适配器 (${book.sourceId})';
       notifyListeners();
       return;
@@ -169,7 +191,9 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final streamSource = await provider.resolveStream(chapter);
+      final streamSource = hasValidCache
+          ? AudioStreamSource(url: cachedPath, isLocalFile: true)
+          : await provider!.resolveStream(chapter);
       if (streamSource.url.trim().isEmpty) {
         throw StateError('音频流地址为空');
       }
@@ -353,6 +377,12 @@ class PlayerController extends ChangeNotifier {
         speed: _speed,
         updatedAt: now,
       ),
+    );
+    await _onHistoryUpdated?.call(
+      book,
+      chapter,
+      _currentIndex,
+      _position.inMilliseconds,
     );
   }
 

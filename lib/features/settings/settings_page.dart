@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../../app/app_controller.dart';
+import '../../core/download/download_manager.dart';
 import '../../core/theme/app_palette.dart';
 import '../../core/theme/app_typography.dart';
+import '../downloads/downloads_page.dart';
+import '../history/history_page.dart';
 
-/// Settings page for appearance, local folders, and open-source attributions.
+/// Settings page for appearance, storage/history management, local folders, and open-source attributions.
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key, required this.controller});
 
@@ -18,6 +21,9 @@ class SettingsPage extends StatelessWidget {
       listenable: controller,
       builder: (context, _) {
         final folders = controller.localFolders;
+        final cachedCount = controller.downloads.allRecords.length;
+        final cachedBytes = controller.downloads.totalCacheBytes;
+        final historyCount = controller.history.length;
 
         return CustomScrollView(
           slivers: [
@@ -109,6 +115,59 @@ class SettingsPage extends StatelessWidget {
                       );
                     }).toList(),
                   ),
+                  const SizedBox(height: 22),
+                  Text('存储与记录', style: AppTypography.sectionTitle(context)),
+                  const SizedBox(height: 8),
+                  Card(
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: const BorderRadius.all(Radius.circular(16)),
+                      side: BorderSide(
+                        color: colorScheme.onSurface.withValues(alpha: 0.08),
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: const Icon(Icons.offline_pin_outlined),
+                          title: const Text('离线缓存管理'),
+                          subtitle: Text(
+                            cachedCount == 0
+                                ? '暂无离线章节缓存'
+                                : '已缓存 $cachedCount 章 · ${formatByteSize(cachedBytes)}',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) =>
+                                    DownloadsPage(controller: controller),
+                              ),
+                            );
+                          },
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.history_rounded),
+                          title: const Text('播放历史记录'),
+                          subtitle: Text(
+                            historyCount == 0
+                                ? '暂无收听记录'
+                                : '共 $historyCount 条最近收听记录',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) =>
+                                    HistoryPage(controller: controller),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
                   if (folders.isNotEmpty) ...[
                     const SizedBox(height: 22),
                     Text(
@@ -163,7 +222,7 @@ class SettingsPage extends StatelessWidget {
                         ListTile(
                           leading: Icon(Icons.layers_outlined),
                           title: Text('EchoShelf · 回声书架'),
-                          subtitle: Text('v0.3.0 · 模块化有声书与播客客户端'),
+                          subtitle: Text('v0.4.0 · 模块化有声书与播客客户端'),
                         ),
                         Divider(height: 1),
                         ListTile(

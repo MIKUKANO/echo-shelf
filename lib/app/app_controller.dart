@@ -1,10 +1,14 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/download/download_manager.dart';
 import '../core/models/audiobook.dart';
 import '../core/models/book_playback_settings.dart';
 import '../core/models/chapter.dart';
+import '../core/models/playback_history.dart';
 import '../core/models/playback_state.dart';
 import '../core/models/source_manifest.dart';
 import '../core/player/audio_engine.dart';
@@ -17,16 +21,31 @@ import '../core/source/providers/rss_podcast_provider.dart';
 import '../core/source/source_registry.dart';
 import '../core/source/source_repo_client.dart';
 import '../core/storage/app_preferences.dart';
+import '../core/storage/local_folder_picker.dart';
 import '../core/theme/app_palette.dart';
 
-/// Central application coordinator holding preferences, bookshelf, sources, and playback.
+/// Central application coordinator holding preferences, bookshelf, sources, downloads, history, and playback.
 class AppController extends ChangeNotifier {
   AppController({
     http.Client? httpClient,
     AudioEngine? audioEngine,
+    Future<Directory> Function()? cacheRootResolver,
+    LocalFolderPickerService? folderPicker,
     this.autoSyncOnInit = true,
   })  : _httpClient = httpClient ?? http.Client(),
-        _audioEngine = audioEngine ?? JustAudioEngine() {
+        _audioEngine = audioEngine ?? JustAudioEngine(),
+        _folderPicker = folderPicker ?? const LocalFolderPickerService() {
+    downloads = DownloadManager(
+      httpClient: _httpClient,
+      cacheRootResolver: cacheRootResolver,
+      providerLookup: providerFor,
+      loadRecords: () => _prefs?.loadCachedChapters() ?? const [],
+      saveRecords: (records) async {
+        await _prefs?.saveCachedChapters(records);
+      },
+    );
+    downloads.addListener(_forwardChildChanges);
+
     player = PlayerController(
       engine: _audioEngine,
       providerLookup: providerFor,
@@ -39,15 +58,19 @@ class AppController extends ChangeNotifier {
       saveBookSettings: (key, settings) async {
         await _prefs?.saveBookSettings(key, settings);
       },
+      cachedFileLookup: downloads.cachedFilePath,
+      onHistoryUpdated: _recordPlaybackHistory,
     );
-    player.addListener(_forwardPlayerChanges);
+    player.addListener(_forwardChildChanges);
   }
 
   final http.Client _httpClient;
   final AudioEngine _audioEngine;
+  final LocalFolderPickerService _folderPicker;
   final bool autoSyncOnInit;
 
   final SourceRegistry registry = SourceRegistry();
+  late final DownloadManager downloads;
   late final PlayerController player;
 
   AppPreferences? _prefs;
@@ -63,6 +86,7 @@ class AppController extends ChangeNotifier {
   int _accentSeed = AppPalette.defaultSeed;
   List<Audiobook> _bookshelf = [];
   List<String> _localFolders = [];
+  List<PlaybackHistoryEntry> _history = [];
 
   bool get initialized => _initialized;
   bool get isSyncingRepos => _isSyncingRepos;
@@ -71,8 +95,9 @@ class AppController extends ChangeNotifier {
   int get accentSeed => _accentSeed;
   List<Audiobook> get bookshelf => List.unmodifiable(_bookshelf);
   List<String> get localFolders => List.unmodifiable(_localFolders);
+  List<PlaybackHistoryEntry> get history => List.unmodifiable(_history);
 
-  void _forwardPlayerChanges() {
+  void _forwardChildChanges() {
     notifyListeners();
   }
 
@@ -89,11 +114,13 @@ class AppController extends ChangeNotifier {
     _accentSeed = prefs.loadAccentSeed();
     _bookshelf = prefs.loadBookshelf();
     _localFolders = prefs.loadLocalFolders();
+    _history = prefs.loadPlaybackHistory();
 
     registry.replaceRepos(prefs.loadSubscribedRepos());
     registry.replaceIndexes(prefs.loadRepoIndexes());
 
     _registerBuiltInProviders(credStore);
+    await downloads.init();
 
     _initialized = true;
     notifyListeners();
@@ -153,6 +180,28 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     await _prefs?.saveBookshelf(_bookshelf);
     return added;
+  }
+
+  Future<int?> pickAndImportLocalFolder() async {
+    final picked = await _folderPicker.pickAudioDirectory();
+    if (picked == null) return null;
+    return importLocalFolderPath(picked);
+  }
+
+  Future<int> importLocalFolderPath(String folderPath) async {
+    await addLocalFolder(folderPath);
+    final localProvider = providerFor('local-audio');
+    if (localProvider == null) return 0;
+
+    final scanned = await localProvider.browseLatest();
+    var addedCount = 0;
+    for (final book in scanned) {
+      if (!isInBookshelf(book.id, book.sourceId)) {
+        await toggleBookshelf(book);
+        addedCount++;
+      }
+    }
+    return addedCount;
   }
 
   Future<void> addLocalFolder(String folderPath) async {
@@ -236,6 +285,44 @@ class AppController extends ChangeNotifier {
     return _prefs?.loadPlaybackProgress(key);
   }
 
+  Future<void> _recordPlaybackHistory(
+    Audiobook book,
+    AudioChapter chapter,
+    int chapterIndex,
+    int positionMs,
+  ) async {
+    final key = PlayerController.bookKeyFor(book.sourceId, book.id);
+    final next = _history.where((e) => e.bookKey != key).toList();
+    next.insert(
+      0,
+      PlaybackHistoryEntry(
+        book: book,
+        chapterId: chapter.id,
+        chapterTitle: chapter.title,
+        chapterIndex: chapterIndex,
+        positionMs: positionMs,
+        playedAt: DateTime.now(),
+      ),
+    );
+    if (next.length > 50) {
+      next.removeRange(50, next.length);
+    }
+    _history = next;
+    await _prefs?.savePlaybackHistory(_history);
+  }
+
+  Future<void> removeHistory(String bookKey) async {
+    _history = _history.where((e) => e.bookKey != bookKey).toList();
+    notifyListeners();
+    await _prefs?.savePlaybackHistory(_history);
+  }
+
+  Future<void> clearHistory() async {
+    _history = [];
+    notifyListeners();
+    await _prefs?.savePlaybackHistory(const []);
+  }
+
   Future<void> playBook(
     Audiobook book,
     List<AudioChapter> chapters, {
@@ -253,7 +340,9 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
-    player.removeListener(_forwardPlayerChanges);
+    downloads.removeListener(_forwardChildChanges);
+    downloads.dispose();
+    player.removeListener(_forwardChildChanges);
     player.dispose();
     super.dispose();
   }

@@ -1,7 +1,7 @@
 name: echo_shelf
 description: EchoShelf（回声书架）- 模块化 Flutter 有声书与播客客户端
 publish_to: 'none'
-version: 0.3.0+3
+version: 0.4.0+4
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
@@ -17,6 +17,9 @@ dependencies:
   just_audio: ^0.10.5
   audio_service: ^0.18.19
   audio_session: ^0.2.2
+  path_provider: ^2.1.6
+  file_picker: ^13.0.0
+  permission_handler: ^13.0.0
 
 dev_dependencies:
   flutter_test:

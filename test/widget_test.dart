@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:echo_shelf/app/app_controller.dart';
 import 'package:echo_shelf/app/echo_shelf_app.dart';
@@ -7,7 +8,10 @@ import 'package:echo_shelf/core/models/audiobook.dart';
 import 'package:echo_shelf/core/models/chapter.dart';
 import 'package:echo_shelf/core/player/audio_engine.dart';
 import 'package:echo_shelf/core/source/audio_source_provider.dart';
+import 'package:echo_shelf/features/downloads/downloads_page.dart';
+import 'package:echo_shelf/features/history/history_page.dart';
 import 'package:echo_shelf/features/player/full_player_page.dart';
+import 'package:echo_shelf/features/settings/settings_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -66,9 +70,17 @@ class _TestAudioEngine implements AudioEngine {
 }
 
 void main() {
-  testWidgets('renders EchoShelfApp, attribution, tabs, and FullPlayerPage',
+  testWidgets(
+      'renders EchoShelfApp, storage/history pages, attribution, and FullPlayerPage',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
+    final tempCacheDir =
+        await Directory.systemTemp.createTemp('echo_shelf_widget_cache_');
+    addTearDown(() async {
+      if (await tempCacheDir.exists()) {
+        await tempCacheDir.delete(recursive: true);
+      }
+    });
 
     final offlineClient = MockClient((request) async {
       return http.Response(
@@ -85,6 +97,7 @@ void main() {
     final controller = AppController(
       httpClient: offlineClient,
       audioEngine: _TestAudioEngine(),
+      cacheRootResolver: () async => tempCacheDir,
       autoSyncOnInit: false,
     );
     addTearDown(controller.dispose);
@@ -110,14 +123,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(stack().index, 3);
     expect(find.text('设置与关于'), findsOneWidget);
-    expect(find.textContaining('mikufoxxx（mikufoxxx/Wenku8_Flutter）'),
-        findsOneWidget);
+
+    final settingsScrollable = find.descendant(
+      of: find.byType(SettingsPage),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.textContaining('mikufoxxx（mikufoxxx/Wenku8_Flutter）'),
+      160,
+      scrollable: settingsScrollable,
+    );
+    expect(
+      find.textContaining('mikufoxxx（mikufoxxx/Wenku8_Flutter）'),
+      findsOneWidget,
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('离线缓存管理'),
+      -160,
+      scrollable: settingsScrollable,
+    );
+    await tester.tap(find.text('离线缓存管理'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DownloadsPage), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('播放历史记录'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HistoryPage), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('陶土'));
     await tester.pumpAndSettle();
     expect(controller.accentSeed, 0xFF9A5B47);
 
-    // Load a sample book into player and open FullPlayerPage.
     const sampleBook = Audiobook(
       id: 'sample-1',
       sourceId: 'librivox',

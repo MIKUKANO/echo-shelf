@@ -20,8 +20,8 @@
 
 1. **Step 1（已完成）**：双仓库初始化、模块化工程骨架、源协议规范、GitHub Actions 自动构建 Android APK。
 2. **Step 2（已完成）**：真实订阅仓库网络拉取、源配置弹窗、LibriVox / RSS / 本地音频目录解析、书架与书籍详情页。
-3. **Step 3（当前）**：基于 `just_audio` + `audio_service` 实现后台播放、锁屏控制、沉浸式全屏播放器、倍速、跳过片头片尾与断点记忆。
-4. **Step 4**：SQLite 进度与章节缓存管理、WebDAV 接入与跨设备备份同步。
+3. **Step 3（已完成）**：基于 `just_audio` + `audio_service` 实现后台播放、锁屏控制、沉浸式全屏播放器、倍速、跳过片头片尾与断点记忆。
+4. **Step 4（当前）**：离线章节缓存与下载队列、播放历史记录、Android 原生文件夹选择与权限引导。
 
 ## GitHub Actions 自动构建
 

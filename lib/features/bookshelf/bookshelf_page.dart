@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_controller.dart';
 import '../../core/models/audiobook.dart';
+import '../../core/player/duration_formatter.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/book_cover_card.dart';
 import '../book_detail/book_detail_page.dart';
+import '../history/history_page.dart';
 
-/// Bookshelf page displaying persisted user books with grid/list switching and local folder import.
+/// Bookshelf page displaying persisted user books, recent resume card, and native folder import.
 class BookshelfPage extends StatefulWidget {
   const BookshelfPage({super.key, required this.controller});
 
@@ -21,25 +23,31 @@ class _BookshelfPageState extends State<BookshelfPage> {
 
   Future<void> _showAddLocalFolderDialog() async {
     final pathController = TextEditingController();
-    final folderPath = await showDialog<String>(
+    final action = await showDialog<String>(
       context: context,
-      builder: (context) {
+      builder: (dialogContext) {
         return AlertDialog(
           title: const Text('导入本地有声书目录'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text(
-                '输入包含 MP3 / M4A / M4B / FLAC 文件的目录路径（或包含多本书子目录的总目录）：',
+                '可直接通过系统目录选择器挑选文件夹，或手动填写设备路径（支持 MP3 / M4A / M4B / FLAC）：',
                 style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              FilledButton.tonalIcon(
+                onPressed: () =>
+                    Navigator.of(dialogContext).pop('__PICK_SYSTEM__'),
+                icon: const Icon(Icons.folder_open_rounded),
+                label: const Text('选择系统文件夹（推荐）'),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: pathController,
-                autofocus: true,
                 decoration: const InputDecoration(
-                  labelText: '目录路径',
+                  labelText: '或手动输入目录路径',
                   hintText: '/storage/emulated/0/Audiobooks',
                   border: OutlineInputBorder(),
                 ),
@@ -48,12 +56,12 @@ class _BookshelfPageState extends State<BookshelfPage> {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(context).pop(),
+              onPressed: () => Navigator.of(dialogContext).pop(),
               child: const Text('取消'),
             ),
             FilledButton(
               onPressed: () =>
-                  Navigator.of(context).pop(pathController.text.trim()),
+                  Navigator.of(dialogContext).pop(pathController.text.trim()),
               child: const Text('导入并扫描'),
             ),
           ],
@@ -62,28 +70,23 @@ class _BookshelfPageState extends State<BookshelfPage> {
     );
     pathController.dispose();
 
-    if (folderPath == null || folderPath.isEmpty) return;
+    if (action == null || action.isEmpty) return;
 
-    await widget.controller.addLocalFolder(folderPath);
-    final localProvider = widget.controller.providerFor('local-audio');
-    if (localProvider == null) return;
-
-    final scanned = await localProvider.browseLatest();
-    var addedCount = 0;
-    for (final book in scanned) {
-      if (!widget.controller.isInBookshelf(book.id, book.sourceId)) {
-        await widget.controller.toggleBookshelf(book);
-        addedCount++;
-      }
+    int? addedCount;
+    if (action == '__PICK_SYSTEM__') {
+      addedCount = await widget.controller.pickAndImportLocalFolder();
+      if (addedCount == null) return;
+    } else {
+      addedCount = await widget.controller.importLocalFolderPath(action);
     }
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          scanned.isEmpty
-              ? '目录已记录，未扫描到音频文件（可检查路径与读取权限）'
-              : '扫描到 ${scanned.length} 本本地有声书，新增 $addedCount 本到书架',
+          addedCount == 0
+              ? '目录已导入（若未新增书籍可检查目录权限或是否已在书架）'
+              : '已导入并新增 $addedCount 本本地有声书到书架',
         ),
       ),
     );
@@ -108,6 +111,8 @@ class _BookshelfPageState extends State<BookshelfPage> {
       listenable: widget.controller,
       builder: (context, _) {
         final books = widget.controller.bookshelf;
+        final history = widget.controller.history;
+        final recent = history.isNotEmpty ? history.first : null;
 
         return CustomScrollView(
           slivers: [
@@ -115,6 +120,18 @@ class _BookshelfPageState extends State<BookshelfPage> {
               floating: true,
               title: Text('回声书架', style: AppTypography.pageTitle(context)),
               actions: [
+                IconButton(
+                  tooltip: '播放历史记录',
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            HistoryPage(controller: widget.controller),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.history_rounded),
+                ),
                 IconButton(
                   tooltip: _isGrid ? '切换列表视图' : '切换网格视图',
                   onPressed: () => setState(() => _isGrid = !_isGrid),
@@ -132,9 +149,77 @@ class _BookshelfPageState extends State<BookshelfPage> {
                 const SizedBox(width: 4),
               ],
             ),
+            if (recent != null)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                sliver: SliverToBoxAdapter(
+                  child: Card(
+                    elevation: 0,
+                    color: colorScheme.primary.withValues(alpha: 0.08),
+                    shape: RoundedRectangleBorder(
+                      borderRadius:
+                          const BorderRadius.all(Radius.circular(18)),
+                      side: BorderSide(
+                        color: colorScheme.primary.withValues(alpha: 0.16),
+                      ),
+                    ),
+                    child: InkWell(
+                      borderRadius:
+                          const BorderRadius.all(Radius.circular(18)),
+                      onTap: () => _openDetail(recent.book),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 44,
+                              height: 58,
+                              child: BookCoverImage(
+                                book: recent.book,
+                                borderRadius:
+                                    const BorderRadius.all(Radius.circular(8)),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '继续收听 · ${recent.book.title}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    '第${recent.chapterIndex + 1}章 · '
+                                    '${recent.chapterTitle} '
+                                    '(${formatPlaybackDuration(Duration(milliseconds: recent.positionMs))})',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTypography.caption(context),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              color: colorScheme.primary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (books.isEmpty)
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 170),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 170),
                 sliver: SliverToBoxAdapter(
                   child: Card(
                     elevation: 0,

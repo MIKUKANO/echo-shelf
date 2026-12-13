@@ -1,0 +1,214 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:echo_shelf/core/download/download_manager.dart';
+import 'package:echo_shelf/core/models/audiobook.dart';
+import 'package:echo_shelf/core/models/book_playback_settings.dart';
+import 'package:echo_shelf/core/models/cached_chapter.dart';
+import 'package:echo_shelf/core/models/chapter.dart';
+import 'package:echo_shelf/core/models/source_manifest.dart';
+import 'package:echo_shelf/core/player/audio_engine.dart';
+import 'package:echo_shelf/core/player/player_controller.dart';
+import 'package:echo_shelf/core/source/audio_source_provider.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+class _StubRemoteProvider implements AudioSourceProvider {
+  int resolveCalls = 0;
+
+  @override
+  SourceManifest get manifest => const SourceManifest(
+        id: 'stub-remote',
+        name: 'StubRemote',
+        version: '1.0.0',
+        lang: 'zh',
+        type: 'api_json',
+        description: 'Stub remote provider',
+      );
+
+  @override
+  Future<List<Audiobook>> browseLatest({int page = 1}) async => const [];
+
+  @override
+  Future<List<AudioChapter>> getChapters(String bookId) async => const [];
+
+  @override
+  Future<Audiobook> getDetail(String bookId) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<AudioStreamSource> resolveStream(AudioChapter chapter) async {
+    resolveCalls++;
+    return AudioStreamSource(
+      url: chapter.streamUrl,
+      headers: const {'X-Test': '1'},
+    );
+  }
+
+  @override
+  Future<List<Audiobook>> search(String query, {int page = 1}) async =>
+      const [];
+}
+
+class _CaptureAudioEngine implements AudioEngine {
+  final StreamController<AudioEngineSnapshot> _controller =
+      StreamController<AudioEngineSnapshot>.broadcast();
+
+  AudioStreamSource? lastSource;
+
+  @override
+  Stream<AudioEngineSnapshot> get stateStream => _controller.stream;
+
+  @override
+  void setSkipCallbacks({
+    Future<void> Function()? onSkipToNext,
+    Future<void> Function()? onSkipToPrevious,
+  }) {}
+
+  @override
+  Future<void> loadAndPlay(
+    AudioStreamSource source, {
+    required AudioTrackMeta meta,
+    Duration initialPosition = Duration.zero,
+    double speed = 1.0,
+  }) async {
+    lastSource = source;
+    _controller.add(
+      AudioEngineSnapshot(
+        playing: true,
+        position: initialPosition,
+        duration: meta.duration,
+        speed: speed,
+      ),
+    );
+  }
+
+  @override
+  Future<void> pause() async {}
+
+  @override
+  Future<void> play() async {}
+
+  @override
+  Future<void> seek(Duration position) async {}
+
+  @override
+  Future<void> setSpeed(double speed) async {}
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> dispose() async {
+    await _controller.close();
+  }
+}
+
+void main() {
+  const book = Audiobook(
+    id: 'book-1',
+    sourceId: 'stub-remote',
+    title: '离线测试书籍',
+  );
+  const ch1 = AudioChapter(
+    id: 'ch-1',
+    bookId: 'book-1',
+    title: '第一章',
+    index: 0,
+    streamUrl: 'https://example.com/audio/ch1.mp3',
+  );
+  const chFail = AudioChapter(
+    id: 'ch-fail',
+    bookId: 'book-1',
+    title: '失败章',
+    index: 1,
+    streamUrl: 'https://example.com/audio/fail.mp3',
+  );
+
+  test('downloads, caches, plays offline without network, and cleans up',
+      () async {
+    final tempRoot =
+        await Directory.systemTemp.createTemp('echo_shelf_dl_test_');
+    addTearDown(() async {
+      if (await tempRoot.exists()) {
+        await tempRoot.delete(recursive: true);
+      }
+    });
+
+    final provider = _StubRemoteProvider();
+    var persisted = <CachedChapterRecord>[];
+
+    final payloadBytes = List<int>.generate(2048, (i) => i % 256);
+    final mockClient = MockClient.streaming((request, bodyStream) async {
+      if (request.url.path.endsWith('fail.mp3')) {
+        return http.StreamedResponse(
+          Stream.fromIterable([
+            [1, 2, 3],
+          ]),
+          500,
+        );
+      }
+      return http.StreamedResponse(
+        Stream.fromIterable([payloadBytes]),
+        200,
+        contentLength: payloadBytes.length,
+      );
+    });
+
+    final manager = DownloadManager(
+      httpClient: mockClient,
+      cacheRootResolver: () async => tempRoot,
+      providerLookup: (_) => provider,
+      loadRecords: () => persisted,
+      saveRecords: (records) async => persisted = records,
+    );
+    await manager.init();
+
+    await manager.enqueueChapter(book, ch1);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+
+    final bKey = DownloadManager.bookKeyFor(book.sourceId, book.id);
+    expect(manager.isCached(bKey, ch1.id), isTrue);
+    expect(manager.totalCacheBytes, payloadBytes.length);
+    expect(persisted, hasLength(1));
+
+    final cachedPath = manager.cachedFilePath(bKey, ch1.id)!;
+    expect(File(cachedPath).existsSync(), isTrue);
+
+    // PlayerController should use the cached local file without calling resolveStream again.
+    final resolveCallsBeforePlay = provider.resolveCalls;
+    final engine = _CaptureAudioEngine();
+    final player = PlayerController(
+      engine: engine,
+      providerLookup: (_) => provider,
+      loadProgress: (_) => null,
+      saveProgress: (_, __) async {},
+      loadBookSettings: (_) => const BookPlaybackSettings(),
+      saveBookSettings: (_, __) async {},
+      cachedFileLookup: manager.cachedFilePath,
+    );
+    await player.playBook(book, [ch1]);
+    expect(engine.lastSource?.isLocalFile, isTrue);
+    expect(engine.lastSource?.url, cachedPath);
+    expect(provider.resolveCalls, resolveCallsBeforePlay);
+    player.dispose();
+
+    // Failed download should clean up .part files and mark status failed.
+    await manager.enqueueChapter(book, chFail);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(manager.isCached(bKey, chFail.id), isFalse);
+    expect(
+      manager.taskStateFor(bKey, chFail.id)?.status,
+      DownloadStatus.failed,
+    );
+
+    // Cleanup removes file from disk and updates persisted records.
+    await manager.deleteBookCache(bKey);
+    expect(manager.isCached(bKey, ch1.id), isFalse);
+    expect(File(cachedPath).existsSync(), isFalse);
+    expect(manager.totalCacheBytes, 0);
+
+    manager.dispose();
+  });
+}

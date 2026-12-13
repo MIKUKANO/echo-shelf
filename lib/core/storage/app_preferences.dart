@@ -5,6 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/audiobook.dart';
 import '../models/book_playback_settings.dart';
+import '../models/cached_chapter.dart';
+import '../models/playback_history.dart';
 import '../models/playback_state.dart';
 import '../models/source_manifest.dart';
 import '../source/audio_source_provider.dart';
@@ -27,6 +29,8 @@ class AppPreferences {
   static const _progressPrefix = 'echo_book_progress_';
   static const _bookSettingsPrefix = 'echo_book_settings_';
   static const _lastBookKey = 'echo_last_played_book_v1';
+  static const _cachedChaptersKey = 'echo_cached_chapters_v1';
+  static const _historyKey = 'echo_playback_history_v1';
 
   ThemeMode loadThemeMode() {
     final raw = _prefs.getString(_themeModeKey);
@@ -212,6 +216,46 @@ class AppPreferences {
 
   Future<void> saveLastPlayedBook(Audiobook book) async {
     await _prefs.setString(_lastBookKey, jsonEncode(book.toJson()));
+  }
+
+  List<CachedChapterRecord> loadCachedChapters() {
+    final raw = _prefs.getString(_cachedChaptersKey);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      return decoded
+          .whereType<Map<String, dynamic>>()
+          .map(CachedChapterRecord.fromJson)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveCachedChapters(List<CachedChapterRecord> records) async {
+    final encoded = jsonEncode(records.map((r) => r.toJson()).toList());
+    await _prefs.setString(_cachedChaptersKey, encoded);
+  }
+
+  List<PlaybackHistoryEntry> loadPlaybackHistory() {
+    final raw = _prefs.getString(_historyKey);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      return decoded
+          .whereType<Map<String, dynamic>>()
+          .map(PlaybackHistoryEntry.fromJson)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> savePlaybackHistory(List<PlaybackHistoryEntry> entries) async {
+    final encoded = jsonEncode(entries.map((e) => e.toJson()).toList());
+    await _prefs.setString(_historyKey, encoded);
   }
 }
 
