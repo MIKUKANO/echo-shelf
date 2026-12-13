@@ -75,10 +75,10 @@ void main() {
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final tempCacheDir =
-        await Directory.systemTemp.createTemp('echo_shelf_widget_cache_');
-    addTearDown(() async {
-      if (await tempCacheDir.exists()) {
-        await tempCacheDir.delete(recursive: true);
+        Directory.systemTemp.createTempSync('echo_shelf_widget_cache_');
+    addTearDown(() {
+      if (tempCacheDir.existsSync()) {
+        tempCacheDir.deleteSync(recursive: true);
       }
     });
 
