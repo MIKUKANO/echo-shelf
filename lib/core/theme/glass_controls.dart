@@ -121,11 +121,13 @@ class GlassSegmentedControl<T> extends StatelessWidget {
     required this.segments,
     required this.selected,
     required this.onChanged,
+    this.highlightSelected = false,
   });
 
   final List<GlassSegment<T>> segments;
   final T selected;
   final ValueChanged<T> onChanged;
+  final bool highlightSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -138,10 +140,12 @@ class GlassSegmentedControl<T> extends StatelessWidget {
 
     final trackBg = isDark
         ? ArchiveDesign.darkSurface
-        : ArchiveDesign.milk.withValues(alpha: 0.78);
-    final pillColor = isDark
-        ? colorScheme.primary.withValues(alpha: 0.24)
-        : Colors.white.withValues(alpha: 0.96);
+        : ArchiveDesign.background;
+    final pillColor = highlightSelected
+        ? (isDark
+            ? colorScheme.primary.withValues(alpha: 0.24)
+            : Colors.white.withValues(alpha: 0.96))
+        : (isDark ? ArchiveDesign.darkRaised : ArchiveDesign.surface);
 
     return MediaQuery.withClampedTextScaling(
       maxScaleFactor: 1.15,
@@ -177,17 +181,19 @@ class GlassSegmentedControl<T> extends StatelessWidget {
                         Radius.circular(ArchiveDesign.panelRadius + 2),
                       ),
                       border: Border.all(
-                        color: isDark
-                            ? colorScheme.primary.withValues(alpha: 0.38)
-                            : Colors.black.withValues(alpha: 0.08),
+                        color: highlightSelected
+                            ? (isDark
+                                ? colorScheme.primary.withValues(alpha: 0.38)
+                                : Colors.black.withValues(alpha: 0.08))
+                            : ArchiveDesign.borderColor(context),
                         width: 0.8,
                       ),
                       boxShadow: [
                         BoxShadow(
                           color: Colors.black
-                              .withValues(alpha: isDark ? 0.24 : 0.06),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
+                              .withValues(alpha: isDark ? 0.18 : 0.04),
+                          blurRadius: 6,
+                          offset: const Offset(0, 1.5),
                         ),
                       ],
                     ),
@@ -197,8 +203,10 @@ class GlassSegmentedControl<T> extends StatelessWidget {
                   children: segments.map((segment) {
                     final isSelected = segment.value == selected;
                     final fg = isSelected
-                        ? colorScheme.primary
-                        : colorScheme.onSurface.withValues(alpha: 0.7);
+                        ? (highlightSelected
+                            ? colorScheme.primary
+                            : colorScheme.onSurface)
+                        : colorScheme.onSurface.withValues(alpha: 0.56);
                     return Expanded(
                       child: InkWell(
                         borderRadius: const BorderRadius.all(

@@ -66,14 +66,24 @@ class ArchiveMasthead extends StatelessWidget {
     super.key,
     required this.title,
     required this.code,
+    this.neutral = false,
   });
 
   final String title;
   final String code;
+  final bool neutral;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final barColor = neutral
+        ? theme.colorScheme.onSurface.withValues(alpha: 0.45)
+        : theme.colorScheme.primary;
+    final codeColor = neutral
+        ? (isDark ? ArchiveDesign.darkMuted : ArchiveDesign.muted)
+        : theme.colorScheme.primary.withValues(alpha: 0.85);
+
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -81,7 +91,7 @@ class ArchiveMasthead extends StatelessWidget {
           width: 2.5,
           height: 24,
           decoration: BoxDecoration(
-            color: theme.colorScheme.primary,
+            color: barColor,
             borderRadius: const BorderRadius.all(Radius.circular(1.5)),
           ),
         ),
@@ -116,7 +126,7 @@ class ArchiveMasthead extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: ArchiveDesign.codeStyle(
                       context,
-                      color: theme.colorScheme.primary.withValues(alpha: 0.85),
+                      color: codeColor,
                     ),
                   ),
                 ],
@@ -136,15 +146,22 @@ class ArchiveSectionHeader extends StatelessWidget {
     required this.title,
     this.code,
     this.trailing,
+    this.neutral = false,
   });
 
   final String title;
   final String? code;
   final Widget? trailing;
+  final bool neutral;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final codeColor = neutral
+        ? (isDark ? ArchiveDesign.darkMuted : ArchiveDesign.muted)
+        : theme.colorScheme.primary.withValues(alpha: 0.82);
+
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
@@ -160,7 +177,7 @@ class ArchiveSectionHeader extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: ArchiveDesign.codeStyle(
                     context,
-                    color: theme.colorScheme.primary.withValues(alpha: 0.82),
+                    color: codeColor,
                   ),
                 ),
                 const SizedBox(height: 2),

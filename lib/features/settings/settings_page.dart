@@ -81,7 +81,6 @@ class SettingsPage extends StatelessWidget {
         final historyCount = controller.history.length;
         final customDir = controller.customCacheDir;
         final updateState = controller.updateState;
-        final hasUpdate = updateState.status == UpdateCheckStatus.updateAvailable;
 
         return CustomScrollView(
           slivers: [
@@ -94,6 +93,7 @@ class SettingsPage extends StatelessWidget {
               title: const ArchiveMasthead(
                 title: '设置与关于',
                 code: 'ARCHIVE · SETTINGS',
+                neutral: true,
               ),
             ),
             SliverPadding(
@@ -103,6 +103,7 @@ class SettingsPage extends StatelessWidget {
                   const ArchiveSectionHeader(
                     title: '界面主题',
                     code: 'APPEARANCE',
+                    neutral: true,
                   ),
                   const SizedBox(height: 10),
                   GlassSegmentedControl<ThemeMode>(
@@ -130,6 +131,7 @@ class SettingsPage extends StatelessWidget {
                   const ArchiveSectionHeader(
                     title: '主题强调色',
                     code: 'PALETTE',
+                    neutral: true,
                   ),
                   const SizedBox(height: 10),
                   Wrap(
@@ -152,12 +154,10 @@ class SettingsPage extends StatelessWidget {
                             borderRadius: const BorderRadius.all(
                               Radius.circular(ArchiveDesign.panelRadius + 16),
                             ),
-                            color: selected
-                                ? preset.color.withValues(alpha: 0.14)
-                                : ArchiveDesign.panelColor(context),
+                            color: ArchiveDesign.panelColor(context),
                             border: Border.all(
                               color: selected
-                                  ? preset.color
+                                  ? colorScheme.onSurface.withValues(alpha: 0.55)
                                   : ArchiveDesign.borderColor(context),
                               width: selected ? 1.1 : 0.8,
                             ),
@@ -189,6 +189,7 @@ class SettingsPage extends StatelessWidget {
                   const ArchiveSectionHeader(
                     title: '书架陈列偏好',
                     code: 'SHELF LAYOUT',
+                    neutral: true,
                   ),
                   const SizedBox(height: 10),
                   GlassSegmentedControl<String>(
@@ -226,6 +227,7 @@ class SettingsPage extends StatelessWidget {
                   const ArchiveSectionHeader(
                     title: '存储与记录',
                     code: 'STORAGE & HISTORY',
+                    neutral: true,
                   ),
                   const SizedBox(height: 8),
                   ArchivePanel(
@@ -280,6 +282,7 @@ class SettingsPage extends StatelessWidget {
                     ArchiveSectionHeader(
                       title: '本地音频目录 (${folders.length})',
                       code: 'LOCAL FOLDERS',
+                      neutral: true,
                     ),
                     const SizedBox(height: 8),
                     ArchivePanel(
@@ -287,10 +290,7 @@ class SettingsPage extends StatelessWidget {
                         children: folders
                             .map(
                               (folder) => ListTile(
-                                leading: Icon(
-                                  CupertinoIcons.folder,
-                                  color: colorScheme.primary,
-                                ),
+                                leading: const Icon(CupertinoIcons.folder),
                                 title: Text(
                                   folder,
                                   maxLines: 1,
@@ -312,6 +312,7 @@ class SettingsPage extends StatelessWidget {
                   const ArchiveSectionHeader(
                     title: '关于与致谢',
                     code: 'ABOUT & UPDATE',
+                    neutral: true,
                   ),
                   const SizedBox(height: 8),
                   ArchivePanel(
@@ -326,39 +327,8 @@ class SettingsPage extends StatelessWidget {
                         ),
                         const ArchiveRule(),
                         ListTile(
-                          leading: Icon(
-                            CupertinoIcons.arrow_2_circlepath,
-                            color: hasUpdate ? colorScheme.primary : null,
-                          ),
-                          title: Row(
-                            children: [
-                              const Text('检查应用更新'),
-                              if (hasUpdate &&
-                                  updateState.release != null) ...[
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: colorScheme.primary
-                                        .withValues(alpha: 0.14),
-                                    borderRadius: const BorderRadius.all(
-                                      Radius.circular(ArchiveDesign.panelRadius),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    updateState.release!.tagName,
-                                    style: ArchiveDesign.codeStyle(
-                                      context,
-                                      color: colorScheme.primary,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
+                          leading: const Icon(CupertinoIcons.arrow_2_circlepath),
+                          title: const Text('检查应用更新'),
                           subtitle: Text(_updateStatusSubtitle(updateState)),
                           trailing:
                               updateState.status == UpdateCheckStatus.checking

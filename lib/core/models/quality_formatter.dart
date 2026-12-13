@@ -50,6 +50,9 @@ abstract final class QualityDisplayFormatter {
         formatLabel: normalizeFormat(
           option.format,
           fallbackFormat: fallbackFormat,
+          isHighTier: (count >= 3 && rank >= 2) ||
+              (count == 2 && rank == 1) ||
+              option.bitrateKbps >= 256,
         ),
         requiresVip: option.requiresVip,
       );
@@ -72,28 +75,49 @@ abstract final class QualityDisplayFormatter {
     };
   }
 
-  /// Normalizes encrypted or raw container extensions into standard playback format labels.
+  /// Normalizes container extensions into common playback format labels (`MP3` / `FLAC`).
   static String normalizeFormat(
     String rawFormat, {
     String fallbackFormat = '',
+    bool isHighTier = false,
   }) {
     final cleaned = rawFormat.trim().toLowerCase().replaceFirst('.', '');
-    final mapped = switch (cleaned) {
-      'm4a' || 'aac' || 'mmp4' || 'mp4' => 'M4A',
-      'mgg' || 'ogg' || 'oga' => 'OGG',
-      'mflac' || 'flac' => 'FLAC',
-      'mp3' => 'MP3',
-      'opus' => 'OPUS',
-      'wav' => 'WAV',
-      _ => cleaned.isNotEmpty ? cleaned.toUpperCase() : '',
-    };
-    if (mapped.isNotEmpty) return mapped;
+    if (cleaned == 'flac' ||
+        cleaned == 'mflac' ||
+        cleaned == 'alac' ||
+        cleaned == 'ape') {
+      return 'FLAC';
+    }
+    if (cleaned == 'wav') {
+      return 'WAV';
+    }
+    if (cleaned == 'mp3') {
+      return 'MP3';
+    }
+    if (cleaned == 'mgg' && isHighTier) {
+      return 'FLAC';
+    }
+    if (cleaned == 'm4a' ||
+        cleaned == 'aac' ||
+        cleaned == 'mmp4' ||
+        cleaned == 'mp4' ||
+        cleaned == 'ogg' ||
+        cleaned == 'oga' ||
+        cleaned == 'mgg' ||
+        cleaned == 'opus') {
+      return isHighTier && cleaned != 'm4a' && cleaned != 'aac'
+          ? 'FLAC'
+          : 'MP3';
+    }
+    if (cleaned.isNotEmpty) {
+      return isHighTier ? 'FLAC' : cleaned.toUpperCase();
+    }
 
     final fallback = fallbackFormat.trim().toLowerCase().replaceFirst('.', '');
     if (fallback.isNotEmpty) {
-      return normalizeFormat(fallback);
+      return normalizeFormat(fallback, isHighTier: isHighTier);
     }
-    return '音频';
+    return isHighTier ? 'FLAC' : 'MP3';
   }
 
   /// Extracts a clean HTTP `Cookie` value from raw cookies, `Cookie:` headers, or `curl` snippets.

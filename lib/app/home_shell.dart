@@ -74,11 +74,10 @@ class _HomeShellState extends State<HomeShell> {
                       icon: CupertinoIcons.square_stack_3d_up,
                       activeIcon: CupertinoIcons.square_stack_3d_up_fill,
                     ),
-                    GlassDockItem(
+                    const GlassDockItem(
                       label: '我的',
                       icon: CupertinoIcons.slider_horizontal_3,
                       activeIcon: CupertinoIcons.person_crop_circle_fill,
-                      hasBadge: widget.controller.hasUnignoredUpdate,
                     ),
                   ];
 

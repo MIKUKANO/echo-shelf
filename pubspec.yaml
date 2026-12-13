@@ -1,7 +1,7 @@
 name: echo_shelf
 description: EchoShelf（回声书架）- 模块化 Flutter 有声书与播客客户端
 publish_to: 'none'
-version: 0.7.1+8
+version: 0.7.2+9
 
 environment:
   sdk: '>=3.5.0 <4.0.0'

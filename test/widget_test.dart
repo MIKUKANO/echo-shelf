@@ -456,8 +456,8 @@ void main() {
     expect(find.text('低'), findsOneWidget);
     expect(find.text('中'), findsOneWidget);
     expect(find.text('高'), findsOneWidget);
-    expect(find.text('M4A'), findsOneWidget);
-    expect(find.text('OGG'), findsNWidgets(2));
+    expect(find.text('MP3'), findsNWidgets(2));
+    expect(find.text('FLAC'), findsOneWidget);
     expect(find.textContaining('QMC2 加密流'), findsNothing);
 
     await tester.ensureVisible(find.text('中'));

@@ -38,25 +38,29 @@ void main() {
       final formatted = QualityDisplayFormatter.formatAll(options);
       expect(formatted, hasLength(3));
       expect(formatted[0].tierLabel, '低');
-      expect(formatted[0].formatLabel, 'M4A');
+      expect(formatted[0].formatLabel, 'MP3');
       expect(formatted[0].requiresVip, isFalse);
 
       expect(formatted[1].tierLabel, '中');
-      expect(formatted[1].formatLabel, 'OGG');
+      expect(formatted[1].formatLabel, 'MP3');
       expect(formatted[1].requiresVip, isTrue);
 
       expect(formatted[2].tierLabel, '高');
-      expect(formatted[2].formatLabel, 'OGG');
+      expect(formatted[2].formatLabel, 'FLAC');
       expect(formatted[2].requiresVip, isTrue);
     });
 
     test('normalizes 2-tier, 4-tier, and container formats', () {
       expect(QualityDisplayFormatter.normalizeFormat('mflac'), 'FLAC');
-      expect(QualityDisplayFormatter.normalizeFormat('mmp4'), 'M4A');
+      expect(QualityDisplayFormatter.normalizeFormat('mmp4'), 'MP3');
       expect(QualityDisplayFormatter.normalizeFormat('.mp3'), 'MP3');
       expect(
-        QualityDisplayFormatter.normalizeFormat('', fallbackFormat: 'ogg'),
-        'OGG',
+        QualityDisplayFormatter.normalizeFormat(
+          '',
+          fallbackFormat: 'ogg',
+          isHighTier: true,
+        ),
+        'FLAC',
       );
 
       final twoTier = QualityDisplayFormatter.formatAll(const [
