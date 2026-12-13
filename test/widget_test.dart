@@ -329,11 +329,10 @@ void main() {
       of: find.byType(SettingsPage),
       matching: find.byType(Scrollable),
     );
-    await tester.scrollUntilVisible(
-      find.text('检查应用更新'),
-      140,
-      scrollable: settingsScrollable,
-    );
+    await tester.drag(settingsScrollable, const Offset(0, -480));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('检查应用更新'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('检查应用更新'));
     await tester.pumpAndSettle();
 
