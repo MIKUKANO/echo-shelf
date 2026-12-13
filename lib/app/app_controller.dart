@@ -117,8 +117,9 @@ class AppController extends ChangeNotifier {
   String? get customCacheDir => _customCacheDir;
 
   Future<Directory> _resolveDefaultCacheRoot() async {
-    if (_overrideCacheRootResolver != null) {
-      return _overrideCacheRootResolver!();
+    final override = _overrideCacheRootResolver;
+    if (override != null) {
+      return override();
     }
     final docs = await getApplicationDocumentsDirectory();
     return Directory(p.join(docs.path, 'echo_shelf_cache'));

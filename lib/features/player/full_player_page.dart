@@ -364,7 +364,6 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
           builder: (context, _) {
             final book = player.currentBook;
             final chapter = player.currentChapter;
-            final isLocal = book == null || book.sourceId == 'local-audio';
             final manifest = book != null
                 ? widget.controller.registry.installedManifestFor(book.sourceId)
                 : null;
@@ -453,7 +452,9 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                         );
                       }).toList(),
                     ),
-                    if (!isLocal && book != null && chapter != null) ...[
+                    if (book != null &&
+                        book.sourceId != 'local-audio' &&
+                        chapter != null) ...[
                       const SizedBox(height: 18),
                       const Divider(height: 1),
                       ListTile(
