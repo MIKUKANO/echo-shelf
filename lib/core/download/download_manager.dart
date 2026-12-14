@@ -6,6 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../crypto/qmc2.dart';
+import '../source/providers/declarative_api_provider.dart';
 import '../models/audiobook.dart';
 import '../models/cached_chapter.dart';
 import '../models/chapter.dart';
@@ -68,10 +70,12 @@ class _QueuedDownloadJob {
   const _QueuedDownloadJob({
     required this.book,
     required this.chapter,
+    required this.qualityId,
   });
 
   final Audiobook book;
   final AudioChapter chapter;
+  final String qualityId;
 }
 
 /// Formats byte sizes into human-readable labels (`B`, `KB`, `MB`, `GB`).
@@ -92,6 +96,7 @@ class DownloadManager extends ChangeNotifier {
   DownloadManager({
     http.Client? httpClient,
     Future<Directory> Function()? cacheRootResolver,
+    String Function(String sourceId)? qualityLookup,
     required AudioSourceProvider? Function(String sourceId) providerLookup,
     required List<CachedChapterRecord> Function() loadRecords,
     required Future<void> Function(List<CachedChapterRecord> records)
@@ -99,12 +104,14 @@ class DownloadManager extends ChangeNotifier {
   })  : _httpClient = httpClient ?? http.Client(),
         _cacheRootResolver = cacheRootResolver ?? _defaultCacheRoot,
         _providerLookup = providerLookup,
+        _qualityLookup = qualityLookup,
         _loadRecords = loadRecords,
         _saveRecords = saveRecords;
 
   final http.Client _httpClient;
   final Future<Directory> Function() _cacheRootResolver;
   final AudioSourceProvider? Function(String sourceId) _providerLookup;
+  final String Function(String sourceId)? _qualityLookup;
   final List<CachedChapterRecord> Function() _loadRecords;
   final Future<void> Function(List<CachedChapterRecord> records) _saveRecords;
 
@@ -122,8 +129,11 @@ class DownloadManager extends ChangeNotifier {
   static String bookKeyFor(String sourceId, String bookId) =>
       '$sourceId::$bookId';
 
-  static String _entryKey(String bookKey, String chapterId) =>
-      '$bookKey::$chapterId';
+  String _quality(String bookKey) =>
+      _qualityLookup?.call(bookKey.split('::').first) ?? '';
+
+  String _entryKey(String bookKey, String chapterId, [String? quality]) =>
+      '$bookKey::$chapterId::${quality ?? _quality(bookKey)}';
 
   List<CachedChapterRecord> get allRecords =>
       List.unmodifiable(_records.values);
@@ -147,7 +157,7 @@ class DownloadManager extends ChangeNotifier {
 
     for (final rec in loaded) {
       if (rec.localPath.isNotEmpty && await File(rec.localPath).exists()) {
-        _records[_entryKey(rec.bookKey, rec.chapterId)] = rec;
+        _records[_entryKey(rec.bookKey, rec.chapterId, rec.qualityId)] = rec;
       } else {
         pruned = true;
       }
@@ -183,7 +193,8 @@ class DownloadManager extends ChangeNotifier {
 
   Future<void> enqueueChapter(Audiobook book, AudioChapter chapter) async {
     final bKey = bookKeyFor(book.sourceId, book.id);
-    final eKey = _entryKey(bKey, chapter.id);
+    final qualityId = _quality(bKey);
+    final eKey = _entryKey(bKey, chapter.id, qualityId);
 
     if (isCached(bKey, chapter.id)) return;
     final existing = _tasks[eKey];
@@ -199,7 +210,8 @@ class DownloadManager extends ChangeNotifier {
       chapterTitle: chapter.title,
       status: DownloadStatus.queued,
     );
-    _queue.add(_QueuedDownloadJob(book: book, chapter: chapter));
+    _queue.add(
+        _QueuedDownloadJob(book: book, chapter: chapter, qualityId: qualityId));
     if (!_disposed) {
       notifyListeners();
     }
@@ -222,16 +234,17 @@ class DownloadManager extends ChangeNotifier {
     try {
       while (_queue.isNotEmpty && !_disposed) {
         final job = _queue.removeAt(0);
-        await _downloadSingle(job.book, job.chapter);
+        await _downloadSingle(job.book, job.chapter, job.qualityId);
       }
     } finally {
       _processingQueue = false;
     }
   }
 
-  Future<void> _downloadSingle(Audiobook book, AudioChapter chapter) async {
+  Future<void> _downloadSingle(
+      Audiobook book, AudioChapter chapter, String qualityId) async {
     final bKey = bookKeyFor(book.sourceId, book.id);
-    final eKey = _entryKey(bKey, chapter.id);
+    final eKey = _entryKey(bKey, chapter.id, qualityId);
 
     _tasks[eKey] = (_tasks[eKey] ??
             DownloadTaskState(
@@ -259,56 +272,51 @@ class DownloadManager extends ChangeNotifier {
         throw StateError('该音源不支持离线缓存');
       }
 
-      final streamSource = await provider.resolveStream(chapter);
+      final streamSource =
+          provider is DeclarativeApiSourceProvider && qualityId.isNotEmpty
+              ? await provider.resolveStream(chapter, qualityId: qualityId)
+              : await provider.resolveStream(chapter);
       final rootDir = await _cacheRootResolver();
       final bookDir = Directory(p.join(rootDir.path, _safeSlug(bKey)));
       if (!await bookDir.exists()) {
         await bookDir.create(recursive: true);
       }
 
+      final stem = _safeSlug(
+          qualityId.isEmpty ? chapter.id : '${chapter.id}_$qualityId');
+      partFile = File(p.join(bookDir.path, '$stem.part'));
+      final Stream<List<int>> bytes;
+      final int totalBytes;
+      final String mediaPath;
       if (streamSource.isLocalFile) {
-        await _copyLocalMedia(
-          book: book,
-          chapter: chapter,
-          bookKey: bKey,
-          entryKey: eKey,
-          bookDir: bookDir,
-          sourcePath: streamSource.url,
-        );
-        return;
+        final local = File(streamSource.url);
+        totalBytes = await local.length();
+        mediaPath = local.path;
+        bytes = local.openRead();
+      } else {
+        final uri = Uri.parse(streamSource.url);
+        if (uri.scheme != 'https' && uri.scheme != 'http') {
+          throw const FormatException('无效音频流地址');
+        }
+        final request = http.Request('GET', uri)
+          ..headers.addAll(streamSource.headers);
+        final response = await _httpClient.send(request);
+        if (response.statusCode != HttpStatus.ok) {
+          throw HttpException('下载失败 (HTTP ${response.statusCode})');
+        }
+        totalBytes = response.contentLength ?? 0;
+        mediaPath = uri.path;
+        bytes = response.stream;
       }
-
-      final uri = Uri.tryParse(streamSource.url.trim());
-      if (uri == null || !uri.hasScheme) {
-        throw FormatException('无效音频流地址：${streamSource.url}');
-      }
-
-      final ext = _inferExtension(
-        uri.path,
-        fallbackFormat: provider.manifest.playback?.mediaFormat,
-      );
-      final targetPath = p.join(bookDir.path, '${_safeSlug(chapter.id)}$ext');
-      final partPath = '$targetPath.part';
-      partFile = File(partPath);
-      if (await partFile.exists()) {
-        await partFile.delete();
-      }
-
-      final request = http.Request('GET', uri);
-      if (streamSource.headers.isNotEmpty) {
-        request.headers.addAll(streamSource.headers);
-      }
-      final streamed = await _httpClient.send(request);
-      if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-        throw Exception('下载失败 (HTTP ${streamed.statusCode})');
-      }
-
-      final totalBytes = streamed.contentLength ?? 0;
+      final header = <int>[];
       sink = partFile.openWrite();
       var received = 0;
       var lastNotify = DateTime.now();
 
-      await for (final chunk in streamed.stream) {
+      await for (final chunk in bytes) {
+        if (header.length < 32) {
+          header.addAll(chunk.take(32 - header.length));
+        }
         sink.add(chunk);
         received += chunk.length;
         final now = DateTime.now();
@@ -327,15 +335,26 @@ class DownloadManager extends ChangeNotifier {
       await sink.close();
       sink = null;
 
-      final targetFile = File(targetPath);
-      if (await targetFile.exists()) {
-        await targetFile.delete();
+      if (received == 0 || (totalBytes > 0 && received != totalBytes)) {
+        throw const FormatException('音频下载不完整');
       }
+      final detected = detectAudioExtension(header);
+      if (book.sourceId == 'lrts' && (detected.isEmpty || received < 16)) {
+        throw const FormatException('未识别到标准音频，请检查音质和登录状态');
+      }
+      final ext = detected.isNotEmpty
+          ? detected
+          : _inferExtension(mediaPath,
+              fallbackFormat: provider.manifest.playback?.mediaFormat);
+      final targetPath = p.join(bookDir.path, '$stem$ext');
+      final targetFile = File(targetPath);
       await partFile.rename(targetPath);
 
       final fileSize = await targetFile.length();
       _records[eKey] = CachedChapterRecord(
         bookKey: bKey,
+        qualityId: qualityId,
+        section: chapter.index + 1,
         bookTitle: book.title,
         chapterId: chapter.id,
         chapterTitle: chapter.title,
@@ -365,84 +384,9 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
-  /// Copies a provider-produced local audio file (for example a decrypted
-  /// QMC2 stream) into the managed offline cache and records it.
-  Future<void> _copyLocalMedia({
-    required Audiobook book,
-    required AudioChapter chapter,
-    required String bookKey,
-    required String entryKey,
-    required Directory bookDir,
-    required String sourcePath,
-  }) async {
-    final sourceFile = File(sourcePath);
-    if (!await sourceFile.exists()) {
-      throw StateError('音源返回的本地音频文件不存在：$sourcePath');
-    }
-
-    final sourceSize = await sourceFile.length();
-    final ext = _inferExtension(sourcePath);
-    final targetPath = p.join(bookDir.path, '${_safeSlug(chapter.id)}$ext');
-    final partFile = File('$targetPath.part');
-    if (await partFile.exists()) {
-      await partFile.delete();
-    }
-
-    final sink = partFile.openWrite();
-    var received = 0;
-    var lastNotify = DateTime.now();
-    try {
-      await for (final chunk in sourceFile.openRead()) {
-        sink.add(chunk);
-        received += chunk.length;
-        final now = DateTime.now();
-        if (now.difference(lastNotify) >= const Duration(milliseconds: 120)) {
-          lastNotify = now;
-          _tasks[entryKey] = _tasks[entryKey]!.copyWith(
-            status: DownloadStatus.downloading,
-            receivedBytes: received,
-            totalBytes: sourceSize,
-          );
-          if (!_disposed) notifyListeners();
-        }
-      }
-      await sink.flush();
-      await sink.close();
-    } catch (_) {
-      try {
-        await sink.close();
-      } catch (_) {
-        // Ignore double-close errors.
-      }
-      if (await partFile.exists()) {
-        await partFile.delete();
-      }
-      rethrow;
-    }
-
-    final target = File(targetPath);
-    if (await target.exists()) {
-      await target.delete();
-    }
-    await partFile.rename(targetPath);
-
-    final fileSize = await target.length();
-    _records[entryKey] = CachedChapterRecord(
-      bookKey: bookKey,
-      bookTitle: book.title,
-      chapterId: chapter.id,
-      chapterTitle: chapter.title,
-      localPath: targetPath,
-      fileSizeBytes: fileSize,
-      downloadedAt: DateTime.now(),
-    );
-    _tasks.remove(entryKey);
-    await _saveRecords(_records.values.toList());
-    if (!_disposed) notifyListeners();
-  }
-
-  Future<void> deleteChapterCache(String bookKey, String chapterId) async {
-    final eKey = _entryKey(bookKey, chapterId);
+  Future<void> deleteChapterCache(String bookKey, String chapterId,
+      {String? qualityId}) async {
+    final eKey = _entryKey(bookKey, chapterId, qualityId);
     final rec = _records.remove(eKey);
     _tasks.remove(eKey);
     if (rec != null) {
@@ -458,8 +402,8 @@ class DownloadManager extends ChangeNotifier {
   Future<void> deleteBookCache(String bookKey) async {
     final targets = _records.values.where((r) => r.bookKey == bookKey).toList();
     for (final rec in targets) {
-      _records.remove(_entryKey(rec.bookKey, rec.chapterId));
-      _tasks.remove(_entryKey(rec.bookKey, rec.chapterId));
+      _records.remove(_entryKey(rec.bookKey, rec.chapterId, rec.qualityId));
+      _tasks.remove(_entryKey(rec.bookKey, rec.chapterId, rec.qualityId));
       final file = File(rec.localPath);
       if (await file.exists()) {
         await file.delete();
@@ -510,6 +454,8 @@ class DownloadManager extends ChangeNotifier {
         chapterId: rec.chapterId,
         chapterTitle: rec.chapterTitle,
         localPath: destPath,
+        section: rec.section,
+        qualityId: rec.qualityId,
         fileSizeBytes: rec.fileSizeBytes,
         downloadedAt: rec.downloadedAt,
       );
@@ -541,7 +487,7 @@ class DownloadManager extends ChangeNotifier {
     final rawExt = p.extension(record.localPath).replaceFirst('.', '');
     final ext = rawExt.isEmpty ? 'mp3' : rawExt;
     final safeTitle = _sanitizeFileName(record.chapterTitle);
-    final sec = sectionNumber ?? 1;
+    final sec = sectionNumber ?? (record.section > 0 ? record.section : 1);
 
     var fileName = '$safeTitle.$ext';
     final tpl = (filenameTemplate ?? '').trim();
@@ -554,7 +500,14 @@ class DownloadManager extends ChangeNotifier {
       fileName = _sanitizeFileName(fileName);
     }
 
-    final destPath = p.join(targetDir.path, fileName);
+    if (p.extension(fileName).toLowerCase() != '.$ext') {
+      fileName = '${p.withoutExtension(fileName)}.$ext';
+    }
+    var destPath = p.join(targetDir.path, fileName);
+    for (var i = 2; await File(destPath).exists(); i++) {
+      destPath =
+          p.join(targetDir.path, '${p.withoutExtension(fileName)} ($i).$ext');
+    }
     await srcFile.copy(destPath);
     return destPath;
   }

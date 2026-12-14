@@ -385,11 +385,12 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                     const ArchiveMasthead(
                         title: '播放选项', code: 'TINGYU / PLAYBACK'),
                     const SizedBox(height: 14),
-                    if (manifest != null &&
+                    if (!player.offlineOnly &&
+                        manifest != null &&
                         manifest.playback != null &&
                         manifest.playback!.qualities.isNotEmpty) ...[
                       Text(
-                        player.isPlayingFromCache ? '在线音质' : '播放音质',
+                        '播放音质',
                         style: AppTypography.caption(context),
                       ),
                       const SizedBox(height: 8),
@@ -490,7 +491,8 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                         );
                       }).toList(),
                     ),
-                    if (book != null &&
+                    if (!player.offlineOnly &&
+                        book != null &&
                         book.sourceId != 'local-audio' &&
                         chapter != null) ...[
                       const SizedBox(height: 18),

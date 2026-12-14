@@ -204,6 +204,8 @@ void main() {
         detectAudioExtension([0, 0, 0, 0x1C, 0x66, 0x74, 0x79, 0x70]), '.m4a');
     expect(detectAudioExtension([0x49, 0x44, 0x33, 4, 0, 0, 0, 0]), '.mp3');
     expect(detectAudioExtension([0xFF, 0xFB, 0x90, 0, 0, 0, 0, 0]), '.mp3');
+    expect(detectAudioExtension([0xff, 0xf1, 0x50]), '.aac');
+    expect(detectAudioExtension('RIFF....WAVE'.codeUnits), '.wav');
     expect(detectAudioExtension([1, 2, 3, 4, 5, 6, 7, 8]), '');
   });
 }

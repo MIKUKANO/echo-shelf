@@ -61,7 +61,7 @@ class Qmc2MediaDownloader {
         cipher.transformAt(written, decrypted);
 
         if (extension.isEmpty) {
-          sniff.addAll(decrypted);
+          sniff.addAll(decrypted.take(16 - sniff.length));
           if (sniff.length >= 16) {
             extension = detectAudioExtension(sniff);
             if (extension.isEmpty) {
@@ -87,6 +87,9 @@ class Qmc2MediaDownloader {
       await sink.flush();
       await sink.close();
 
+      if (totalBytes > 0 && written != totalBytes) {
+        throw const Qmc2Exception('下载内容不完整');
+      }
       if (extension.isEmpty) {
         throw const Qmc2Exception('加密音频为空或长度不足以识别格式');
       }

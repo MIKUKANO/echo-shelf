@@ -318,4 +318,84 @@ void main() {
 
     manager.dispose();
   });
+  test('different tiers survive restart, export and separate removal',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('tingyu-tiers-');
+    addTearDown(() => dir.delete(recursive: true));
+    const item = Audiobook(id: 'one', sourceId: 'lrts', title: '书');
+    const track = AudioChapter(
+        id: 'a',
+        bookId: 'one',
+        title: '第九章',
+        index: 8,
+        streamUrl: 'https://example.com/unknown.mp3');
+    final provider = _StubRemoteProvider();
+    var quality = 'standard';
+    final payloads = [
+      '....ftypM4A .....',
+      'OggS.............',
+      'fLaC.............'
+    ];
+    int count = 0;
+    var saved = <CachedChapterRecord>[];
+    DownloadManager manager() => DownloadManager(
+        qualityLookup: (_) => quality,
+        cacheRootResolver: () async => dir,
+        providerLookup: (_) => provider,
+        loadRecords: () => saved,
+        saveRecords: (records) async => saved = records
+            .map((r) => CachedChapterRecord.fromJson(r.toJson()))
+            .toList(),
+        httpClient:
+            MockClient((_) async => http.Response(payloads[count++], 200)));
+    final m = manager();
+    await m.init();
+    for (final q in ['standard', 'high', 'super']) {
+      quality = q;
+      await m.enqueueChapter(item, track);
+    }
+    await _waitForDownloads(m);
+    expect(m.activeTasks, isEmpty);
+    expect(count, 3);
+    m.dispose();
+    final n = manager();
+    addTearDown(n.dispose);
+    await n.init();
+    expect(n.allRecords.length, 3);
+    for (final pair
+        in {'standard': '.m4a', 'high': '.ogg', 'super': '.flac'}.entries) {
+      quality = pair.key;
+      expect(n.cachedFilePath('lrts::one', 'a'), endsWith(pair.value));
+      await n.enqueueChapter(item, track);
+    }
+    expect(count, 3);
+    final record = n.allRecords.last;
+    final dest = await n.exportChapterToDirectory(record, dir,
+        filenameTemplate: '{section:04d}_{title}.{ext}');
+    expect(dest, endsWith('0009_第九章.flac'));
+    await n.deleteChapterCache('lrts::one', 'a', qualityId: 'high');
+    expect(n.isCached('lrts::one', 'a'), isTrue);
+    quality = 'high';
+    expect(n.isCached('lrts::one', 'a'), isFalse);
+    expect(n.allRecords.length, 2);
+  });
+
+  test('offline playlist never needs the remote provider', () async {
+    final dir = await Directory.systemTemp.createTemp('tingyu-offline-');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = File('${dir.path}/track.ogg')..writeAsStringSync('OggS...');
+    final engine = _CaptureAudioEngine();
+    final player = PlayerController(
+        engine: engine,
+        providerLookup: (_) => throw StateError('network'),
+        loadBookSettings: (_) => const BookPlaybackSettings(),
+        saveBookSettings: (_, __) async {},
+        loadProgress: (_) => null,
+        saveProgress: (_, __) async {});
+    addTearDown(player.dispose);
+    await player.playBook(book, [ch1], offlineFiles: {ch1.id: path.path});
+    expect(engine.lastSource?.url, path.path);
+    expect(player.isPlayingFromCache, isTrue);
+    expect(player.offlineOnly, isTrue);
+  });
 }

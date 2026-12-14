@@ -10,6 +10,7 @@ import 'package:echo_shelf/core/models/source_manifest.dart';
 import 'package:echo_shelf/core/player/audio_engine.dart';
 import 'package:echo_shelf/core/source/audio_source_provider.dart';
 import 'package:echo_shelf/core/theme/archive_wave_shelf.dart';
+import 'package:echo_shelf/core/theme/book_cover_card.dart';
 import 'package:echo_shelf/core/theme/glass_surface.dart';
 import 'package:echo_shelf/core/update/update_service.dart';
 import 'package:echo_shelf/features/downloads/downloads_page.dart';
@@ -450,6 +451,9 @@ void main() {
     expect(find.text('App 内登录'), findsOneWidget);
     expect(find.text('剪贴板导入'), findsOneWidget);
     expect(find.text('手动凭据'), findsOneWidget);
+    expect(find.text('QQ 登录'), findsOneWidget);
+    expect(find.text('短信登录'), findsOneWidget);
+    expect(find.text('账号密码'), findsOneWidget);
     expect(find.text('App 内直接登录'), findsOneWidget);
     expect(find.text('桌面扫码视图'), findsOneWidget);
 
@@ -579,5 +583,97 @@ void main() {
     expect(find.byType(ArchiveWaveShelf), findsNothing);
     expect(find.text('当前结果'), findsOneWidget);
     expect(calls, 3);
+  });
+
+  testWidgets(
+      'rankings switch periods and the complete list starts at book one',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final dir = Directory.systemTemp.createTempSync('tingyu-rank-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final queries = <Map<String, String>>[];
+    final client = MockClient((request) async {
+      queries.add(request.url.queryParameters);
+      expect(request.headers.containsKey('Cookie'), isFalse);
+      return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'list': [
+              for (var i = 1; i <= 30; i++) {'id': '$i', 'title': '书目$i'}
+            ]
+          })),
+          200);
+    });
+    final controller = AppController(
+        httpClient: client,
+        audioEngine: _TestAudioEngine(),
+        cacheRootResolver: () async => dir,
+        autoSyncOnInit: false);
+    addTearDown(controller.dispose);
+    await controller.init();
+    await controller.installSource(const SourceManifest(
+      id: 'lrts',
+      name: '懒人听书',
+      version: '1.2.0',
+      lang: 'zh',
+      type: 'api_json',
+      baseUrl: 'https://m.lrts.me/ajax',
+      description: '',
+      endpoints: {
+        'latest': '/getBookRank?rankId=75&rangeType=0',
+        'rankNew': '/getBookRank?rankId=738',
+        'rankHotSearch': '/getBookRank?rankId=77'
+      },
+      rules: SourceRulesConfig(
+          latest: SourceRuleAction(path: '/getBookRank', itemsPath: 'list')),
+    ));
+    await tester.pumpWidget(EchoShelfApp(controller: controller));
+    await tester.pumpAndSettle();
+    expect(queries.single['rangeType'], '3');
+    for (final title in ['热搜榜', '月榜', '新书榜', '新书热播', '周榜']) {
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      if (title == '热搜榜') expect(queries.last['rankId'], '77');
+      if (title == '月榜') expect(queries.last['rangeType'], '2');
+      if (title == '新书榜') {
+        expect(queries.last['rankId'], '738');
+        expect(queries.last['rangeType'], '3');
+        expect(find.text('周榜'), findsNothing);
+      }
+    }
+    expect(queries.last['filterType'], '1');
+    expect(queries.last['rangeType'], '1');
+    expect(
+        tester
+            .widget<ArchiveWaveShelf>(find.byType(ArchiveWaveShelf))
+            .books
+            .length,
+        30);
+    expect(find.text('01 / 30'), findsOneWidget);
+    await tester.tap(find.byTooltip('上一本'));
+    await tester.pumpAndSettle();
+    expect(find.text('30 / 30'), findsOneWidget);
+    await tester.drag(find.byType(ArchiveWaveShelf), const Offset(0, -460));
+    await tester.pumpAndSettle();
+    expect(find.text('全部书籍'), findsOneWidget);
+    expect(
+        tester
+            .widgetList<BookCoverListTile>(find.byType(BookCoverListTile))
+            .first
+            .book
+            .id,
+        '1');
+    final rows = tester.widget<SliverList>(find.byType(SliverList).first);
+    expect(rows.delegate.estimatedChildCount, 30);
+    await tester.fling(
+        find.byType(BookCoverListTile).first, const Offset(0, -500), 6000);
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widgetList<BookCoverListTile>(find.byType(BookCoverListTile))
+            .last
+            .book
+            .id,
+        '30');
+    expect(tester.takeException(), isNull);
   });
 }

@@ -14,9 +14,11 @@ class ArchiveWaveShelf extends StatefulWidget {
       {super.key,
       required this.books,
       required this.onOpen,
+      this.hasRankBar = false,
       this.progressLabel,
       this.sourceLabel});
   final List<Audiobook> books;
+  final bool hasRankBar;
   final ValueChanged<Audiobook> onOpen;
   final String? Function(Audiobook)? progressLabel, sourceLabel;
   @override
@@ -82,8 +84,11 @@ class _ArchiveWaveShelfState extends State<ArchiveWaveShelf>
               final available = media.size.height -
                   media.padding.vertical -
                   338 -
+                  (widget.hasRankBar
+                      ? (media.size.height < 740 ? 40 : 84)
+                      : 0) -
                   (media.textScaler.scale(17) - 17) * 3;
-              final g = _ShelfSize(box.maxWidth, available);
+              final g = _ShelfSize(box.maxWidth, available, widget.hasRankBar);
               return AnimatedBuilder(
                   animation: _position,
                   builder: (context, _) {
@@ -248,7 +253,8 @@ class _ArchiveWaveShelfState extends State<ArchiveWaveShelf>
 }
 
 class _ShelfSize {
-  _ShelfSize(this.width, this.available);
+  _ShelfSize(this.width, this.available, this.ranked);
+  final bool ranked;
   final double available;
   final double width;
   late final spine = (width * .043).clamp(14.0, 18.0);
@@ -256,7 +262,7 @@ class _ShelfSize {
   // Keep the page controls above the dock on short screens. The rail
   // needs at least 42 logical pixels below the last spine.
   late final cover = math.min((width * .32).clamp(100.0, 128.0),
-      ((available - 96) / 2.55).clamp(80.0, 128.0));
+      ((available - 96) / 2.55).clamp(ranked ? 60.0 : 80.0, 128.0));
   late final height = (cover - 20) * 166 / 118 + 54;
   late final depth = Offset(cover * .66, -cover * .30);
   late final base = 12 - depth.dy + height * .60;
@@ -333,9 +339,17 @@ class _Volume extends StatelessWidget {
                                   ? const Color(0xff242933)
                                   : const Color(0xfff9fcff),
                               border: Border.all(color: line, width: .7)),
-                          child: displayCover
-                              ? _CoverLabel(book: book, number: number)
-                              : null))),
+                          child: !displayCover
+                              ? null
+                              : g.cover < 84
+                                  ? FittedBox(
+                                      fit: BoxFit.fill,
+                                      child: SizedBox(
+                                          width: 76,
+                                          height: 142,
+                                          child: _CoverLabel(
+                                              book: book, number: number)))
+                                  : _CoverLabel(book: book, number: number)))),
               Positioned(
                   left: 0,
                   top: 0,
@@ -410,7 +424,7 @@ class _CoverLabel extends StatelessWidget {
                       ]),
                 )),
       const SizedBox(height: 6),
-      Text('ES-${number.toString().padLeft(5, '0')}',
+      Text('TY-${number.toString().padLeft(5, '0')}',
           textAlign: TextAlign.center),
     ]);
   }

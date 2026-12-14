@@ -11,6 +11,7 @@ import '../../models/audiobook.dart';
 import '../../models/chapter.dart';
 import '../../models/source_manifest.dart';
 import '../audio_source_provider.dart';
+import 'lrts_ranking.dart';
 
 /// Thrown when a source requires login or its saved session has expired.
 class SourceAuthExpiredException implements Exception {
@@ -54,6 +55,20 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
     if (action == null || action.path.isEmpty) return const [];
     final json = await _executeAction(action, params: {'page': '$page'});
     return _parseBookList(json, action);
+  }
+
+  Future<List<Audiobook>> browseRanking(LrtsRanking rank, int period) async {
+    final rule = _rules.latest;
+    if (rule == null || !LrtsRanking.supports(_manifest)) {
+      throw StateError('该音源不支持榜单');
+    }
+    final json = await _requestAndValidate(
+      method: 'GET',
+      path: rank.path(_manifest, period),
+      requiresAuth: false,
+      creds: const {},
+    ).timeout(const Duration(seconds: 15));
+    return _parseBookList(json, rule);
   }
 
   @override
@@ -158,7 +173,8 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
   }
 
   @override
-  Future<AudioStreamSource> resolveStream(AudioChapter chapter) async {
+  Future<AudioStreamSource> resolveStream(AudioChapter chapter,
+      {String? qualityId}) async {
     final action = _rules.stream;
     if (action == null || action.path.isEmpty) {
       return AudioStreamSource(
@@ -166,9 +182,15 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
     }
 
     final creds = await _credentialStore.readCredentials(_manifest.id);
-    final preference = (creds['_quality'] ?? '').trim();
+    final preference = (qualityId ?? creds['_quality'] ?? '').trim();
     final qualityOption = _manifest.playback?.qualityFor(preference);
-    final qualityParam = qualityOption?.paramValue ?? (preference.isEmpty ? '1' : preference);
+    if (qualityId != null &&
+        qualityId.isNotEmpty &&
+        qualityOption?.id != qualityId) {
+      throw StateError('该音质已不可用');
+    }
+    final qualityParam =
+        qualityOption?.paramValue ?? (preference.isEmpty ? '1' : preference);
 
     final json = await _executeAction(
       action,
@@ -277,6 +299,10 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
       if (val.isNotEmpty) {
         info[entry.key] = val;
       }
+    }
+    if (_manifest.id == 'lrts' &&
+        (int.tryParse(info['userId'] ?? '') ?? 0) <= 0) {
+      throw const SourceAuthExpiredException('请先完成懒人听书登录');
     }
     return info;
   }
@@ -473,7 +499,14 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
   }
 
   Future<File?> _findDecryptedFile(Directory directory, String stem) async {
-    for (final extension in const ['.mp3', '.ogg', '.flac', '.m4a']) {
+    for (final extension in const [
+      '.mp3',
+      '.ogg',
+      '.flac',
+      '.m4a',
+      '.aac',
+      '.wav'
+    ]) {
       final file = File(p.join(directory.path, '$stem$extension'));
       if (await file.exists() && await file.length() > 0) {
         return file;

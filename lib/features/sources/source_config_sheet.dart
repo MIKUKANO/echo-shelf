@@ -79,6 +79,7 @@ Future<bool> showSourceConfigSheet(
     BuildContext modalContext,
     StateSetter setModalState, {
     required bool desktopMode,
+    String? method,
   }) async {
     final ok = await Navigator.of(modalContext).push<bool>(
       MaterialPageRoute<bool>(
@@ -86,10 +87,11 @@ Future<bool> showSourceConfigSheet(
           controller: controller,
           manifest: manifest,
           desktopMode: desktopMode,
+          method: method,
         ),
       ),
     );
-    if (ok == true) {
+    if (ok == true && modalContext.mounted) {
       final updated = await controller.readSourceConfig(manifest.id);
       if (!modalContext.mounted) return;
       for (final entry in controllers.entries) {
@@ -148,7 +150,7 @@ Future<bool> showSourceConfigSheet(
       return StatefulBuilder(
         builder: (context, setModalState) {
           final colorScheme = Theme.of(context).colorScheme;
-          final methodLabels = _localizedAuthMethods(manifest.auth.methods);
+
           final formattedInfo = userInfo == null
               ? const <({String label, String value})>[]
               : QualityDisplayFormatter.formatUserInfoEntries(userInfo!);
@@ -212,49 +214,30 @@ Future<bool> showSourceConfigSheet(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                if (methodLabels.isNotEmpty) ...[
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: 6,
-                                    children: methodLabels
-                                        .map(
-                                          (m) => Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 3,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: colorScheme.primary
-                                                  .withValues(alpha: 0.1),
-                                              borderRadius:
-                                                  const BorderRadius.all(
-                                                Radius.circular(
-                                                  ArchiveDesign.panelRadius,
-                                                ),
-                                              ),
-                                            ),
-                                            child: Text(
-                                              m,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                color: colorScheme.primary,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                        )
-                                        .toList(),
-                                  ),
-                                  const SizedBox(height: 10),
-                                ],
                                 Wrap(
                                   spacing: 8,
                                   runSpacing: 8,
                                   children: [
+                                    if (manifest.id == 'lrts')
+                                      for (final method in const {
+                                        'qq': 'QQ 登录',
+                                        'phone_sms': '短信登录',
+                                        'password': '账号密码'
+                                      }.entries)
+                                        if (manifest.auth.methods
+                                            .contains(method.key))
+                                          GlassPillButton(
+                                            label: method.value,
+                                            accent: method.key == 'qq',
+                                            onTap: () => launchInAppLogin(
+                                                context, setModalState,
+                                                desktopMode: false,
+                                                method: method.key),
+                                          ),
                                     GlassPillButton(
                                       label: 'App 内直接登录',
                                       icon: CupertinoIcons.person_crop_circle,
-                                      accent: true,
+                                      accent: manifest.id != 'lrts',
                                       onTap: () => launchInAppLogin(
                                         context,
                                         setModalState,
@@ -319,6 +302,7 @@ Future<bool> showSourceConfigSheet(
                               icon: CupertinoIcons.square_arrow_left,
                               onTap: () async {
                                 await controller.logoutSource(manifest);
+                                if (!context.mounted) return;
                                 for (final c in controllers.values) {
                                   c.clear();
                                 }
@@ -473,6 +457,15 @@ Future<bool> showSourceConfigSheet(
                                 if (selectedQuality.isNotEmpty)
                                   '_quality': selectedQuality,
                               };
+                              if (manifest.id == 'lrts' &&
+                                  (values['cookie'] ?? '').isNotEmpty &&
+                                  values['cookie'] != existing['cookie']) {
+                                await runAuthCheck(context, setModalState,
+                                    overrideCreds: values);
+                                if (!context.mounted || userInfo == null) {
+                                  return;
+                                }
+                              }
                               await controller.saveSourceConfig(
                                 manifest.id,
                                 values,
@@ -551,23 +544,4 @@ class _QualityTierSelector extends StatelessWidget {
       ]),
     );
   }
-}
-
-List<String> _localizedAuthMethods(List<String> raw) {
-  final labels = <String>[];
-  for (final item in raw) {
-    final mapped = switch (item.trim().toLowerCase()) {
-      'phone_sms' => '手机短信',
-      'password' => '账号密码',
-      'qq' => 'QQ 网页/扫码',
-      'weibo' => '微博授权',
-      'xiaomi' => '小米账号',
-      'wechat' => '微信登录',
-      _ => item.trim(),
-    };
-    if (mapped.isNotEmpty && !labels.contains(mapped)) {
-      labels.add(mapped);
-    }
-  }
-  return labels;
 }

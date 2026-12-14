@@ -161,7 +161,24 @@ String detectAudioExtension(List<int> head) {
       head[2] == 0x33) {
     return '.mp3';
   }
-  if (head.length >= 2 && head[0] == 0xFF && (head[1] & 0xE0) == 0xE0) {
+  if (head.length >= 12 &&
+      String.fromCharCodes(head.take(4)) == 'RIFF' &&
+      String.fromCharCodes(head.skip(8).take(4)) == 'WAVE') {
+    return '.wav';
+  }
+  if (head.length >= 3 &&
+      head[0] == 0xff &&
+      (head[1] & 0xf6) == 0xf0 &&
+      ((head[2] >> 2) & 15) < 13) {
+    return '.aac';
+  }
+  if (head.length >= 3 &&
+      head[0] == 0xFF &&
+      (head[1] & 0xE0) == 0xE0 &&
+      (head[1] & 6) != 0 &&
+      (head[1] & 24) != 8 &&
+      (head[2] & 12) != 12 &&
+      (head[2] >> 4) != 15) {
     return '.mp3';
   }
   return '';

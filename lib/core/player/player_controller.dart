@@ -84,6 +84,8 @@ class PlayerController extends ChangeNotifier {
   bool _isPlaying = false;
   bool _isBuffering = false;
   bool _isPlayingFromCache = false;
+  Map<String, String>? _offlineFiles;
+  bool get offlineOnly => _offlineFiles != null;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   double _speed = 1.0;
@@ -137,6 +139,7 @@ class PlayerController extends ChangeNotifier {
     List<AudioChapter> chapters, {
     int? startIndex,
     bool resumeSavedProgress = true,
+    Map<String, String>? offlineFiles,
   }) async {
     if (chapters.isEmpty) {
       _errorMessage = '当前书籍没有可播放的章节';
@@ -166,6 +169,7 @@ class PlayerController extends ChangeNotifier {
       }
     }
 
+    _offlineFiles = offlineFiles;
     _currentBook = book;
     _chapters = List<AudioChapter>.from(chapters);
     _currentIndex = targetIndex.clamp(0, _chapters.length - 1);
@@ -186,10 +190,19 @@ class PlayerController extends ChangeNotifier {
     if (book == null || chapter == null) return;
 
     final bookKey = bookKeyFor(book.sourceId, book.id);
-    final cachedPath = _cachedFileLookup?.call(bookKey, chapter.id);
-    final hasValidCache =
-        cachedPath != null && cachedPath.isNotEmpty && File(cachedPath).existsSync();
+    final cachedPath = offlineOnly
+        ? _offlineFiles![chapter.id]
+        : _cachedFileLookup?.call(bookKey, chapter.id);
+    final hasValidCache = cachedPath != null &&
+        cachedPath.isNotEmpty &&
+        File(cachedPath).existsSync();
 
+    if (offlineOnly && !hasValidCache) {
+      _errorMessage = '本地音频文件已不存在';
+      _isBuffering = false;
+      notifyListeners();
+      return;
+    }
     final provider = hasValidCache ? null : _providerLookup(book.sourceId);
     if (!hasValidCache && provider == null) {
       _errorMessage = '未找到对应音源适配器 (${book.sourceId})';
@@ -296,7 +309,8 @@ class PlayerController extends ChangeNotifier {
   /// Reloads the current chapter stream (e.g., after switching quality) while preserving position.
   Future<void> reloadCurrentChapter({bool keepPosition = true}) async {
     if (!hasActiveBook) return;
-    final resumePos = keepPosition ? _position : Duration(seconds: _skipIntroSec);
+    final resumePos =
+        keepPosition ? _position : Duration(seconds: _skipIntroSec);
     await _persistCurrentProgress(force: true);
     await _loadCurrentChapter(initialPosition: resumePos);
   }

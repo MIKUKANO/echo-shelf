@@ -44,8 +44,7 @@ class AppController extends ChangeNotifier {
         _overrideCacheRootResolver = cacheRootResolver,
         _folderPicker = folderPicker ?? const LocalFolderPickerService(),
         _autoCheckUpdatesOnInit = autoCheckUpdatesOnInit ?? autoSyncOnInit {
-    _updateService =
-        updateService ?? AppUpdateService(httpClient: _httpClient);
+    _updateService = updateService ?? AppUpdateService(httpClient: _httpClient);
     _localAudioProvider = LocalAudioSourceProvider(
       foldersReader: () => _localFolders,
     );
@@ -54,6 +53,10 @@ class AppController extends ChangeNotifier {
       httpClient: _httpClient,
       cacheRootResolver: _resolveEffectiveCacheRoot,
       providerLookup: providerFor,
+      qualityLookup: (id) {
+        final manifest = registry.installedManifestFor(id);
+        return manifest == null ? '' : selectedSourceQuality(manifest);
+      },
       loadRecords: () => _prefs?.loadCachedChapters() ?? const [],
       saveRecords: (records) async {
         await _prefs?.saveCachedChapters(records);
@@ -354,8 +357,8 @@ class AppController extends ChangeNotifier {
   }
 
   String selectedSourceQuality(SourceManifest manifest) {
-    final saved = (_prefs?.readSourceCredentials(manifest.id)['_quality'] ?? '')
-        .trim();
+    final saved =
+        (_prefs?.readSourceCredentials(manifest.id)['_quality'] ?? '').trim();
     return manifest.playback?.qualityFor(saved)?.id ?? '';
   }
 
@@ -374,7 +377,7 @@ class AppController extends ChangeNotifier {
     );
     if (player.hasActiveBook &&
         player.currentBook?.sourceId == manifest.id &&
-        !player.isPlayingFromCache) {
+        !player.offlineOnly) {
       await player.reloadCurrentChapter(keepPosition: true);
     }
   }
@@ -415,7 +418,8 @@ class AppController extends ChangeNotifier {
     await _prefs?.saveGridColumns(clamped);
   }
 
-  Future<UpdateCheckResult> checkForUpdates({bool userInitiated = false}) async {
+  Future<UpdateCheckResult> checkForUpdates(
+      {bool userInitiated = false}) async {
     if (_updateState.status == UpdateCheckStatus.checking) {
       return _updateState;
     }
@@ -603,6 +607,35 @@ class AppController extends ChangeNotifier {
     _history = [];
     notifyListeners();
     await _prefs?.savePlaybackHistory(const []);
+  }
+
+  Future<void> playOffline(CachedChapterRecord selected) async {
+    final key = selected.bookKey;
+    final split = key.indexOf('::');
+    if (split < 1) throw StateError('无法识别离线书籍');
+    final book = Audiobook(
+        id: key.substring(split + 2),
+        sourceId: key.substring(0, split),
+        title: selected.bookTitle);
+    final records = downloads
+        .recordsForBook(key)
+        .where((r) => r.qualityId == selected.qualityId)
+        .toList()
+      ..sort((a, b) => a.section.compareTo(b.section));
+    final index = records.indexWhere((r) => r.chapterId == selected.chapterId);
+    if (index < 0) throw StateError('本地音频文件已不存在');
+    await player.playBook(
+        book,
+        [
+          for (final (i, record) in records.indexed)
+            AudioChapter(
+                id: record.chapterId,
+                bookId: book.id,
+                title: record.chapterTitle,
+                index: record.section > 0 ? record.section - 1 : i),
+        ],
+        startIndex: index,
+        offlineFiles: {for (final r in records) r.chapterId: r.localPath});
   }
 
   Future<void> playBook(

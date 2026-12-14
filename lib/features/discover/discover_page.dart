@@ -6,6 +6,7 @@ import '../../core/models/audiobook.dart';
 import '../../core/models/source_manifest.dart';
 import '../../core/source/providers/declarative_api_provider.dart';
 import '../../core/theme/archive_design.dart';
+import '../../core/source/providers/lrts_ranking.dart';
 import '../../core/theme/archive_wave_shelf.dart';
 import '../../core/theme/book_cover_card.dart';
 import '../../core/theme/glass_controls.dart';
@@ -34,6 +35,15 @@ class _DiscoverPageState extends State<DiscoverPage> {
   String _query = '';
   List<Audiobook> _books = const [];
   int _request = 0;
+  LrtsRanking _ranking = LrtsRanking.hot;
+  int _period = 3;
+
+  void _selectRank(LrtsRanking rank, int period) {
+    if (rank == _ranking && period == _period) return;
+    _ranking = rank;
+    _period = period;
+    _load();
+  }
 
   @override
   void initState() {
@@ -78,6 +88,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
           _query = '';
           _search.clear();
         }
+        if (next?.id != _source?.id) {
+          _ranking = LrtsRanking.hot;
+          _period = 3;
+        }
         _source = next;
         _books = const [];
         _error = null;
@@ -110,9 +124,15 @@ class _DiscoverPageState extends State<DiscoverPage> {
     try {
       final provider = widget.controller.providerFor(source.id);
       if (provider == null) throw StateError('暂不支持此音源');
-      final books = _query.isEmpty
-          ? await provider.browseLatest()
-          : await provider.search(_query);
+      final List<Audiobook> books;
+      if (_query.isNotEmpty) {
+        books = await provider.search(_query);
+      } else if (provider is DeclarativeApiSourceProvider &&
+          LrtsRanking.supports(source)) {
+        books = await provider.browseRanking(_ranking, _period);
+      } else {
+        books = await provider.browseLatest();
+      }
       if (!mounted || request != _request) return;
       setState(() {
         _books = books;
@@ -173,6 +193,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           if (_source == source) return;
                           setState(() {
                             _source = source;
+                            _ranking = LrtsRanking.hot;
+                            _period = 3;
                             _books = const [];
                           });
                           _load();
@@ -191,6 +213,37 @@ class _DiscoverPageState extends State<DiscoverPage> {
                         setState(() => _list = value);
                       }),
                 ])));
+  }
+
+  Widget _rankBar() {
+    final color = Theme.of(context).colorScheme;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      GlassSegmentedControl<LrtsRanking>(segments: [
+        for (final rank in LrtsRanking.values)
+          GlassSegment(value: rank, label: rank.title)
+      ], selected: _ranking, onChanged: (rank) => _selectRank(rank, _period)),
+      if (_ranking != LrtsRanking.newest)
+        Wrap(spacing: 4, children: [
+          for (final item in LrtsRanking.periods.entries)
+            Semantics(
+                selected: item.key == _period,
+                child: TextButton(
+                  onPressed: () => _selectRank(_ranking, item.key),
+                  style: TextButton.styleFrom(
+                      foregroundColor: item.key == _period
+                          ? color.primary
+                          : color.onSurfaceVariant),
+                  child: Text(item.value,
+                      style: TextStyle(
+                          fontWeight: item.key == _period
+                              ? FontWeight.bold
+                              : FontWeight.normal,
+                          decoration: item.key == _period
+                              ? TextDecoration.underline
+                              : null)),
+                )),
+        ]),
+    ]);
   }
 
   Widget _body(SourceManifest? source) {
@@ -238,14 +291,24 @@ class _DiscoverPageState extends State<DiscoverPage> {
           child: Center(child: Text('暂无内容')));
     }
     return ArchiveWaveShelf(
-        key: ValueKey((source.id, _query)), books: _books, onOpen: _open);
+        key: ValueKey((source.id, _query, _ranking, _period)),
+        books: _books,
+        hasRankBar: _query.isEmpty && LrtsRanking.supports(source),
+        onOpen: _open);
   }
 
   @override
   Widget build(BuildContext context) {
     final source = _source;
-    final showList =
-        _list && _books.isNotEmpty && !_loading && !_login && _error == null;
+    final hasBooks =
+        _books.isNotEmpty && !_loading && !_login && _error == null;
+    final ranked = _query.isEmpty && LrtsRanking.supports(source);
+    final showShelf = !_list && hasBooks;
+    final compact = ranked && MediaQuery.sizeOf(context).height < 740;
+    final filter = GlassIconChip(
+        tooltip: '筛选',
+        icon: CupertinoIcons.line_horizontal_3_decrease,
+        onTap: _filters);
     return RefreshIndicator(
         onRefresh: _load,
         child: CustomScrollView(
@@ -272,11 +335,13 @@ class _DiscoverPageState extends State<DiscoverPage> {
                                   onPressed: () => _submit(_search.text),
                                   icon: const Icon(CupertinoIcons.search,
                                       size: 19))))
-                      : const ArchiveMasthead(
+                      : ArchiveMasthead(
                           title: '听屿',
-                          code: 'TINGYU / AUDIO ARCHIVE',
+                          code:
+                              compact ? source!.name : 'TINGYU / AUDIO ARCHIVE',
                           brand: true),
                   actions: [
+                    if (compact) filter,
                     if (source != null)
                       GlassIconChip(
                           tooltip: _searching ? '关闭搜索' : '搜索',
@@ -286,23 +351,33 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           onTap: _toggleSearch),
                     const SizedBox(width: 24)
                   ]),
-              SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
-                  sliver: SliverToBoxAdapter(
-                      child: ArchiveSectionHeader(
-                          title:
-                              _query.isNotEmpty ? '搜索结果' : source?.name ?? '发现',
-                          code: '01 / CATALOG',
-                          trailing: source == null
-                              ? null
-                              : GlassIconChip(
-                                  tooltip: '筛选',
-                                  icon:
-                                      CupertinoIcons.line_horizontal_3_decrease,
-                                  onTap: _filters)))),
-              if (showList)
+              if (!compact)
                 SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                    padding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
+                    sliver: SliverToBoxAdapter(
+                        child: ArchiveSectionHeader(
+                            title: _query.isNotEmpty
+                                ? '搜索结果'
+                                : source?.name ?? '发现',
+                            code: '01 / CATALOG',
+                            trailing: source == null ? null : filter))),
+              if (ranked)
+                SliverPadding(
+                    padding: EdgeInsets.fromLTRB(24, compact ? 2 : 12, 24, 0),
+                    sliver: SliverToBoxAdapter(child: _rankBar())),
+              if (!hasBooks || showShelf)
+                SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+                    sliver: SliverToBoxAdapter(child: _body(source))),
+              if (showShelf)
+                const SliverPadding(
+                    padding: EdgeInsets.fromLTRB(24, 28, 24, 0),
+                    sliver: SliverToBoxAdapter(
+                        child: ArchiveSectionHeader(
+                            title: '全部书籍', code: '02 / INDEX'))),
+              if (hasBooks)
+                SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
                     sliver: SliverList.builder(
                         itemCount: _books.length,
                         itemBuilder: (context, index) {
@@ -310,14 +385,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           return BookCoverListTile(
                               book: book,
                               onTap: () => _open(book),
-                              trailing: const Icon(
-                                  CupertinoIcons.arrow_up_right,
-                                  size: 18));
-                        }))
-              else
-                SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-                    sliver: SliverToBoxAdapter(child: _body(source))),
+                              trailing: ranked
+                                  ? Text((index + 1).toString().padLeft(2, '0'),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge)
+                                  : const Icon(CupertinoIcons.arrow_up_right,
+                                      size: 18));
+                        })),
               const SliverToBoxAdapter(child: SizedBox(height: 186)),
             ]));
   }

@@ -40,7 +40,8 @@ abstract final class QualityDisplayFormatter {
       final format =
           normalizeFormat(option.format, fallbackFormat: fallbackFormat);
       final rate = option.bitrateKbps;
-      final approximate = option.label.contains('≈') ? '约 ' : '';
+      final approximate =
+          option.label.contains('≈') || option.requiresDecryption ? '约 ' : '';
       final details = [
         if (format.isNotEmpty) format,
         if (rate > 0) '$approximate$rate kbps',

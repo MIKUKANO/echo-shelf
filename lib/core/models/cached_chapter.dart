@@ -8,6 +8,8 @@ class CachedChapterRecord {
     required this.localPath,
     required this.fileSizeBytes,
     required this.downloadedAt,
+    this.qualityId = '',
+    this.section = 0,
   });
 
   final String bookKey;
@@ -17,6 +19,8 @@ class CachedChapterRecord {
   final String localPath;
   final int fileSizeBytes;
   final DateTime downloadedAt;
+  final String qualityId;
+  final int section;
 
   factory CachedChapterRecord.fromJson(Map<String, dynamic> json) {
     final rawDate = json['downloadedAt']?.toString();
@@ -27,8 +31,11 @@ class CachedChapterRecord {
       chapterTitle: (json['chapterTitle'] ?? '').toString(),
       localPath: (json['localPath'] ?? '').toString(),
       fileSizeBytes: (json['fileSizeBytes'] as num?)?.toInt() ?? 0,
+      qualityId: (json['qualityId'] ?? '').toString(),
+      section: (json['section'] as num?)?.toInt() ?? 0,
       downloadedAt: rawDate != null
-          ? (DateTime.tryParse(rawDate) ?? DateTime.fromMillisecondsSinceEpoch(0))
+          ? (DateTime.tryParse(rawDate) ??
+              DateTime.fromMillisecondsSinceEpoch(0))
           : DateTime.fromMillisecondsSinceEpoch(0),
     );
   }
@@ -42,6 +49,8 @@ class CachedChapterRecord {
       'localPath': localPath,
       'fileSizeBytes': fileSizeBytes,
       'downloadedAt': downloadedAt.toIso8601String(),
+      'qualityId': qualityId,
+      'section': section,
     };
   }
 }

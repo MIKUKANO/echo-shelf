@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import '../../app/app_controller.dart';
 import '../../core/download/download_manager.dart';
 import '../../core/models/cached_chapter.dart';
+import '../../core/models/quality_formatter.dart';
+import '../player/full_player_page.dart';
+import 'package:path/path.dart' as p;
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
 import '../../core/theme/glass_controls.dart';
@@ -131,6 +134,35 @@ class _DownloadsPageState extends State<DownloadsPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('已恢复默认缓存目录（迁移 $moved 个文件）')),
     );
+  }
+
+  String _mediaLabel(CachedChapterRecord record) {
+    final id = record.bookKey.split('::').first;
+    final playback =
+        widget.controller.registry.installedManifestFor(id)?.playback;
+    final tier =
+        QualityDisplayFormatter.formatAll(playback?.qualities ?? const [])
+            .where((q) => q.option.id == record.qualityId)
+            .firstOrNull;
+    return [
+      if (tier != null) tier.tierLabel,
+      p.extension(record.localPath).replaceFirst('.', '').toUpperCase(),
+      formatByteSize(record.fileSizeBytes)
+    ].join(' · ');
+  }
+
+  Future<void> _play(CachedChapterRecord record) async {
+    try {
+      await widget.controller.playOffline(record);
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => FullPlayerPage(controller: widget.controller)));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('离线播放失败')));
+      }
+    }
   }
 
   Future<void> _exportRecord(CachedChapterRecord rec, int section) async {
@@ -354,7 +386,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                   padding: const EdgeInsets.symmetric(vertical: 40),
                   child: Center(
                     child: Text(
-                      '暂无离线缓存，可在书籍详情页点击章节旁的下载图标缓存到本地。',
+                      '暂无离线缓存',
                       textAlign: TextAlign.center,
                       style: AppTypography.mutedBody(context),
                     ),
@@ -362,7 +394,13 @@ class _DownloadsPageState extends State<DownloadsPage> {
                 )
               else
                 ...grouped.entries.map((entry) {
-                  final bookRecords = entry.value;
+                  final bookRecords = entry.value
+                    ..sort((a, b) {
+                      final order = a.section.compareTo(b.section);
+                      return order != 0
+                          ? order
+                          : a.qualityId.compareTo(b.qualityId);
+                    });
                   final bookTitle = bookRecords.first.bookTitle;
                   final bookBytes = bookRecords.fold<int>(
                     0,
@@ -379,7 +417,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       subtitle: Text(
-                        '${bookRecords.length} 章 · ${formatByteSize(bookBytes)}',
+                        '${bookRecords.map((r) => r.chapterId).toSet().length} 章 · ${formatByteSize(bookBytes)}',
                         style: AppTypography.caption(context),
                       ),
                       trailing: IconButton(
@@ -396,13 +434,15 @@ class _DownloadsPageState extends State<DownloadsPage> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          subtitle: Text(formatByteSize(rec.fileSizeBytes)),
+                          subtitle: Text(_mediaLabel(rec)),
+                          onTap: () => _play(rec),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               IconButton(
                                 tooltip: '导出到本地目录',
-                                onPressed: () => _exportRecord(rec, i + 1),
+                                onPressed: () => _exportRecord(
+                                    rec, rec.section > 0 ? rec.section : i + 1),
                                 icon: const Icon(
                                   Icons.drive_file_move_outlined,
                                   size: 18,
@@ -413,6 +453,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                                 onPressed: () => downloads.deleteChapterCache(
                                   rec.bookKey,
                                   rec.chapterId,
+                                  qualityId: rec.qualityId,
                                 ),
                                 icon: const Icon(Icons.close_rounded, size: 18),
                               ),
