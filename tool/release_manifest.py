@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 def main():
-    tag = os.environ["GITHUB_REF_NAME"]
+    tag = os.environ.get("RELEASE_TAG") or os.environ["GITHUB_REF_NAME"]
     version = next(line for line in Path("pubspec.yaml").read_text(encoding="utf-8").splitlines()
                    if line.startswith("version: ")).split()[1].split("+")[0]
     if tag != f"v{version}":

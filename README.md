@@ -33,7 +33,9 @@
 
 ## GitHub Actions 自动构建
 
-每次推送至 `main` 分支或触发 `workflow_dispatch`，GitHub Actions 会自动执行静态分析、单元测试与分架构 APK 构建（可在仓库 **Actions** 页面下载 `echo-shelf-android-apk`）；推送 `v*` 标签会自动创建中文更新说明的 GitHub Release。
+推送至 `main` 后，GitHub Actions 自动分析、测试、构建并验签。版本号和构建号都高于最新正式版时，自动创建对应标签并发布 GitHub Release，附三个 APK 和更新清单。相同版本的提交只更新 Actions 构建产物。新版本未提高构建号时会阻止发布。
+
+发版时同步修改 `pubspec.yaml` 和 `lib/core/update/app_version.dart`，例如从 `0.8.0+10` 更新到 `0.8.1+11`。可在 `docs/releases/v0.8.1.md` 写更新说明。也支持在主分支手动运行工作流，或推送匹配版本号的标签。
 
 正式构建使用 JDK 21、固定的 PKCS12 发布密钥和别名 `tingyu`。Actions 读取 `TINGYU_KEYSTORE_BASE64` 和 `TINGYU_STORE_PASSWORD`，本地构建读取 `TINGYU_STORE_FILE` 和 `TINGYU_STORE_PASSWORD`。请独立备份密钥和口令，保持包名与发布证书不变。更新时同步递增 pubspec 和 AppVersion 的版本号与构建号。CI 核对三个 APK 的证书并随正式版本发布 `tingyu-update.json`。
 
