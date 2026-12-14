@@ -38,7 +38,7 @@ class _EchoShelfAppState extends State<EchoShelfApp> {
       listenable: _controller,
       builder: (context, _) {
         return MaterialApp(
-          title: 'EchoShelf',
+          title: '听屿',
           debugShowCheckedModeBanner: false,
           theme: AppPalette.lightTheme(seedValue: _controller.accentSeed),
           darkTheme: AppPalette.darkTheme(seedValue: _controller.accentSeed),

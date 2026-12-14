@@ -87,23 +87,21 @@ class SettingsPage extends StatelessWidget {
             SliverAppBar(
               floating: true,
               snap: true,
-              toolbarHeight: 68,
+              toolbarHeight: 56,
               backgroundColor: ArchiveDesign.appBarBackground(context),
               surfaceTintColor: Colors.transparent,
               title: const ArchiveMasthead(
-                title: '设置与关于',
-                code: 'ARCHIVE · SETTINGS',
-                neutral: true,
+                title: '个人设置',
+                code: 'TINGYU / SETTINGS',
               ),
             ),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 174),
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 186),
               sliver: SliverList.list(
                 children: [
                   const ArchiveSectionHeader(
-                    title: '界面主题',
-                    code: 'APPEARANCE',
-                    neutral: true,
+                    title: '主题模式',
+                    code: '01 / APPEARANCE',
                   ),
                   const SizedBox(height: 10),
                   GlassSegmentedControl<ThemeMode>(
@@ -117,79 +115,81 @@ class SettingsPage extends StatelessWidget {
                       ),
                       GlassSegment(
                         value: ThemeMode.light,
-                        label: '浅色纸感',
+                        label: '浅色',
                         icon: CupertinoIcons.sun_max,
                       ),
                       GlassSegment(
                         value: ThemeMode.dark,
-                        label: '深色护眼',
+                        label: '深色',
                         icon: CupertinoIcons.moon,
                       ),
                     ],
                   ),
                   const SizedBox(height: 18),
                   const ArchiveSectionHeader(
-                    title: '主题强调色',
-                    code: 'PALETTE',
-                    neutral: true,
+                    title: '选择主色',
+                    code: '02 / PALETTE',
                   ),
                   const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: AppPalette.presets.map((preset) {
-                      final selected = preset.seed == controller.accentSeed;
-                      return JellyTapSurface(
-                        onTap: () => controller.setAccentSeed(preset.seed),
-                        enableHaptic: true,
-                        borderRadius: const BorderRadius.all(
-                          Radius.circular(ArchiveDesign.panelRadius + 16),
-                        ),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            borderRadius: const BorderRadius.all(
-                              Radius.circular(ArchiveDesign.panelRadius + 16),
-                            ),
-                            color: ArchiveDesign.panelColor(context),
-                            border: Border.all(
-                              color: selected
-                                  ? colorScheme.onSurface.withValues(alpha: 0.55)
-                                  : ArchiveDesign.borderColor(context),
-                              width: selected ? 1.1 : 0.8,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              CircleAvatar(
-                                radius: 7.5,
-                                backgroundColor: preset.color,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                preset.name,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: selected
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
+                  LayoutBuilder(builder: (context, box) {
+                    final width = ((box.maxWidth - 24) / 3).clamp(0.0, 82.0);
+                    return Wrap(spacing: 12, runSpacing: 14, children: [
+                      for (final preset in AppPalette.presets)
+                        Builder(builder: (context) {
+                          final selected = preset.seed == controller.accentSeed;
+                          final tones = ColorScheme.fromSeed(
+                              seedColor: preset.color,
+                              brightness: Theme.of(context).brightness);
+                          return Semantics(
+                              selected: selected,
+                              button: true,
+                              child: InkWell(
+                                  onTap: () =>
+                                      controller.setAccentSeed(preset.seed),
+                                  child: SizedBox(
+                                      width: width,
+                                      child: Column(children: [
+                                        Container(
+                                            height: 46,
+                                            padding: const EdgeInsets.all(4),
+                                            decoration: BoxDecoration(
+                                                borderRadius:
+                                                    BorderRadius.circular(3),
+                                                border: Border.all(
+                                                    color: selected
+                                                        ? colorScheme.primary
+                                                        : ArchiveDesign
+                                                            .borderColor(
+                                                                context),
+                                                    width:
+                                                        selected ? 1.8 : .8)),
+                                            child: Row(children: [
+                                              for (final color in [
+                                                preset.color,
+                                                tones.primaryContainer,
+                                                tones.tertiaryContainer
+                                              ])
+                                                Expanded(
+                                                    child: ColoredBox(
+                                                        color: color,
+                                                        child: const SizedBox
+                                                            .expand())),
+                                            ])),
+                                        const SizedBox(height: 5),
+                                        Text(preset.name,
+                                            style: TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: selected
+                                                    ? FontWeight.w600
+                                                    : FontWeight.w400)),
+                                      ]))));
+                        })
+                    ]);
+                  }),
                   const SizedBox(height: 22),
                   const ArchiveSectionHeader(
-                    title: '书架陈列偏好',
-                    code: 'SHELF LAYOUT',
-                    neutral: true,
+                    title: '书架样式',
+                    code: '03 / SHELF LAYOUT',
                   ),
                   const SizedBox(height: 10),
                   GlassSegmentedControl<String>(
@@ -198,17 +198,17 @@ class SettingsPage extends StatelessWidget {
                     segments: const [
                       GlassSegment(
                         value: 'wave',
-                        label: '档案波浪',
+                        label: '立体',
                         icon: CupertinoIcons.square_stack_3d_down_right,
                       ),
                       GlassSegment(
                         value: 'grid',
-                        label: '封面网格',
+                        label: '网格',
                         icon: CupertinoIcons.square_grid_2x2,
                       ),
                       GlassSegment(
                         value: 'list',
-                        label: '条目列表',
+                        label: '列表',
                         icon: CupertinoIcons.list_bullet,
                       ),
                     ],
@@ -218,16 +218,15 @@ class SettingsPage extends StatelessWidget {
                     selected: controller.gridColumns,
                     onChanged: controller.setGridColumns,
                     segments: const [
-                      GlassSegment(value: 2, label: '2 列宽松'),
-                      GlassSegment(value: 3, label: '3 列标准'),
-                      GlassSegment(value: 4, label: '4 列紧凑'),
+                      GlassSegment(value: 2, label: '2 列'),
+                      GlassSegment(value: 3, label: '3 列'),
+                      GlassSegment(value: 4, label: '4 列'),
                     ],
                   ),
                   const SizedBox(height: 22),
                   const ArchiveSectionHeader(
                     title: '存储与记录',
-                    code: 'STORAGE & HISTORY',
-                    neutral: true,
+                    code: '04 / STORAGE & HISTORY',
                   ),
                   const SizedBox(height: 8),
                   ArchivePanel(
@@ -239,12 +238,12 @@ class SettingsPage extends StatelessWidget {
                           subtitle: Text(
                             cachedCount == 0
                                 ? (customDir == null
-                                    ? '暂无离线章节缓存 · 默认位置'
+                                    ? '暂无缓存'
                                     : '暂无缓存 · 自定义：$customDir')
                                 : '已缓存 $cachedCount 章 · ${formatByteSize(cachedBytes)}',
                           ),
-                          trailing:
-                              const Icon(CupertinoIcons.chevron_right, size: 18),
+                          trailing: const Icon(CupertinoIcons.chevron_right,
+                              size: 18),
                           onTap: () {
                             Navigator.of(context).push(
                               MaterialPageRoute<void>(
@@ -263,8 +262,8 @@ class SettingsPage extends StatelessWidget {
                                 ? '暂无收听记录'
                                 : '共 $historyCount 条最近收听记录',
                           ),
-                          trailing:
-                              const Icon(CupertinoIcons.chevron_right, size: 18),
+                          trailing: const Icon(CupertinoIcons.chevron_right,
+                              size: 18),
                           onTap: () {
                             Navigator.of(context).push(
                               MaterialPageRoute<void>(
@@ -281,8 +280,7 @@ class SettingsPage extends StatelessWidget {
                     const SizedBox(height: 22),
                     ArchiveSectionHeader(
                       title: '本地音频目录 (${folders.length})',
-                      code: 'LOCAL FOLDERS',
-                      neutral: true,
+                      code: '05 / LOCAL FOLDERS',
                     ),
                     const SizedBox(height: 8),
                     ArchivePanel(
@@ -300,7 +298,8 @@ class SettingsPage extends StatelessWidget {
                                   tooltip: '移除目录',
                                   onPressed: () =>
                                       controller.removeLocalFolder(folder),
-                                  icon: const Icon(CupertinoIcons.xmark, size: 18),
+                                  icon: const Icon(CupertinoIcons.xmark,
+                                      size: 18),
                                 ),
                               ),
                             )
@@ -309,10 +308,9 @@ class SettingsPage extends StatelessWidget {
                     ),
                   ],
                   const SizedBox(height: 22),
-                  const ArchiveSectionHeader(
+                  ArchiveSectionHeader(
                     title: '关于与致谢',
-                    code: 'ABOUT & UPDATE',
-                    neutral: true,
+                    code: folders.isEmpty ? '05 / ABOUT' : '06 / ABOUT',
                   ),
                   const SizedBox(height: 8),
                   ArchivePanel(
@@ -320,14 +318,15 @@ class SettingsPage extends StatelessWidget {
                       children: [
                         const ListTile(
                           leading: Icon(CupertinoIcons.layers),
-                          title: Text('EchoShelf · 回声书架'),
+                          title: Text('听屿 · Tingyu'),
                           subtitle: Text(
-                            'v${AppVersion.version} · 模块化有声书与播客客户端',
+                            'v${AppVersion.version}',
                           ),
                         ),
                         const ArchiveRule(),
                         ListTile(
-                          leading: const Icon(CupertinoIcons.arrow_2_circlepath),
+                          leading:
+                              const Icon(CupertinoIcons.arrow_2_circlepath),
                           title: const Text('检查应用更新'),
                           subtitle: Text(_updateStatusSubtitle(updateState)),
                           trailing:
@@ -350,7 +349,7 @@ class SettingsPage extends StatelessWidget {
                           leading: Icon(CupertinoIcons.sparkles),
                           title: Text('致谢 · Wenku8_Flutter'),
                           subtitle: Text(
-                            '感谢原作者 mikufoxxx（mikufoxxx/Wenku8_Flutter）带来的档案与牛奶玻璃视觉灵感',
+                            'mikufoxxx/Wenku8_Flutter',
                           ),
                         ),
                         const ArchiveRule(),

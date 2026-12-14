@@ -1,6 +1,6 @@
 import 'source_manifest.dart';
 
-/// Normalized audio quality option presented as concise tier (`低`/`中`/`高`) and container format (`M4A`/`OGG`/`FLAC`).
+/// Quality tier and available format metadata from the selected source.
 class FormattedQuality {
   const FormattedQuality({
     required this.option,
@@ -22,102 +22,48 @@ abstract final class QualityDisplayFormatter {
     List<SourceQualityOption> options, {
     String fallbackFormat = '',
   }) {
-    if (options.isEmpty) return const [];
-
-    final count = options.length;
-    final tiers = _tierLabelsForCount(count);
-
-    // Map rank order by bitrate (when provided) or preserve declared ascending order.
-    final indices = List<int>.generate(count, (i) => i);
-    final hasBitrates = options.every((o) => o.bitrateKbps > 0);
-    if (hasBitrates && count > 1) {
-      indices.sort(
-        (a, b) => options[a].bitrateKbps.compareTo(options[b].bitrateKbps),
-      );
+    final tiers = switch (options.length) {
+      2 => const ['低', '高'],
+      3 => const ['低', '中', '高'],
+      _ => null,
+    };
+    final ordered = [...options];
+    final rates = options.map((o) => o.bitrateKbps).toSet();
+    if (tiers != null &&
+        rates.length == options.length &&
+        rates.every((rate) => rate > 0)) {
+      ordered.sort((a, b) => a.bitrateKbps.compareTo(b.bitrateKbps));
     }
-
-    final rankByOriginalIndex = <int, int>{};
-    for (var rank = 0; rank < indices.length; rank++) {
-      rankByOriginalIndex[indices[rank]] = rank;
-    }
-
-    return List<FormattedQuality>.generate(count, (i) {
-      final option = options[i];
-      final rank = rankByOriginalIndex[i] ?? i;
+    return List.generate(ordered.length, (index) {
+      final option = ordered[index];
+      final name = option.label.split(RegExp(r'[（(]')).first.trim();
+      final format =
+          normalizeFormat(option.format, fallbackFormat: fallbackFormat);
+      final rate = option.bitrateKbps;
+      final approximate = option.label.contains('≈') ? '约 ' : '';
+      final details = [
+        if (format.isNotEmpty) format,
+        if (rate > 0) '$approximate$rate kbps',
+      ];
       return FormattedQuality(
         option: option,
-        tierLabel: tiers[rank],
-        formatLabel: normalizeFormat(
-          option.format,
-          fallbackFormat: fallbackFormat,
-          isHighTier: (count >= 3 && rank >= 2) ||
-              (count == 2 && rank == 1) ||
-              option.bitrateKbps >= 256,
-        ),
+        tierLabel: tiers?[index] ?? (name.isEmpty ? option.id : name),
+        formatLabel: details.isEmpty ? '自动识别' : details.join(' · '),
         requiresVip: option.requiresVip,
       );
     });
   }
 
-  static List<String> _tierLabelsForCount(int count) {
-    return switch (count) {
-      1 => const ['标准'],
-      2 => const ['低', '高'],
-      3 => const ['低', '中', '高'],
-      4 => const ['低', '中', '高', '无损'],
-      _ => [
-          '低',
-          '中',
-          '高',
-          for (var i = 3; i < count - 1; i++) '超清',
-          '无损',
-        ],
+  // Encrypted wrappers do not establish the decoded audio container.
+  static String normalizeFormat(String rawFormat,
+      {String fallbackFormat = ''}) {
+    final value = rawFormat.trim().isEmpty ? fallbackFormat : rawFormat;
+    final ext = value.trim().toLowerCase().replaceFirst(RegExp(r'^\.'), '');
+    return switch (ext) {
+      'mgg' || 'mflac' || 'mmp4' || 'auto' => '',
+      'oga' => 'OGG',
+      _ => ext.toUpperCase(),
     };
-  }
-
-  /// Normalizes container extensions into common playback format labels (`MP3` / `FLAC`).
-  static String normalizeFormat(
-    String rawFormat, {
-    String fallbackFormat = '',
-    bool isHighTier = false,
-  }) {
-    final cleaned = rawFormat.trim().toLowerCase().replaceFirst('.', '');
-    if (cleaned == 'flac' ||
-        cleaned == 'mflac' ||
-        cleaned == 'alac' ||
-        cleaned == 'ape') {
-      return 'FLAC';
-    }
-    if (cleaned == 'wav') {
-      return 'WAV';
-    }
-    if (cleaned == 'mp3') {
-      return 'MP3';
-    }
-    if (cleaned == 'mgg' && isHighTier) {
-      return 'FLAC';
-    }
-    if (cleaned == 'm4a' ||
-        cleaned == 'aac' ||
-        cleaned == 'mmp4' ||
-        cleaned == 'mp4' ||
-        cleaned == 'ogg' ||
-        cleaned == 'oga' ||
-        cleaned == 'mgg' ||
-        cleaned == 'opus') {
-      return isHighTier && cleaned != 'm4a' && cleaned != 'aac'
-          ? 'FLAC'
-          : 'MP3';
-    }
-    if (cleaned.isNotEmpty) {
-      return isHighTier ? 'FLAC' : cleaned.toUpperCase();
-    }
-
-    final fallback = fallbackFormat.trim().toLowerCase().replaceFirst('.', '');
-    if (fallback.isNotEmpty) {
-      return normalizeFormat(fallback, isHighTier: isHighTier);
-    }
-    return isHighTier ? 'FLAC' : 'MP3';
   }
 
   /// Extracts a clean HTTP `Cookie` value from raw cookies, `Cookie:` headers, or `curl` snippets.
@@ -145,9 +91,8 @@ abstract final class QualityDisplayFormatter {
     // 2. Check multi-line header dump (`Cookie: ...`).
     for (final line in text.split(RegExp(r'[\r\n]+'))) {
       final trimmedLine = line.trim();
-      final prefixMatch =
-          RegExp(r'^cookie\s*:\s*(.+)$', caseSensitive: false)
-              .firstMatch(trimmedLine);
+      final prefixMatch = RegExp(r'^cookie\s*:\s*(.+)$', caseSensitive: false)
+          .firstMatch(trimmedLine);
       if (prefixMatch != null) {
         return _cleanCookieValue(prefixMatch.group(1) ?? '');
       }
@@ -193,7 +138,8 @@ abstract final class QualityDisplayFormatter {
         case 'vipExpireMs':
           final ms = int.tryParse(val);
           if (ms != null && ms > 1000000000000) {
-            final expireDate = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
+            final expireDate =
+                DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
             if (expireDate.isAfter(current)) {
               final formatted =
                   '${expireDate.year}-${expireDate.month.toString().padLeft(2, '0')}-${expireDate.day.toString().padLeft(2, '0')}';

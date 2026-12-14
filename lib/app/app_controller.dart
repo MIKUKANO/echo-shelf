@@ -356,17 +356,14 @@ class AppController extends ChangeNotifier {
   String selectedSourceQuality(SourceManifest manifest) {
     final saved = (_prefs?.readSourceCredentials(manifest.id)['_quality'] ?? '')
         .trim();
-    if (saved.isNotEmpty) return saved;
-    final def = (manifest.playback?.defaultQuality ?? '').trim();
-    if (def.isNotEmpty) return def;
-    final qualities = manifest.playback?.qualities ?? const [];
-    return qualities.isNotEmpty ? qualities.first.id : '';
+    return manifest.playback?.qualityFor(saved)?.id ?? '';
   }
 
   Future<void> setSourceQuality(
     SourceManifest manifest,
     String qualityId,
   ) async {
+    if (selectedSourceQuality(manifest) == qualityId) return;
     final existing = await readSourceConfig(manifest.id);
     await saveSourceConfig(
       manifest.id,

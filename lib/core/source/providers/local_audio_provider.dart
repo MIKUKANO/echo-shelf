@@ -20,7 +20,7 @@ class LocalAudioSourceProvider implements AudioSourceProvider {
     lang: 'zh',
     type: 'local',
     description: 'App 内置本地音频目录扫描（MP3 / M4A / M4B / FLAC）。',
-    author: 'EchoShelf',
+    author: '听屿',
   );
 
   static const Set<String> supportedExtensions = {

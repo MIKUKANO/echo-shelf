@@ -272,6 +272,16 @@ class SourcePlaybackConfig {
   final Map<String, String> streamHeaders;
   final SourceDecryptionConfig? decryption;
 
+  SourceQualityOption? qualityFor(String? preference) {
+    for (final value in [preference?.trim(), defaultQuality.trim()]) {
+      if (value == null || value.isEmpty) continue;
+      for (final option in qualities) {
+        if (option.id == value || option.paramValue == value) return option;
+      }
+    }
+    return qualities.where((q) => q.isDefault).firstOrNull ?? qualities.firstOrNull;
+  }
+
   factory SourcePlaybackConfig.fromJson(Map<String, dynamic> json) {
     final rawHosts = json['fallbackHosts'];
     final rawQualities = json['qualities'];

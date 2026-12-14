@@ -116,6 +116,26 @@ class _CaptureAudioEngine implements AudioEngine {
   }
 }
 
+Future<void> _waitForDownloads(DownloadManager manager) async {
+  final done = Completer<void>();
+  void check() {
+    if (!done.isCompleted &&
+        !manager.activeTasks.any((task) =>
+            task.status == DownloadStatus.queued ||
+            task.status == DownloadStatus.downloading)) {
+      done.complete();
+    }
+  }
+
+  manager.addListener(check);
+  try {
+    check();
+    await done.future.timeout(const Duration(seconds: 10));
+  } finally {
+    manager.removeListener(check);
+  }
+}
+
 void main() {
   const book = Audiobook(
     id: 'book-1',
@@ -177,7 +197,7 @@ void main() {
     await manager.init();
 
     await manager.enqueueChapter(book, ch1);
-    await Future<void>.delayed(const Duration(milliseconds: 80));
+    await _waitForDownloads(manager);
 
     final bKey = DownloadManager.bookKeyFor(book.sourceId, book.id);
     expect(manager.isCached(bKey, ch1.id), isTrue);
@@ -207,7 +227,7 @@ void main() {
 
     // Failed download should clean up .part files and mark status failed.
     await manager.enqueueChapter(book, chFail);
-    await Future<void>.delayed(const Duration(milliseconds: 80));
+    await _waitForDownloads(manager);
     expect(manager.isCached(bKey, chFail.id), isFalse);
     expect(
       manager.taskStateFor(bKey, chFail.id)?.status,
@@ -222,7 +242,7 @@ void main() {
 
     // Re-download and verify migration to custom cache dir + templated export.
     await manager.enqueueChapter(book, ch1);
-    await Future<void>.delayed(const Duration(milliseconds: 80));
+    await _waitForDownloads(manager);
     final customDir =
         await Directory.systemTemp.createTemp('echo_shelf_custom_cache_');
     final exportDir =
@@ -287,7 +307,7 @@ void main() {
     await manager.init();
 
     await manager.enqueueChapter(book, chapter);
-    await Future<void>.delayed(const Duration(milliseconds: 80));
+    await _waitForDownloads(manager);
 
     final bookKey = DownloadManager.bookKeyFor(book.sourceId, book.id);
     expect(manager.isCached(bookKey, chapter.id), isTrue);

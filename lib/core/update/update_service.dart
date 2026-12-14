@@ -10,16 +10,19 @@ class ReleaseAsset {
     required this.name,
     required this.downloadUrl,
     required this.sizeBytes,
+    this.digest = '',
   });
 
   final String name;
   final String downloadUrl;
   final int sizeBytes;
+  final String digest;
 
   factory ReleaseAsset.fromJson(Map<String, dynamic> json) {
     return ReleaseAsset(
       name: (json['name'] ?? '').toString(),
       downloadUrl: (json['browser_download_url'] ?? '').toString(),
+      digest: (json['digest'] ?? '').toString().toLowerCase(),
       sizeBytes: (json['size'] as num?)?.toInt() ?? 0,
     );
   }
@@ -45,18 +48,22 @@ class AppReleaseInfo {
   final DateTime? publishedAt;
   final List<ReleaseAsset> assets;
 
-  /// Picks the preferred Android APK asset (arm64-v8a first, otherwise any `.apk`).
-  ReleaseAsset? preferredAndroidAsset() {
-    final apks = assets
-        .where((a) => a.name.toLowerCase().endsWith('.apk') && a.downloadUrl.isNotEmpty)
-        .toList();
-    if (apks.isEmpty) return null;
-    for (final asset in apks) {
-      if (asset.name.toLowerCase().contains('arm64-v8a')) {
-        return asset;
+  /// Prefer the ABI of the running app, keeping Flutter split version codes consistent.
+  ReleaseAsset? preferredAndroidAsset({String abi = 'arm64-v8a'}) {
+    ReleaseAsset? universal;
+    for (final asset in assets) {
+      final name = asset.name.toLowerCase();
+      if (asset.downloadUrl.isEmpty ||
+          !name.endsWith('.apk') ||
+          name.contains('debug')) {
+        continue;
+      }
+      if (name.contains(abi)) return asset;
+      if (name.contains('universal') || name == 'app-release.apk') {
+        universal = asset;
       }
     }
-    return apks.first;
+    return universal;
   }
 
   factory AppReleaseInfo.fromGitHubJson(Map<String, dynamic> json) {
@@ -80,7 +87,8 @@ class AppReleaseInfo {
       name: rawName.isNotEmpty ? rawName : rawTag,
       body: (json['body'] ?? '').toString().trim(),
       htmlUrl: (json['html_url'] ?? AppVersion.releasesPageUrl).toString(),
-      publishedAt: rawPublished.isEmpty ? null : DateTime.tryParse(rawPublished),
+      publishedAt:
+          rawPublished.isEmpty ? null : DateTime.tryParse(rawPublished),
       assets: assets,
     );
   }
@@ -126,13 +134,25 @@ class AppUpdateService {
   Future<UpdateCheckResult> checkForUpdates() async {
     final now = DateTime.now();
     try {
-      final response = await _httpClient.get(
+      var response = await _httpClient.get(
         Uri.parse(apiUrl),
         headers: {
           'Accept': 'application/vnd.github+json',
           'User-Agent': 'EchoShelf/$currentVersion',
         },
       ).timeout(const Duration(seconds: 12));
+
+      // GitHub API quotas are shared by everyone on the same public IP.
+      if (apiUrl == AppVersion.latestReleaseApiUrl &&
+          (response.statusCode == 403 || response.statusCode == 429)) {
+        final manifest = await _httpClient
+            .get(
+              Uri.parse(
+                  '${AppVersion.releasesPageUrl}/latest/download/tingyu-update.json'),
+            )
+            .timeout(const Duration(seconds: 12));
+        if (manifest.statusCode == 200) response = manifest;
+      }
 
       if (response.statusCode == 404) {
         return UpdateCheckResult(

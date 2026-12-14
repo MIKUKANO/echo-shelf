@@ -166,9 +166,9 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
     }
 
     final creds = await _credentialStore.readCredentials(_manifest.id);
-    final qualityOption = _selectedQualityOption(creds);
-    final qualityParam =
-        qualityOption?.paramValue ?? _resolveQualityParam(creds);
+    final preference = (creds['_quality'] ?? '').trim();
+    final qualityOption = _manifest.playback?.qualityFor(preference);
+    final qualityParam = qualityOption?.paramValue ?? (preference.isEmpty ? '1' : preference);
 
     final json = await _executeAction(
       action,
@@ -412,33 +412,6 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
     'opus',
     'wav',
   };
-
-  SourceQualityOption? _selectedQualityOption(Map<String, String> creds) {
-    final playback = _manifest.playback;
-    if (playback == null || playback.qualities.isEmpty) return null;
-
-    final preferredId = (creds['_quality'] ?? playback.defaultQuality).trim();
-    for (final q in playback.qualities) {
-      if (q.id == preferredId || q.paramValue == preferredId) {
-        return q;
-      }
-    }
-    for (final q in playback.qualities) {
-      if (q.isDefault) return q;
-    }
-    return playback.qualities.first;
-  }
-
-  String _resolveQualityParam(Map<String, String> creds) {
-    final selected = _selectedQualityOption(creds);
-    if (selected != null) return selected.paramValue;
-    final playback = _manifest.playback;
-    if (playback == null || playback.qualities.isEmpty) {
-      final raw = (creds['_quality'] ?? '1').trim();
-      return raw.isEmpty ? '1' : raw;
-    }
-    return playback.qualities.first.paramValue;
-  }
 
   String _extensionOfUrl(String url) {
     final path = Uri.tryParse(url)?.path ?? url;

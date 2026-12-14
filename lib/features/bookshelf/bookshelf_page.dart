@@ -34,22 +34,17 @@ class _BookshelfPageState extends State<BookshelfPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                '可直接通过系统目录选择器挑选文件夹，或手动填写设备路径（支持 MP3 / M4A / M4B / FLAC）：',
-                style: TextStyle(fontSize: 13),
-              ),
-              const SizedBox(height: 12),
               FilledButton.tonalIcon(
                 onPressed: () =>
                     Navigator.of(dialogContext).pop('__PICK_SYSTEM__'),
                 icon: const Icon(CupertinoIcons.folder_open),
-                label: const Text('选择系统文件夹（推荐）'),
+                label: const Text('选择文件夹'),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: pathController,
                 decoration: const InputDecoration(
-                  labelText: '或手动输入目录路径',
+                  labelText: '目录路径',
                   hintText: '/storage/emulated/0/Audiobooks',
                   border: OutlineInputBorder(),
                 ),
@@ -64,7 +59,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
             FilledButton(
               onPressed: () =>
                   Navigator.of(dialogContext).pop(pathController.text.trim()),
-              child: const Text('导入并扫描'),
+              child: const Text('导入'),
             ),
           ],
         );
@@ -86,9 +81,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          addedCount == 0
-              ? '目录已导入（若未新增书籍可检查目录权限或是否已在书架）'
-              : '已导入并新增 $addedCount 本本地有声书到书架',
+          addedCount == 0 ? '未发现新书' : '已导入 $addedCount 本',
         ),
       ),
     );
@@ -159,12 +152,12 @@ class _BookshelfPageState extends State<BookshelfPage> {
             SliverAppBar(
               floating: true,
               snap: true,
-              toolbarHeight: 68,
+              toolbarHeight: 56,
               backgroundColor: ArchiveDesign.appBarBackground(context),
               surfaceTintColor: Colors.transparent,
               title: const ArchiveMasthead(
-                title: '回声书架',
-                code: 'ARCHIVE · BOOKSHELF',
+                title: '我的书架',
+                code: 'TINGYU / BOOKSHELF',
               ),
               actions: [
                 GlassIconChip(
@@ -179,30 +172,26 @@ class _BookshelfPageState extends State<BookshelfPage> {
                     );
                   },
                 ),
-                const SizedBox(width: 8),
                 GlassIconChip(
                   tooltip: _viewModeTooltip(viewMode),
                   icon: _viewModeIcon(viewMode),
                   onTap: () => _cycleViewMode(viewMode),
                 ),
-                const SizedBox(width: 8),
                 GlassIconChip(
                   tooltip: '导入本地有声书',
                   icon: CupertinoIcons.add,
                   onTap: _showAddLocalFolderDialog,
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: 16),
               ],
             ),
             if (recent != null)
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 10),
                 sliver: SliverToBoxAdapter(
                   child: JellyTapSurface(
                     onTap: () => _openDetail(recent.book),
                     child: ArchivePanel(
-                      color: colorScheme.primary.withValues(alpha: 0.08),
-                      borderColor: colorScheme.primary.withValues(alpha: 0.24),
                       padding: const EdgeInsets.all(12),
                       child: Row(
                         children: [
@@ -217,7 +206,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'CONTINUE · ${recent.book.title}',
+                                  '继续收听 · ${recent.book.title}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -248,77 +237,47 @@ class _BookshelfPageState extends State<BookshelfPage> {
                   ),
                 ),
               ),
-            if (books.isEmpty)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 174),
+            SliverPadding(
+                padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
                 sliver: SliverToBoxAdapter(
-                  child: ArchivePanel(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      children: [
-                        const ArchiveShelfEmptyArt(size: 82),
-                        const SizedBox(height: 14),
-                        Text(
-                          '书架还是空的',
-                          style: AppTypography.sectionTitle(context),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '可导入本机 MP3 / M4B / FLAC 目录，或在「发现」页面浏览已安装音源加入书架。',
-                          textAlign: TextAlign.center,
-                          style: AppTypography.mutedBody(context),
-                        ),
-                        const SizedBox(height: 18),
+                    child: ArchiveSectionHeader(
+                  title: '全部藏书 (${books.length})',
+                  code: '01 / COLLECTION',
+                  trailing: viewMode != 'grid'
+                      ? null
+                      : GlassPillButton(
+                          label: '$gridColumns 列',
+                          icon: CupertinoIcons.square_grid_2x2,
+                          onTap: () => widget.controller.setGridColumns(
+                              gridColumns == 4 ? 2 : gridColumns + 1)),
+                ))),
+            if (books.isEmpty)
+              SliverToBoxAdapter(
+                  child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 96),
+                      child: Column(children: [
+                        const ArchiveShelfEmptyArt(size: 90),
+                        const SizedBox(height: 20),
                         GlassPillButton(
-                          label: '导入本地音频库',
-                          icon: CupertinoIcons.folder_open,
-                          accent: true,
-                          onTap: _showAddLocalFolderDialog,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              )
+                            label: '导入本地音频库',
+                            icon: CupertinoIcons.folder_open,
+                            onTap: _showAddLocalFolderDialog),
+                      ])))
             else ...[
               if (viewMode == 'wave') ...[
                 SliverPadding(
-                  padding: const EdgeInsets.only(top: 2, bottom: 16),
-                  sliver: SliverToBoxAdapter(
-                    child: ArchiveWaveShelf(
-                      books: books,
-                      onOpen: _openDetail,
-                      sourceLabel: _sourceTagFor,
-                      progressLabel: _progressLabelFor,
-                      sectionCode: 'COLLECTION',
-                    ),
-                  ),
-                ),
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                  sliver: SliverToBoxAdapter(
-                    child: ArchiveSectionHeader(
-                      title: '全部藏书 (${books.length})',
-                      code: 'ALL VOLUMES',
-                      trailing: GlassPillButton(
-                        label: '$gridColumns 列',
-                        icon: CupertinoIcons.square_grid_2x2,
-                        onTap: () {
-                          final next = gridColumns == 3
-                              ? 2
-                              : (gridColumns == 2 ? 4 : 3);
-                          widget.controller.setGridColumns(next);
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-                _buildBookGridSliver(books, gridColumns),
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 186),
+                    sliver: SliverToBoxAdapter(
+                        child: ArchiveWaveShelf(
+                            books: books,
+                            onOpen: _openDetail,
+                            progressLabel: _progressLabelFor,
+                            sourceLabel: _sourceTagFor))),
               ] else if (viewMode == 'grid') ...[
                 _buildBookGridSliver(books, gridColumns),
               ] else
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 174),
+                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 186),
                   sliver: SliverList.builder(
                     itemCount: books.length,
                     itemBuilder: (context, index) {
@@ -343,16 +302,22 @@ class _BookshelfPageState extends State<BookshelfPage> {
   }
 
   Widget _buildBookGridSliver(List<Audiobook> books, int columns) {
-    final aspect = columns == 2 ? 0.62 : (columns == 4 ? 0.52 : 0.56);
+    final media = MediaQuery.of(context);
+    final tileWidth = (media.size.width - 48 - (columns - 1) * 14) / columns;
+    final textHeight = media.textScaler.scale(12.5) * 2.5 +
+        media.textScaler.scale(12) * 1.5 +
+        12;
     return SliverPadding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 174),
+      padding: const EdgeInsets.fromLTRB(24, 6, 24, 186),
       sliver: SliverGrid(
         delegate: SliverChildBuilderDelegate(
           (context, index) {
             final book = books[index];
             return BookCoverGridTile(
               book: book,
-              sourceLabel: _sourceTagFor(book),
+              sourceLabel: tileWidth < media.textScaler.scale(72)
+                  ? null
+                  : _sourceTagFor(book),
               onTap: () => _openDetail(book),
             );
           },
@@ -362,7 +327,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
           crossAxisCount: columns,
           mainAxisSpacing: 16,
           crossAxisSpacing: 14,
-          childAspectRatio: aspect,
+          mainAxisExtent: tileWidth / .72 + textHeight,
         ),
       ),
     );

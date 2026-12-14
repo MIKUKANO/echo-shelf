@@ -134,34 +134,16 @@ class GlassSegmentedControl<T> extends StatelessWidget {
     if (segments.isEmpty) return const SizedBox.shrink();
 
     final colorScheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final activeIndex =
-        segments.indexWhere((s) => s.value == selected).clamp(0, segments.length - 1);
-
-    final trackBg = isDark
-        ? ArchiveDesign.darkSurface
-        : ArchiveDesign.background;
-    final pillColor = highlightSelected
-        ? (isDark
-            ? colorScheme.primary.withValues(alpha: 0.24)
-            : Colors.white.withValues(alpha: 0.96))
-        : (isDark ? ArchiveDesign.darkRaised : ArchiveDesign.surface);
+    final activeIndex = segments
+        .indexWhere((s) => s.value == selected)
+        .clamp(0, segments.length - 1);
+    final pillColor =
+        colorScheme.primary.withValues(alpha: highlightSelected ? .14 : .08);
 
     return MediaQuery.withClampedTextScaling(
       maxScaleFactor: 1.15,
-      child: Container(
-        height: 44,
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          color: trackBg,
-          borderRadius: const BorderRadius.all(
-            Radius.circular(ArchiveDesign.panelRadius + 4),
-          ),
-          border: Border.all(
-            color: ArchiveDesign.borderColor(context),
-            width: 0.8,
-          ),
-        ),
+      child: SizedBox(
+        height: 48,
         child: LayoutBuilder(
           builder: (context, constraints) {
             final segmentWidth = constraints.maxWidth / segments.length;
@@ -177,25 +159,7 @@ class GlassSegmentedControl<T> extends StatelessWidget {
                   child: Container(
                     decoration: BoxDecoration(
                       color: pillColor,
-                      borderRadius: const BorderRadius.all(
-                        Radius.circular(ArchiveDesign.panelRadius + 2),
-                      ),
-                      border: Border.all(
-                        color: highlightSelected
-                            ? (isDark
-                                ? colorScheme.primary.withValues(alpha: 0.38)
-                                : Colors.black.withValues(alpha: 0.08))
-                            : ArchiveDesign.borderColor(context),
-                        width: 0.8,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black
-                              .withValues(alpha: isDark ? 0.18 : 0.04),
-                          blurRadius: 6,
-                          offset: const Offset(0, 1.5),
-                        ),
-                      ],
+                      borderRadius: BorderRadius.circular(24),
                     ),
                   ),
                 ),
@@ -203,10 +167,8 @@ class GlassSegmentedControl<T> extends StatelessWidget {
                   children: segments.map((segment) {
                     final isSelected = segment.value == selected;
                     final fg = isSelected
-                        ? (highlightSelected
-                            ? colorScheme.primary
-                            : colorScheme.onSurface)
-                        : colorScheme.onSurface.withValues(alpha: 0.56);
+                        ? colorScheme.primary
+                        : colorScheme.onSurface.withValues(alpha: 0.80);
                     return Expanded(
                       child: InkWell(
                         borderRadius: const BorderRadius.all(
@@ -293,9 +255,9 @@ class GlassPillButton extends StatelessWidget {
       fg = colorScheme.onPrimary;
       border = colorScheme.primary;
     } else if (selected) {
-      bg = colorScheme.primary.withValues(alpha: isDark ? 0.26 : 0.14);
+      bg = colorScheme.primary.withValues(alpha: isDark ? 0.12 : 0.065);
       fg = colorScheme.primary;
-      border = colorScheme.primary.withValues(alpha: 0.45);
+      border = colorScheme.primary.withValues(alpha: 0.32);
     } else {
       bg = isDark
           ? ArchiveDesign.darkSurface
@@ -323,18 +285,18 @@ class GlassPillButton extends StatelessWidget {
               Icon(icon, size: 15, color: fg),
               const SizedBox(width: 6),
             ],
-            Text(
+            Flexible(
+                child: Text(
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12.5,
-                fontWeight: (selected || accent)
-                    ? FontWeight.w600
-                    : FontWeight.w500,
+                fontWeight:
+                    (selected || accent) ? FontWeight.w600 : FontWeight.w500,
                 color: fg,
               ),
-            ),
+            )),
           ],
         ),
       ),
@@ -360,42 +322,11 @@ class GlassIconChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final button = JellyTapSurface(
-      onTap: onTap,
-      borderRadius: const BorderRadius.all(Radius.circular(18)),
-      enableHaptic: true,
-      child: Container(
-        width: 36,
-        height: 36,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: active
-              ? colorScheme.primary.withValues(alpha: isDark ? 0.25 : 0.14)
-              : (isDark
-                  ? ArchiveDesign.darkSurface.withValues(alpha: 0.9)
-                  : ArchiveDesign.milk.withValues(alpha: 0.88)),
-          borderRadius: const BorderRadius.all(Radius.circular(18)),
-          border: Border.all(
-            color: active
-                ? colorScheme.primary.withValues(alpha: 0.4)
-                : ArchiveDesign.borderColor(context),
-            width: 0.8,
-          ),
-        ),
-        child: Icon(
-          icon,
-          size: 18,
-          color: active
-              ? colorScheme.primary
-              : colorScheme.onSurface.withValues(alpha: 0.8),
-        ),
-      ),
-    );
-
-    if (tooltip != null && tooltip!.isNotEmpty) {
-      return Tooltip(message: tooltip!, child: button);
-    }
-    return button;
+    return IconButton(
+        tooltip: tooltip,
+        onPressed: onTap,
+        icon: Icon(icon, size: 20),
+        color: active ? colorScheme.primary : colorScheme.onSurface,
+        constraints: const BoxConstraints.tightFor(width: 44, height: 44));
   }
 }

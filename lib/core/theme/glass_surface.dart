@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'archive_design.dart';
 
-/// Milky frosted-glass container with specular rim highlight and subtle optical depth.
+/// Milky frosted-glass container with a uniform tint.
 class GlassSurface extends StatelessWidget {
   const GlassSurface({
     super.key,
@@ -16,7 +16,6 @@ class GlassSurface extends StatelessWidget {
     this.blurSigma = 22,
     this.tintOpacity = 0.84,
     this.borderWidth = 0.85,
-    this.specularOpacity = 0.42,
     this.elevation = 24,
   });
 
@@ -26,7 +25,6 @@ class GlassSurface extends StatelessWidget {
   final double blurSigma;
   final double tintOpacity;
   final double borderWidth;
-  final double specularOpacity;
   final double elevation;
 
   @override
@@ -53,83 +51,18 @@ class GlassSurface extends StatelessWidget {
         borderRadius: borderRadius,
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-          child: CustomPaint(
-            foregroundPainter: _GlassSpecularPainter(
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              color: tint,
               borderRadius: borderRadius,
-              isDark: isDark,
-              specularOpacity: specularOpacity,
+              border: Border.all(color: border, width: borderWidth),
             ),
-            child: Container(
-              padding: padding,
-              decoration: BoxDecoration(
-                color: tint,
-                borderRadius: borderRadius,
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: isDark
-                      ? [
-                          Colors.white.withValues(alpha: 0.06),
-                          Colors.transparent,
-                          Colors.black.withValues(alpha: 0.10),
-                        ]
-                      : [
-                          Colors.white.withValues(alpha: 0.52),
-                          tint.withValues(alpha: 0.12),
-                          Colors.black.withValues(alpha: 0.02),
-                        ],
-                ),
-                border: Border.all(color: border, width: borderWidth),
-              ),
-              child: child,
-            ),
+            child: child,
           ),
         ),
       ),
     );
-  }
-}
-
-class _GlassSpecularPainter extends CustomPainter {
-  const _GlassSpecularPainter({
-    required this.borderRadius,
-    required this.isDark,
-    required this.specularOpacity,
-  });
-
-  final BorderRadius borderRadius;
-  final bool isDark;
-  final double specularOpacity;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final rrect = borderRadius.toRRect(Offset.zero & size);
-    final rect = rrect.outerRect;
-    final highlightColor = Colors.white.withValues(
-      alpha: (isDark ? 0.22 : specularOpacity).clamp(0.0, 1.0),
-    );
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [
-          highlightColor,
-          highlightColor.withValues(alpha: 0.08),
-          Colors.transparent,
-        ],
-        stops: const [0.0, 0.42, 0.85],
-      ).createShader(rect);
-    canvas.drawRRect(rrect.deflate(0.5), paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _GlassSpecularPainter oldDelegate) {
-    return oldDelegate.borderRadius != borderRadius ||
-        oldDelegate.isDark != isDark ||
-        oldDelegate.specularOpacity != specularOpacity;
   }
 }
 
@@ -165,7 +98,7 @@ class GlassDock extends StatefulWidget {
 }
 
 class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
-  static const double _dockPadding = 5.0;
+  static const double _dockPadding = 6.0;
   static const SpringDescription _slideSpring = SpringDescription(
     mass: 1.0,
     stiffness: 380.0,
@@ -251,6 +184,14 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
 
   void _handleDragEnd([DragEndDetails? details]) {
     if (!_dragging) return;
+    if (details == null) {
+      setState(() {
+        _dragging = false;
+        _dragPreviewIndex = null;
+      });
+      _animateToIndex(widget.currentIndex);
+      return;
+    }
     final targetIndex = (_dragPreviewIndex ?? _position.value.round()).clamp(
       0,
       widget.items.length - 1,
@@ -259,9 +200,10 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
       _dragging = false;
       _dragPreviewIndex = null;
     });
-    _animateToIndex(targetIndex);
     if (targetIndex != widget.currentIndex) {
       widget.onTap(targetIndex);
+    } else {
+      _animateToIndex(targetIndex);
     }
   }
 
@@ -277,184 +219,93 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
     if (widget.items.isEmpty) return const SizedBox.shrink();
 
     final colorScheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final highlightedIndex = _dragPreviewIndex ?? widget.currentIndex;
-
+    final highlighted = _dragPreviewIndex ?? widget.currentIndex;
     return MediaQuery.withClampedTextScaling(
-      maxScaleFactor: 1.15,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 336),
-        child: GlassSurface(
-          borderRadius: const BorderRadius.all(
-            Radius.circular(ArchiveDesign.dockRadius),
-          ),
-          padding: const EdgeInsets.all(_dockPadding),
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onHorizontalDragStart: _handleDragStart,
-            onHorizontalDragUpdate: _handleDragUpdate,
-            onHorizontalDragEnd: _handleDragEnd,
-            onHorizontalDragCancel: () => _handleDragEnd(),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                _segmentWidth = constraints.maxWidth / widget.items.length;
-
-                return SizedBox(
-                  height: 52,
-                  child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    AnimatedBuilder(
-                      animation: Listenable.merge([_position, _stretch]),
-                      builder: (context, _) {
-                        final maxPos = (widget.items.length - 1).toDouble();
-                        final pos = _position.value.clamp(0.0, maxPos);
-                        final stretchFactor = _stretch.value.clamp(0.0, 1.0);
-                        final extraWidth = stretchFactor * 5.0;
-                        final left =
-                            (pos * _segmentWidth - extraWidth * 0.5).clamp(
-                          0.0,
-                          (constraints.maxWidth - _segmentWidth).clamp(
-                            0.0,
-                            double.infinity,
-                          ),
-                        );
-
-                        return Positioned(
-                          left: left,
-                          top: stretchFactor * -1.0,
-                          bottom: stretchFactor * -1.0,
-                          width: (_segmentWidth + extraWidth).clamp(
-                            0.0,
-                            constraints.maxWidth,
-                          ),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              borderRadius: const BorderRadius.all(
-                                Radius.circular(23),
-                              ),
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: isDark
-                                    ? [
-                                        colorScheme.primary
-                                            .withValues(alpha: 0.30),
-                                        colorScheme.primary
-                                            .withValues(alpha: 0.18),
-                                      ]
-                                    : [
-                                        Colors.white.withValues(alpha: 0.96),
-                                        colorScheme.primary
-                                            .withValues(alpha: 0.14),
-                                      ],
-                              ),
-                              border: Border.all(
-                                color: isDark
-                                    ? colorScheme.primary
-                                        .withValues(alpha: 0.44)
-                                    : Colors.white.withValues(alpha: 0.9),
-                                width: 0.9,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(
-                                    alpha: isDark ? 0.28 : 0.08,
-                                  ),
-                                  blurRadius: 10,
-                                  offset: const Offset(0, 3),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                    Row(
-                      children: List.generate(widget.items.length, (index) {
-                        final item = widget.items[index];
-                        final selected = index == highlightedIndex;
-                        final foreground = selected
-                            ? colorScheme.primary
-                            : colorScheme.onSurface.withValues(alpha: 0.64);
-
-                        return Expanded(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              _animateToIndex(index);
-                              widget.onTap(index);
-                            },
-                            child: Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Stack(
-                                    clipBehavior: Clip.none,
-                                    children: [
-                                      AnimatedScale(
-                                        scale: selected ? 1.08 : 1.0,
-                                        duration:
-                                            const Duration(milliseconds: 180),
-                                        curve: Curves.easeOutCubic,
-                                        child: Icon(
-                                          selected
-                                              ? item.activeIcon
-                                              : item.icon,
-                                          size: 20,
-                                          color: foreground,
-                                        ),
-                                      ),
-                                      if (item.hasBadge)
-                                        Positioned(
-                                          right: -4,
-                                          top: -2,
-                                          child: Container(
-                                            width: 7,
-                                            height: 7,
-                                            decoration: BoxDecoration(
-                                              color: colorScheme.primary,
-                                              shape: BoxShape.circle,
-                                              border: Border.all(
-                                                color: isDark
-                                                    ? ArchiveDesign.darkSurface
-                                                    : ArchiveDesign.milk,
-                                                width: 1.2,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    item.label,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: selected
-                                          ? FontWeight.w700
-                                          : FontWeight.w500,
-                                      color: foreground,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      }),
-                    ),
-                  ],
+        maxScaleFactor: 1.2,
+        child: SizedBox(
+          width: 184 / 3 * widget.items.length + 2 * _dockPadding,
+          height: 54,
+          child: ClipRRect(
+              borderRadius: BorderRadius.circular(28),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                child: ColoredBox(
+                  color: ArchiveDesign.glassTint(Theme.of(context).brightness,
+                      opacity: .77),
+                  child: Padding(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: _dockPadding),
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragStart: _handleDragStart,
+                        onHorizontalDragUpdate: _handleDragUpdate,
+                        onHorizontalDragEnd: _handleDragEnd,
+                        onHorizontalDragCancel: () => _handleDragEnd(),
+                        child: LayoutBuilder(builder: (context, box) {
+                          _segmentWidth = box.maxWidth / widget.items.length;
+                          return Stack(children: [
+                            Row(children: [
+                              for (int i = 0; i < widget.items.length; i++)
+                                Expanded(
+                                    child: _buildItem(context, i, highlighted)),
+                            ]),
+                            AnimatedBuilder(
+                                animation:
+                                    Listenable.merge([_position, _stretch]),
+                                builder: (context, _) {
+                                  final width = 12 + _stretch.value * 8;
+                                  return Positioned(
+                                      left: (_position.value + .5) *
+                                              _segmentWidth -
+                                          width / 2,
+                                      bottom: 5,
+                                      width: width,
+                                      height: 1.8,
+                                      child: IgnorePointer(
+                                          child: DecoratedBox(
+                                              decoration: BoxDecoration(
+                                                  color: colorScheme.primary,
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                          2)))));
+                                }),
+                          ]);
+                        }),
+                      )),
                 ),
-              );
-            },
+              )),
+        ));
+  }
+
+  Widget _buildItem(BuildContext context, int index, int highlighted) {
+    final colors = Theme.of(context).colorScheme;
+    final item = widget.items[index];
+    final active = index == highlighted;
+    final fg =
+        active ? colors.primary : colors.onSurface.withValues(alpha: .86);
+    return Semantics(
+        button: true,
+        selected: index == widget.currentIndex,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => widget.onTap(index),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Badge(
+                  isLabelVisible: item.hasBadge,
+                  child: Icon(active ? item.activeIcon : item.icon,
+                      size: 20, color: fg)),
+              const SizedBox(height: 4),
+              Text(item.label,
+                  style: TextStyle(
+                      fontSize: 11,
+                      height: 1.15,
+                      color: fg,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w400)),
+              const SizedBox(height: 5),
+            ],
           ),
-        ),
-      ),
-    ),
-    );
+        ));
   }
 }

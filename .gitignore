@@ -38,3 +38,7 @@ GeneratedPluginRegistrant.java
 *.jks
 *.keystore
 local.properties
+
+*.p12
+*.pfx
+key.properties

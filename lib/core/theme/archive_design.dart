@@ -1,18 +1,20 @@
 import 'package:flutter/material.dart';
 
+import 'tingyu_mark.dart';
+
 /// Archive and milky-glass visual vocabulary inspired by mikufoxxx/Wenku8_Flutter.
 abstract final class ArchiveDesign {
-  static const Color background = Color(0xFFF4F3EF);
-  static const Color surface = Color(0xFFFDFCFA);
-  static const Color milk = Color(0xFFFEFDF8);
-  static const Color ink = Color(0xFF1C1E1F);
-  static const Color muted = Color(0xFF6B7073);
-  static const Color outline = Color(0xFFDCD8CE);
+  static const Color background = Color(0xFFF2F6FB);
+  static const Color surface = Color(0xFFF8FAFD);
+  static const Color milk = Color(0xFFF8FCFF);
+  static const Color ink = Color(0xFF171C23);
+  static const Color muted = Color(0xFF515861);
+  static const Color outline = Color(0xFFCED5DD);
 
-  static const Color darkBackground = Color(0xFF191919);
-  static const Color darkSurface = Color(0xFF242424);
-  static const Color darkRaised = Color(0xFF2D2D2D);
-  static const Color darkOutline = Color(0xFF3C3C3C);
+  static const Color darkBackground = Color(0xFF16191F);
+  static const Color darkSurface = Color(0xFF20242B);
+  static const Color darkRaised = Color(0xFF2A3038);
+  static const Color darkOutline = Color(0xFF393F48);
   static const Color darkInk = Color(0xFFF2F2F2);
   static const Color darkMuted = Color(0xFFB7B7B7);
   static const Color darkMilk = Color(0xFFF6F6F6);
@@ -46,160 +48,131 @@ abstract final class ArchiveDesign {
   }
 
   static TextStyle codeStyle(BuildContext context, {Color? color}) {
-    final fallback = Theme.of(context).brightness == Brightness.dark
-        ? darkMuted
-        : muted;
+    final fallback =
+        Theme.of(context).brightness == Brightness.dark ? darkMuted : muted;
     return TextStyle(
-      fontFamily: 'monospace',
-      fontSize: 9.5,
+      fontSize: 10,
       height: 1.35,
-      letterSpacing: 1.15,
+      letterSpacing: 1.05,
       fontWeight: FontWeight.w500,
       color: color ?? fallback,
     );
   }
 }
 
-/// Editorial masthead combining a left registration bar, bold title, and monospace archive code.
 class ArchiveMasthead extends StatelessWidget {
-  const ArchiveMasthead({
-    super.key,
-    required this.title,
-    required this.code,
-    this.neutral = false,
-  });
-
-  final String title;
-  final String code;
-  final bool neutral;
-
+  const ArchiveMasthead(
+      {super.key, required this.title, required this.code, this.brand = false});
+  final String title, code;
+  final bool brand;
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final barColor = neutral
-        ? theme.colorScheme.onSurface.withValues(alpha: 0.45)
-        : theme.colorScheme.primary;
-    final codeColor = neutral
-        ? (isDark ? ArchiveDesign.darkMuted : ArchiveDesign.muted)
-        : theme.colorScheme.primary.withValues(alpha: 0.85);
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 2.5,
-          height: 24,
-          decoration: BoxDecoration(
-            color: barColor,
-            borderRadius: const BorderRadius.all(Radius.circular(1.5)),
-          ),
-        ),
+    final ink = Theme.of(context).colorScheme.onSurface;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      if (brand) ...[
+        const TingyuMark(),
         const SizedBox(width: 10),
-        Flexible(
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: FittedBox(
+      ],
+      Flexible(
+          child: FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: (theme.textTheme.titleLarge ?? const TextStyle())
-                        .copyWith(
-                      fontSize: 22.5,
-                      height: 1.15,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.65,
-                      color: theme.colorScheme.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    code.toUpperCase(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: ArchiveDesign.codeStyle(
-                      context,
-                      color: codeColor,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(title,
+                        style: TextStyle(
+                            fontSize: 22,
+                            height: 1.18,
+                            fontWeight: FontWeight.w500,
+                            color: ink)),
+                    const SizedBox(height: 3),
+                    Text(code.toUpperCase(),
+                        style: ArchiveDesign.codeStyle(context)),
+                  ]))),
+    ]);
   }
 }
 
-/// Editorial section header with optional monospace archive index code and trailing control.
 class ArchiveSectionHeader extends StatelessWidget {
-  const ArchiveSectionHeader({
-    super.key,
-    required this.title,
-    this.code,
-    this.trailing,
-    this.neutral = false,
-  });
-
+  const ArchiveSectionHeader(
+      {super.key, required this.title, this.code, this.trailing});
   final String title;
   final String? code;
   final Widget? trailing;
-  final bool neutral;
-
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final codeColor = neutral
-        ? (isDark ? ArchiveDesign.darkMuted : ArchiveDesign.muted)
-        : theme.colorScheme.primary.withValues(alpha: 0.82);
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (code != null && code!.isNotEmpty) ...[
-                Text(
-                  code!.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: ArchiveDesign.codeStyle(
-                    context,
-                    color: codeColor,
-                  ),
-                ),
-                const SizedBox(height: 2),
-              ],
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: (theme.textTheme.titleMedium ?? const TextStyle())
-                    .copyWith(
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.25,
-                  color: theme.colorScheme.onSurface,
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (trailing != null) trailing!,
-      ],
-    );
+    final ink = Theme.of(context).colorScheme.onSurface;
+    return Row(children: [
+      Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (code?.isNotEmpty == true) ...[
+          Row(children: [
+            ConstrainedBox(
+                constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width * .52),
+                child: Text(code!.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: ArchiveDesign.codeStyle(context))),
+            const SizedBox(width: 9),
+            Expanded(
+                child:
+                    Container(height: .65, color: ink.withValues(alpha: .17))),
+            const SizedBox(width: 5),
+            ColoredBox(
+                color: ink.withValues(alpha: .82),
+                child: const SizedBox.square(dimension: 3)),
+          ]),
+          const SizedBox(height: 5),
+        ],
+        Text(title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: 17,
+                height: 1.35,
+                fontWeight: FontWeight.w500,
+                color: ink)),
+      ])),
+      if (trailing != null) trailing!,
+    ]);
   }
+}
+
+/// A faint registration grid under the top of each archive page.
+class ArchiveGrid extends CustomPainter {
+  const ArchiveGrid(this.ink, this.top);
+  final Color ink;
+  final double top;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Rect.fromLTWH(24, top, size.width - 48, 250);
+    final pen = Paint()
+      ..strokeWidth = .65
+      ..shader = LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [ink.withValues(alpha: .036), ink.withValues(alpha: 0)])
+          .createShader(rect);
+    for (double x = 24; x <= rect.right; x += 48) {
+      canvas.drawLine(Offset(x, top), Offset(x, rect.bottom), pen);
+    }
+    for (double y = top; y < rect.bottom; y += 48) {
+      canvas.drawLine(Offset(24, y), Offset(rect.right, y), pen);
+    }
+    for (final p in [rect.topLeft, rect.topRight]) {
+      canvas.drawLine(p - const Offset(3, 0), p + const Offset(3, 0),
+          pen..strokeWidth = 1.3);
+      canvas.drawLine(p - const Offset(0, 3), p + const Offset(0, 3), pen);
+    }
+  }
+
+  @override
+  bool shouldRepaint(ArchiveGrid oldDelegate) =>
+      ink != oldDelegate.ink || top != oldDelegate.top;
 }
 
 /// Crisp archive hairline divider.
@@ -241,7 +214,8 @@ class ArchivePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(ArchiveDesign.panelRadius);
-    final bg = color ?? ArchiveDesign.panelColor(context);
+    final bg =
+        color ?? ArchiveDesign.panelColor(context).withValues(alpha: .56);
     final border = borderColor ?? ArchiveDesign.borderColor(context);
 
     final content = Padding(padding: padding, child: child);

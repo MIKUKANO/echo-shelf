@@ -29,19 +29,6 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Bootstrap Android native scaffold if absent
-        run: |
-          if [ ! -f android/gradle/wrapper/gradle-wrapper.jar ]; then
-            flutter create --platforms=android --org com.echoshelf --project-name echo_shelf /tmp/flutter_scaffold
-            rsync -a --ignore-existing /tmp/flutter_scaffold/android/ android/
-            if [ -f android/app/src/main/AndroidManifest.xml ]; then
-              sed -i 's/android:label="echo_shelf"/android:label="EchoShelf"/g' android/app/src/main/AndroidManifest.xml
-            fi
-            if [ -f android/app/build.gradle.kts ]; then
-              sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 37/g' android/app/build.gradle.kts
-            fi
-          fi
-
       - name: Install dependencies
         run: flutter pub get
 
@@ -51,24 +38,55 @@ jobs:
       - name: Run unit and widget tests
         run: flutter test
 
-      - name: Build release APKs (split per ABI)
-        run: flutter build apk --release --split-per-abi
+      - name: Build debug for pull requests
+        if: github.event_name == 'pull_request'
+        run: flutter build apk --debug
+
+      - name: Sign and verify release APKs
+        if: github.event_name != 'pull_request'
+        env:
+          TINGYU_KEYSTORE_BASE64: ${{ secrets.TINGYU_KEYSTORE_BASE64 }}
+          TINGYU_STORE_PASSWORD: ${{ secrets.TINGYU_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${TINGYU_KEYSTORE_BASE64:?Missing Android keystore}" "${TINGYU_STORE_PASSWORD:?Missing keystore password}"
+          umask 077
+          export TINGYU_STORE_FILE="$RUNNER_TEMP/tingyu.p12"
+          trap 'rm -f "$TINGYU_STORE_FILE"' EXIT
+          printf '%s' "$TINGYU_KEYSTORE_BASE64" | base64 --decode > "$TINGYU_STORE_FILE"
+          unset TINGYU_KEYSTORE_BASE64
+          flutter build apk --release --split-per-abi
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          expected=$(tr -d '[:space:]' < android/release-cert.sha256)
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            apk="build/app/outputs/flutter-apk/app-$abi-release.apk"
+            signature=$("$signer" verify --print-certs "$apk")
+            actual=$(awk '/Signer.*certificate SHA-256 digest:/ {print $NF}' <<< "$signature" | sort -u)
+            [[ -n "$actual" && "$actual" == "$expected" ]] || { echo 'Signing certificate mismatch'; exit 1; }
+          done
 
       - name: Upload APK artifacts
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: echo-shelf-android-apk
           path: build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
 
+      - name: Prepare direct update manifest
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python3 tool/release_manifest.py
+
       - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: "EchoShelf ${{ github.ref_name }}"
+          name: "听屿 ${{ github.ref_name }}"
           body: |
             ## 更新说明
 
             本次发布包含 Android 分架构安装包，大多数现代手机建议下载 `arm64-v8a` 版本。
-          files: build/app/outputs/flutter-apk/*.apk
+          files: |
+            build/app/outputs/flutter-apk/*.apk
+            build/app/outputs/flutter-apk/tingyu-update.json
           generate_release_notes: true

@@ -84,7 +84,7 @@ class AppPreferences {
     if (raw == null || raw.isEmpty) {
       return [
         const SubscribedRepo(
-          name: 'EchoShelf 官方音源仓库',
+          name: '听屿官方音源仓库',
           indexUrl: SourceRegistry.defaultOfficialRepoUrl,
         ),
       ];

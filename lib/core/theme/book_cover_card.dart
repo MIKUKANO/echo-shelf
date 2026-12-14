@@ -60,7 +60,8 @@ class BookCoverImage extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final cover = book.coverUrl.trim();
-    final isNetwork = cover.startsWith('http://') || cover.startsWith('https://');
+    final isNetwork =
+        cover.startsWith('http://') || cover.startsWith('https://');
     final isLocal = cover.isNotEmpty && !isNetwork;
 
     Widget inner;
@@ -281,7 +282,10 @@ class BookCoverGridTile extends StatelessWidget {
                     Positioned(
                       top: 4,
                       right: 4,
-                      child: BookSourceBadge(label: sourceLabel!),
+                      left: 4,
+                      child: Align(
+                          alignment: Alignment.topRight,
+                          child: BookSourceBadge(label: sourceLabel!)),
                     ),
                 ],
               ),
@@ -359,8 +363,7 @@ class BookCoverListTile extends StatelessWidget {
                     Text(
                       [
                         if (book.author.isNotEmpty) book.author,
-                        if (book.totalChapters > 0)
-                          '${book.totalChapters} 章节',
+                        if (book.totalChapters > 0) '${book.totalChapters} 章节',
                       ].join(' · '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

@@ -91,7 +91,7 @@ void main() {
       return http.Response.bytes(
         utf8.encode(jsonEncode({
           'schemaVersion': 1,
-          'repoName': 'EchoShelf 官方音源仓库',
+          'repoName': '听屿官方音源仓库',
           'repoUrl': 'https://github.com/MIKUKANO/echo-shelf-sources',
           'sources': [
             {
@@ -122,19 +122,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(controller.installedSources, isEmpty);
-    expect(find.text('回声书架'), findsOneWidget);
+    expect(find.text('听屿'), findsOneWidget);
 
     IndexedStack stack() =>
         tester.widget<IndexedStack>(find.byType(IndexedStack));
 
     // Discover starts empty when no sources are installed.
-    await tester.tap(find.text('发现'));
-    await tester.pumpAndSettle();
-    expect(stack().index, 1);
-    expect(find.text('尚未安装任何音源'), findsOneWidget);
+    expect(stack().index, 0);
+    expect(find.text('安装音源'), findsOneWidget);
 
     // Jump to Sources via Discover button, sync repo, and install source.
-    await tester.tap(find.text('前往音源页安装'));
+    await tester.tap(find.text('安装音源'));
     await tester.pumpAndSettle();
     expect(stack().index, 2);
     expect(find.text('音源管理'), findsOneWidget);
@@ -165,7 +163,7 @@ void main() {
     await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
     expect(stack().index, 3);
-    expect(find.text('设置与关于'), findsOneWidget);
+    expect(find.text('个人设置'), findsOneWidget);
 
     await tester.tap(find.text('陶土'));
     await tester.pumpAndSettle();
@@ -196,12 +194,12 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
-      find.textContaining('mikufoxxx（mikufoxxx/Wenku8_Flutter）'),
+      find.textContaining('mikufoxxx/Wenku8_Flutter'),
       120,
       scrollable: settingsScrollable,
     );
     expect(
-      find.textContaining('mikufoxxx（mikufoxxx/Wenku8_Flutter）'),
+      find.textContaining('mikufoxxx/Wenku8_Flutter'),
       findsOneWidget,
     );
 
@@ -310,6 +308,8 @@ void main() {
     await tester.pumpWidget(EchoShelfApp(controller: controller));
     await tester.pumpAndSettle();
 
+    await tester.tap(find.text('书架'));
+    await tester.pumpAndSettle();
     expect(find.byType(ArchiveWaveShelf), findsOneWidget);
     expect(find.text('全部藏书 (2)'), findsOneWidget);
 
@@ -321,7 +321,7 @@ void main() {
     await tester.drag(find.byType(GlassDock), const Offset(100, 0));
     await tester.pumpAndSettle();
     final stack = tester.widget<IndexedStack>(find.byType(IndexedStack));
-    expect(stack.index, greaterThan(0));
+    expect(stack.index, greaterThan(1));
 
     // Open Settings and trigger manual update check.
     await tester.tap(find.text('我的'));
@@ -454,15 +454,15 @@ void main() {
     expect(find.text('桌面扫码视图'), findsOneWidget);
 
     expect(find.text('低'), findsOneWidget);
-    expect(find.text('中'), findsOneWidget);
-    expect(find.text('高'), findsOneWidget);
-    expect(find.text('MP3'), findsNWidgets(2));
-    expect(find.text('FLAC'), findsOneWidget);
+    expect(find.text('中 · VIP'), findsOneWidget);
+    expect(find.text('高 · VIP'), findsOneWidget);
+    expect(find.text('M4A · 48 kbps'), findsOneWidget);
+    expect(find.text('约 128 kbps'), findsOneWidget);
     expect(find.textContaining('QMC2 加密流'), findsNothing);
 
-    await tester.ensureVisible(find.text('中'));
+    await tester.ensureVisible(find.text('中 · VIP'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('中'));
+    await tester.tap(find.text('中 · VIP'));
     await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.text('保存配置'));
@@ -480,6 +480,104 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('回声书架'), findsOneWidget);
+    expect(find.text('听屿'), findsOneWidget);
+  });
+
+  testWidgets('shelf paging, tap and drag stay in sync on a small display',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final books = List.generate(
+        4,
+        (i) => Audiobook(
+            id: '$i', sourceId: 'local-audio', title: '月光航线$i', author: '读者'));
+    Audiobook? opened;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: ListView(
+                padding: const EdgeInsets.fromLTRB(24, 145, 24, 0),
+                children: [
+          ArchiveWaveShelf(books: books, onOpen: (book) => opened = book),
+        ]))));
+    expect(find.text('01 / 04'), findsOneWidget);
+    expect(tester.getBottomLeft(find.byTooltip('下一本')).dy, lessThan(574));
+    await tester.tap(find.byTooltip('上一本'));
+    await tester.pumpAndSettle();
+    expect(find.text('04 / 04'), findsOneWidget);
+    await tester.tap(find.byTooltip('下一本'));
+    await tester.pumpAndSettle();
+    final center = tester.getTopLeft(find.byType(ArchiveWaveShelf)) +
+        const Offset(136, 90);
+    await tester.tapAt(center);
+    expect(opened, books.first);
+    await tester.timedDragFrom(
+        center, const Offset(-52, 0), const Duration(milliseconds: 750));
+    await tester.pumpAndSettle();
+    expect(find.text('01 / 04'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'discover auto loads, ignores stale searches and toggles the list',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final dir = Directory.systemTemp.createTempSync('echo-discover-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final stale = Completer<http.Response>();
+    int calls = 0;
+    http.Response results(String title) => http.Response.bytes(
+        utf8.encode(jsonEncode({
+          'books': [
+            {'id': title, 'title': title}
+          ]
+        })),
+        200);
+    final client = MockClient((request) async {
+      calls++;
+      final q = request.url.queryParameters['title'];
+      if (q == '^old') return stale.future;
+      return results(q == null ? '最近更新' : '当前结果');
+    });
+    final controller = AppController(
+        httpClient: client,
+        audioEngine: _TestAudioEngine(),
+        cacheRootResolver: () async => dir,
+        autoSyncOnInit: false);
+    addTearDown(controller.dispose);
+    await controller.init();
+    await controller.installSource(const SourceManifest(
+        id: 'librivox',
+        name: '有声书',
+        version: '1',
+        lang: 'zh',
+        type: 'api_json',
+        baseUrl: 'https://example.com',
+        description: ''));
+    await tester.pumpWidget(EchoShelfApp(controller: controller));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(find.byType(ArchiveWaveShelf), findsOneWidget);
+    await tester.tap(find.byTooltip('搜索'));
+    await tester.pumpAndSettle();
+    for (final query in ['old', 'new']) {
+      await tester.enterText(find.byType(TextField), query);
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+    }
+    stale.complete(results('过期结果'));
+    await tester.pumpAndSettle();
+    expect(find.text('过期结果'), findsNothing);
+    expect(find.text('当前结果'), findsWidgets);
+    await tester.tap(find.byTooltip('筛选'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('列表'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ArchiveWaveShelf), findsNothing);
+    expect(find.text('当前结果'), findsOneWidget);
+    expect(calls, 3);
   });
 }

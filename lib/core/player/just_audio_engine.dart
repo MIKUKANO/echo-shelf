@@ -27,7 +27,7 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
         id: meta.id,
         album: meta.album,
         title: meta.title,
-        artist: meta.artist.isEmpty ? 'EchoShelf' : meta.artist,
+        artist: meta.artist.isEmpty ? '听屿' : meta.artist,
         artUri: parsedArt != null && parsedArt.hasScheme ? parsedArt : null,
         duration: meta.duration > Duration.zero ? meta.duration : null,
       ),
@@ -231,7 +231,7 @@ class JustAudioEngine implements AudioEngine {
         },
         config: const AudioServiceConfig(
           androidNotificationChannelId: 'com.echoshelf.app.audio',
-          androidNotificationChannelName: 'EchoShelf 音频播放',
+          androidNotificationChannelName: '听屿音频播放',
           androidNotificationOngoing: true,
           androidStopForegroundOnPause: true,
         ),

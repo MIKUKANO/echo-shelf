@@ -23,14 +23,21 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _currentIndex = 0;
 
+  void _selectTab(int index) {
+    if (_currentIndex == index) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _currentIndex = index);
+  }
+
   @override
   Widget build(BuildContext context) {
     final pages = [
-      BookshelfPage(controller: widget.controller),
       DiscoverPage(
+        active: _currentIndex == 0,
         controller: widget.controller,
-        onGoToSources: () => setState(() => _currentIndex = 2),
+        onGoToSources: () => _selectTab(2),
       ),
+      BookshelfPage(controller: widget.controller),
       SourcesPage(controller: widget.controller),
       SettingsPage(controller: widget.controller),
     ];
@@ -39,6 +46,10 @@ class _HomeShellState extends State<HomeShell> {
       extendBody: true,
       body: Stack(
         children: [
+          Positioned.fill(
+              child: CustomPaint(
+                  painter: ArchiveGrid(Theme.of(context).colorScheme.onSurface,
+                      MediaQuery.paddingOf(context).top + 60))),
           IndexedStack(
             index: _currentIndex,
             children: pages,
@@ -47,38 +58,34 @@ class _HomeShellState extends State<HomeShell> {
             left: 0,
             right: 0,
             bottom: 0,
-            child: ProgressiveEdgeBlur(fromBottom: true, height: 156),
+            child: ProgressiveEdgeBlur(fromBottom: true, height: 102),
           ),
           Positioned(
             left: 14,
             right: 14,
-            bottom: 10,
+            bottom: 12,
             child: SafeArea(
               top: false,
               child: ListenableBuilder(
                 listenable: widget.controller,
                 builder: (context, _) {
-                  final dockItems = [
-                    const GlassDockItem(
-                      label: '书架',
-                      icon: CupertinoIcons.book,
-                      activeIcon: CupertinoIcons.book_fill,
-                    ),
-                    const GlassDockItem(
-                      label: '发现',
-                      icon: CupertinoIcons.compass,
-                      activeIcon: CupertinoIcons.compass_fill,
-                    ),
-                    const GlassDockItem(
-                      label: '音源',
-                      icon: CupertinoIcons.square_stack_3d_up,
-                      activeIcon: CupertinoIcons.square_stack_3d_up_fill,
-                    ),
-                    const GlassDockItem(
-                      label: '我的',
-                      icon: CupertinoIcons.slider_horizontal_3,
-                      activeIcon: CupertinoIcons.person_crop_circle_fill,
-                    ),
+                  const dockItems = [
+                    GlassDockItem(
+                        label: '发现',
+                        icon: CupertinoIcons.house,
+                        activeIcon: CupertinoIcons.house),
+                    GlassDockItem(
+                        label: '书架',
+                        icon: CupertinoIcons.book,
+                        activeIcon: CupertinoIcons.book),
+                    GlassDockItem(
+                        label: '音源',
+                        icon: CupertinoIcons.folder,
+                        activeIcon: CupertinoIcons.folder),
+                    GlassDockItem(
+                        label: '我的',
+                        icon: CupertinoIcons.person_crop_circle,
+                        activeIcon: CupertinoIcons.person_crop_circle_fill),
                   ];
 
                   return Column(
@@ -91,7 +98,7 @@ class _HomeShellState extends State<HomeShell> {
                       GlassDock(
                         items: dockItems,
                         currentIndex: _currentIndex,
-                        onTap: (index) => setState(() => _currentIndex = index),
+                        onTap: _selectTab,
                       ),
                     ],
                   );

@@ -28,10 +28,11 @@ class AppPalette {
   static const Color darkSurface = ArchiveDesign.darkSurface;
   static const Color darkInk = ArchiveDesign.darkInk;
 
-  static const int defaultSeed = 0xFF607D71;
+  static const int defaultSeed = 0xFF246581;
 
   static const List<AppAccentPreset> presets = [
     AppAccentPreset(name: '鼠尾草', seed: 0xFF607D71),
+    AppAccentPreset(name: '浅海', seed: defaultSeed),
     AppAccentPreset(name: '青瓷', seed: 0xFF2F5D62),
     AppAccentPreset(name: '靛蓝', seed: 0xFF3D5A80),
     AppAccentPreset(name: '陶土', seed: 0xFF9A5B47),
@@ -40,18 +41,23 @@ class AppPalette {
 
   static ThemeData lightTheme({int seedValue = defaultSeed}) {
     final seedColor = Color(seedValue);
+    final paper = Color.lerp(const Color(0xFFFAFBFF), seedColor, .043)!;
     final colorScheme = ColorScheme.fromSeed(
       seedColor: seedColor,
       brightness: Brightness.light,
       primary: seedColor,
-      surface: lightBackground,
+      surface: paper,
       onSurface: lightInk,
     );
 
     return ThemeData(
       useMaterial3: true,
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: seedColor.withValues(alpha: 0.045),
+      bottomSheetTheme:
+          const BottomSheetThemeData(surfaceTintColor: Colors.transparent),
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: lightBackground,
+      scaffoldBackgroundColor: paper,
       cardColor: lightSurface,
       dividerColor: ArchiveDesign.outline,
       appBarTheme: const AppBarTheme(
@@ -59,6 +65,7 @@ class AppPalette {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
+        titleSpacing: 24,
       ),
     );
   }
@@ -74,6 +81,10 @@ class AppPalette {
 
     return ThemeData(
       useMaterial3: true,
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: seedColor.withValues(alpha: 0.045),
+      bottomSheetTheme:
+          const BottomSheetThemeData(surfaceTintColor: Colors.transparent),
       colorScheme: baseScheme,
       scaffoldBackgroundColor: darkBackground,
       cardColor: darkSurface,
@@ -83,6 +94,7 @@ class AppPalette {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
+        titleSpacing: 24,
       ),
     );
   }

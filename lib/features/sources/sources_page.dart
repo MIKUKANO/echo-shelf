@@ -87,12 +87,12 @@ class _SourcesPageState extends State<SourcesPage> {
               SliverAppBar(
                 floating: true,
                 snap: true,
-                toolbarHeight: 68,
+                toolbarHeight: 56,
                 backgroundColor: ArchiveDesign.appBarBackground(context),
                 surfaceTintColor: Colors.transparent,
                 title: const ArchiveMasthead(
                   title: '音源管理',
-                  code: 'ARCHIVE · SOURCES',
+                  code: 'TINGYU / SOURCES',
                 ),
                 actions: [
                   if (syncing)
@@ -116,11 +116,11 @@ class _SourcesPageState extends State<SourcesPage> {
                     icon: CupertinoIcons.link,
                     onTap: _showAddRepoDialog,
                   ),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 16),
                 ],
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 174),
+                padding: const EdgeInsets.fromLTRB(24, 20, 24, 186),
                 sliver: SliverList.list(
                   children: [
                     if (syncError != null) ...[
@@ -139,7 +139,7 @@ class _SourcesPageState extends State<SourcesPage> {
                     ],
                     ArchiveSectionHeader(
                       title: '已安装音源 (${installed.length})',
-                      code: 'INSTALLED',
+                      code: '01 / INSTALLED',
                     ),
                     const SizedBox(height: 8),
                     if (installed.isEmpty)
@@ -147,7 +147,7 @@ class _SourcesPageState extends State<SourcesPage> {
                         margin: const EdgeInsets.only(bottom: 16),
                         padding: const EdgeInsets.all(18),
                         child: Text(
-                          '当前未安装任何音源。默认不预装第三方源，请在下方「源仓库可安装目录」按需安装。',
+                          '暂无音源',
                           style: AppTypography.mutedBody(context),
                         ),
                       )
@@ -162,12 +162,17 @@ class _SourcesPageState extends State<SourcesPage> {
                         return ArchivePanel(
                           margin: const EdgeInsets.only(bottom: 10),
                           child: ListTile(
+                            contentPadding:
+                                const EdgeInsets.only(left: 10, right: 6),
+                            horizontalTitleGap: 10,
                             leading: _SourceAvatar(iconUrl: source.iconUrl),
                             title: Text(
-                              '${source.name} (${source.lang.toUpperCase()})',
+                              source.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                             ),
                             subtitle: Text(
-                              'v${source.version} · ${source.description}',
+                              'v${source.version} · ${source.lang.toUpperCase()}',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -176,8 +181,7 @@ class _SourcesPageState extends State<SourcesPage> {
                               children: [
                                 if (hasConfig)
                                   GlassPillButton(
-                                    label: configured ? '配置' : '去登录/配置',
-                                    selected: !configured,
+                                    label: configured ? '配置' : '登录',
                                     onTap: () => showSourceConfigSheet(
                                       context,
                                       widget.controller,
@@ -201,30 +205,32 @@ class _SourcesPageState extends State<SourcesPage> {
                     const SizedBox(height: 16),
                     const ArchiveSectionHeader(
                       title: '已订阅源仓库',
-                      code: 'REPOSITORIES',
+                      code: '02 / REPOSITORIES',
                     ),
                     const SizedBox(height: 8),
                     ...repos.map((repo) {
                       final count = indexes[repo.indexUrl]?.sources.length;
-                      final isDefault =
-                          repo.indexUrl == SourceRegistry.defaultOfficialRepoUrl;
+                      final isDefault = repo.indexUrl ==
+                          SourceRegistry.defaultOfficialRepoUrl;
                       return ArchivePanel(
                         margin: const EdgeInsets.only(bottom: 10),
                         child: ListTile(
+                          contentPadding:
+                              const EdgeInsets.only(left: 10, right: 6),
+                          horizontalTitleGap: 10,
                           leading: Icon(
                             CupertinoIcons.archivebox,
                             color: colorScheme.primary,
                           ),
-                          title: Text(repo.name),
+                          title: Tooltip(
+                              message: repo.indexUrl, child: Text(repo.name)),
                           subtitle: Text(
                             '${count != null ? '$count 个音源 · ' : ''}'
-                            '同步：${_formatSyncTime(repo.lastSyncedAt)}\n'
-                            '${repo.indexUrl}',
+                            '${_formatSyncTime(repo.lastSyncedAt)}',
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis,
                             style: AppTypography.caption(context),
                           ),
-                          isThreeLine: true,
                           trailing: isDefault
                               ? Icon(
                                   CupertinoIcons.checkmark_seal,
@@ -245,8 +251,8 @@ class _SourcesPageState extends State<SourcesPage> {
                     }),
                     const SizedBox(height: 16),
                     ArchiveSectionHeader(
-                      title: '源仓库可安装目录 (${catalog.length})',
-                      code: 'CATALOG',
+                      title: '可用音源 (${catalog.length})',
+                      code: '03 / CATALOG',
                     ),
                     const SizedBox(height: 8),
                     if (catalog.isEmpty)
@@ -254,16 +260,9 @@ class _SourcesPageState extends State<SourcesPage> {
                         padding: const EdgeInsets.all(18),
                         child: Column(
                           children: [
-                            Text(
-                              '尚未拉取到仓库目录，请点击右上角同步按钮刷新仓库索引。',
-                              textAlign: TextAlign.center,
-                              style: AppTypography.mutedBody(context),
-                            ),
-                            const SizedBox(height: 14),
                             GlassPillButton(
                               label: '立即同步仓库',
                               icon: CupertinoIcons.arrow_2_circlepath,
-                              selected: true,
                               onTap: syncing
                                   ? null
                                   : widget.controller.refreshRepos,
@@ -279,19 +278,21 @@ class _SourcesPageState extends State<SourcesPage> {
                         return ArchivePanel(
                           margin: const EdgeInsets.only(bottom: 10),
                           child: ListTile(
+                            contentPadding:
+                                const EdgeInsets.only(left: 10, right: 6),
+                            horizontalTitleGap: 10,
                             leading: _SourceAvatar(iconUrl: candidate.iconUrl),
                             title: Text(
                               '${candidate.name} (${candidate.lang.toUpperCase()})',
                             ),
                             subtitle: Text(
-                              'v${candidate.version} · ${candidate.description}',
+                              'v${candidate.version}',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
                             trailing: !isInstalled
                                 ? GlassPillButton(
                                     label: '安装',
-                                    selected: true,
                                     onTap: () => widget.controller
                                         .installSource(candidate),
                                   )

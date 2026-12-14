@@ -30,14 +30,7 @@ Future<bool> showSourceConfigSheet(
   };
 
   final playback = manifest.playback;
-  var selectedQuality =
-      (existing['_quality'] ?? playback?.defaultQuality ?? '').trim();
-  if (selectedQuality.isEmpty &&
-      playback != null &&
-      playback.qualities.isNotEmpty) {
-    selectedQuality = playback.qualities.first.id;
-  }
-
+  var selectedQuality = controller.selectedSourceQuality(manifest);
   final formattedQualities = playback == null
       ? const <FormattedQuality>[]
       : QualityDisplayFormatter.formatAll(
@@ -195,17 +188,11 @@ Future<bool> showSourceConfigSheet(
                         title: manifest.name,
                         code: 'SOURCE CONFIG · v${manifest.version}',
                       ),
-                      const SizedBox(height: 8),
-                      Text(
-                        manifest.description,
-                        style: AppTypography.mutedBody(context)
-                            .copyWith(fontSize: 12.5),
-                      ),
                       if (supportsWebLogin) ...[
                         const SizedBox(height: 16),
                         const ArchiveSectionHeader(
                           title: '账号登录',
-                          code: 'AUTHENTICATION',
+                          code: '01 / ACCOUNT',
                         ),
                         const SizedBox(height: 10),
                         GlassSegmentedControl<int>(
@@ -260,11 +247,6 @@ Future<bool> showSourceConfigSheet(
                                   ),
                                   const SizedBox(height: 10),
                                 ],
-                                Text(
-                                  '已开启防外部浏览器跳转保护，直接在应用内完成手机号、密码或桌面扫码授权并自动提取凭据。',
-                                  style: AppTypography.caption(context),
-                                ),
-                                const SizedBox(height: 12),
                                 Wrap(
                                   spacing: 8,
                                   runSpacing: 8,
@@ -282,7 +264,6 @@ Future<bool> showSourceConfigSheet(
                                     GlassPillButton(
                                       label: '桌面扫码视图',
                                       icon: CupertinoIcons.qrcode,
-                                      selected: true,
                                       onTap: () => launchInAppLogin(
                                         context,
                                         setModalState,
@@ -300,11 +281,6 @@ Future<bool> showSourceConfigSheet(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Text(
-                                  '从浏览器复制 Cookie 字符串、请求头（Cookie: ...）或 curl 命令后，点击下方按钮自动提取并校验登录态。',
-                                  style: AppTypography.caption(context),
-                                ),
-                                const SizedBox(height: 12),
                                 Wrap(
                                   spacing: 8,
                                   runSpacing: 8,
@@ -411,9 +387,11 @@ Future<bool> showSourceConfigSheet(
                       ],
                       if (formattedQualities.isNotEmpty) ...[
                         const SizedBox(height: 18),
-                        const ArchiveSectionHeader(
-                          title: '音频音质',
-                          code: 'AUDIO QUALITY',
+                        ArchiveSectionHeader(
+                          title: '音质',
+                          code: supportsWebLogin
+                              ? '02 / QUALITY'
+                              : '01 / QUALITY',
                         ),
                         const SizedBox(height: 10),
                         _QualityTierSelector(
@@ -426,62 +404,54 @@ Future<bool> showSourceConfigSheet(
                       ],
                       if (!supportsWebLogin || loginMethodTab == 2) ...[
                         const SizedBox(height: 18),
-                        if (manifest.auth.fields.isEmpty &&
-                            formattedQualities.isEmpty)
-                          const ArchivePanel(
-                            padding: EdgeInsets.all(14),
-                            child: Text('该音源无需额外配置参数即可直接使用。'),
-                          )
-                        else
-                          for (final field in manifest.auth.fields)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: TextField(
-                                controller: controllers[field.key],
-                                obscureText: obscured[field.key] ?? false,
-                                maxLines: field.secret ? 1 : 3,
-                                minLines: 1,
-                                decoration: InputDecoration(
-                                  labelText: field.required
-                                      ? '${field.label} *'
-                                      : field.label,
-                                  hintText: field.placeholder,
-                                  filled: true,
-                                  fillColor: ArchiveDesign.panelColor(context),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: const BorderRadius.all(
-                                      Radius.circular(ArchiveDesign.panelRadius),
-                                    ),
-                                    borderSide: BorderSide(
-                                      color: ArchiveDesign.borderColor(context),
-                                      width: 0.8,
-                                    ),
+                        for (final field in manifest.auth.fields)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: TextField(
+                              controller: controllers[field.key],
+                              obscureText: obscured[field.key] ?? false,
+                              maxLines: field.secret ? 1 : 3,
+                              minLines: 1,
+                              decoration: InputDecoration(
+                                labelText: field.required
+                                    ? '${field.label} *'
+                                    : field.label,
+                                hintText: field.placeholder,
+                                filled: true,
+                                fillColor: ArchiveDesign.panelColor(context),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: const BorderRadius.all(
+                                    Radius.circular(ArchiveDesign.panelRadius),
                                   ),
-                                  border: const OutlineInputBorder(
-                                    borderRadius: BorderRadius.all(
-                                      Radius.circular(ArchiveDesign.panelRadius),
-                                    ),
+                                  borderSide: BorderSide(
+                                    color: ArchiveDesign.borderColor(context),
+                                    width: 0.8,
                                   ),
-                                  suffixIcon: field.secret
-                                      ? IconButton(
-                                          onPressed: () {
-                                            setModalState(() {
-                                              obscured[field.key] =
-                                                  !(obscured[field.key] ??
-                                                      false);
-                                            });
-                                          },
-                                          icon: Icon(
-                                            (obscured[field.key] ?? false)
-                                                ? CupertinoIcons.eye
-                                                : CupertinoIcons.eye_slash,
-                                            size: 18,
-                                          ),
-                                        )
-                                      : null,
                                 ),
+                                border: const OutlineInputBorder(
+                                  borderRadius: BorderRadius.all(
+                                    Radius.circular(ArchiveDesign.panelRadius),
+                                  ),
+                                ),
+                                suffixIcon: field.secret
+                                    ? IconButton(
+                                        onPressed: () {
+                                          setModalState(() {
+                                            obscured[field.key] =
+                                                !(obscured[field.key] ?? false);
+                                          });
+                                        },
+                                        icon: Icon(
+                                          (obscured[field.key] ?? false)
+                                              ? CupertinoIcons.eye
+                                              : CupertinoIcons.eye_slash,
+                                          size: 18,
+                                        ),
+                                      )
+                                    : null,
                               ),
                             ),
+                          ),
                       ],
                       const SizedBox(height: 14),
                       Row(
@@ -544,119 +514,41 @@ class _QualityTierSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cards = qualities.map((item) {
-      final isSelected = item.option.id == selectedId;
-      return _QualityTierCard(
-        quality: item,
-        selected: isSelected,
-        onTap: () => onSelect(item.option.id),
-      );
-    }).toList();
-
-    if (cards.length <= 3) {
-      return Row(
-        children: [
-          for (var i = 0; i < cards.length; i++) ...[
-            if (i > 0) const SizedBox(width: 8),
-            Expanded(child: cards[i]),
-          ],
-        ],
-      );
-    }
-
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: cards
-          .map((card) => SizedBox(width: 102, child: card))
-          .toList(),
-    );
-  }
-}
-
-class _QualityTierCard extends StatelessWidget {
-  const _QualityTierCard({
-    required this.quality,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final FormattedQuality quality;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return JellyTapSurface(
-      onTap: onTap,
-      enableHaptic: true,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected
-              ? colorScheme.primary.withValues(alpha: isDark ? 0.24 : 0.12)
-              : ArchiveDesign.panelColor(context),
-          borderRadius: const BorderRadius.all(
-            Radius.circular(ArchiveDesign.panelRadius),
-          ),
-          border: Border.all(
-            color: selected
-                ? colorScheme.primary
-                : ArchiveDesign.borderColor(context),
-            width: selected ? 1.1 : 0.8,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Text(
-                  quality.tierLabel,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: selected
-                        ? colorScheme.primary
-                        : colorScheme.onSurface,
-                  ),
-                ),
-                const Spacer(),
-                if (quality.requiresVip)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: colorScheme.primary.withValues(alpha: 0.16),
-                      borderRadius: const BorderRadius.all(Radius.circular(3)),
-                    ),
-                    child: Text(
-                      'VIP',
-                      style: TextStyle(
-                        fontSize: 8.5,
-                        fontWeight: FontWeight.w700,
-                        color: colorScheme.primary,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 3),
-            Text(
-              quality.formatLabel,
-              style: ArchiveDesign.codeStyle(
-                context,
-                color: selected ? colorScheme.primary : null,
+    return ArchivePanel(
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Column(children: [
+        for (final item in qualities) ...[
+          if (item != qualities.first) const Divider(height: 1),
+          Semantics(
+            selected: item.option.id == selectedId,
+            inMutuallyExclusiveGroup: true,
+            button: true,
+            child: InkWell(
+              onTap: () => onSelect(item.option.id),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 11),
+                child: Row(children: [
+                  Expanded(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        Text(
+                            '${item.tierLabel}${item.requiresVip ? ' · VIP' : ''}',
+                            style: const TextStyle(
+                                fontSize: 15, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 2),
+                        Text(item.formatLabel,
+                            style: AppTypography.caption(context)),
+                      ])),
+                  if (item.option.id == selectedId)
+                    Icon(CupertinoIcons.check_mark,
+                        size: 20, color: Theme.of(context).colorScheme.primary),
+                ]),
               ),
             ),
-          ],
-        ),
-      ),
+          ),
+        ],
+      ]),
     );
   }
 }

@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('QualityDisplayFormatter', () {
-    test('normalizes 3-tier options into 低/中/高 and clean format labels', () {
+    test('ranks tiers by bitrate and never guesses encrypted formats', () {
       const options = [
         SourceQualityOption(
           id: 'standard',
@@ -35,32 +35,32 @@ void main() {
         ),
       ];
 
-      final formatted = QualityDisplayFormatter.formatAll(options);
+      final formatted =
+          QualityDisplayFormatter.formatAll(options.reversed.toList());
       expect(formatted, hasLength(3));
       expect(formatted[0].tierLabel, '低');
-      expect(formatted[0].formatLabel, 'MP3');
+      expect(formatted[0].formatLabel, 'M4A · 48 kbps');
       expect(formatted[0].requiresVip, isFalse);
 
       expect(formatted[1].tierLabel, '中');
-      expect(formatted[1].formatLabel, 'MP3');
+      expect(formatted[1].formatLabel, '约 128 kbps');
       expect(formatted[1].requiresVip, isTrue);
 
       expect(formatted[2].tierLabel, '高');
-      expect(formatted[2].formatLabel, 'FLAC');
+      expect(formatted[2].formatLabel, '约 320 kbps');
       expect(formatted[2].requiresVip, isTrue);
     });
 
-    test('normalizes 2-tier, 4-tier, and container formats', () {
-      expect(QualityDisplayFormatter.normalizeFormat('mflac'), 'FLAC');
-      expect(QualityDisplayFormatter.normalizeFormat('mmp4'), 'MP3');
+    test('normalizes two tiers and container formats', () {
+      expect(QualityDisplayFormatter.normalizeFormat('mflac'), '');
+      expect(QualityDisplayFormatter.normalizeFormat('mmp4'), '');
       expect(QualityDisplayFormatter.normalizeFormat('.mp3'), 'MP3');
       expect(
         QualityDisplayFormatter.normalizeFormat(
           '',
           fallbackFormat: 'ogg',
-          isHighTier: true,
         ),
-        'FLAC',
+        'OGG',
       );
 
       final twoTier = QualityDisplayFormatter.formatAll(const [
@@ -107,8 +107,7 @@ void main() {
     });
 
     test('formats user info timestamps and labels in Chinese', () {
-      final futureMs =
-          DateTime(2030, 5, 18).millisecondsSinceEpoch.toString();
+      final futureMs = DateTime(2030, 5, 18).millisecondsSinceEpoch.toString();
       final pastMs = DateTime(2020, 1, 1).millisecondsSinceEpoch.toString();
 
       final active = QualityDisplayFormatter.formatUserInfoEntries(

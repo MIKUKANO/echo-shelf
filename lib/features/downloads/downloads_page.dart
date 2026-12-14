@@ -248,7 +248,6 @@ class _DownloadsPageState extends State<DownloadsPage> {
                         GlassPillButton(
                           label: '更改目录',
                           icon: CupertinoIcons.folder_badge_plus,
-                          selected: true,
                           onTap: _showChangeCacheDirDialog,
                         ),
                         if (isCustomDir)

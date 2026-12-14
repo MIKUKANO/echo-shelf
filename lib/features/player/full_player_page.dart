@@ -262,7 +262,8 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                 );
                               }
                             },
-                            icon: const Icon(Icons.my_location_rounded, size: 16),
+                            icon:
+                                const Icon(Icons.my_location_rounded, size: 16),
                             label: const Text('定位当前'),
                           ),
                           IconButton(
@@ -381,13 +382,14 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text('播放选项', style: AppTypography.sectionTitle(context)),
+                    const ArchiveMasthead(
+                        title: '播放选项', code: 'TINGYU / PLAYBACK'),
                     const SizedBox(height: 14),
                     if (manifest != null &&
                         manifest.playback != null &&
                         manifest.playback!.qualities.isNotEmpty) ...[
                       Text(
-                        '播放音质',
+                        player.isPlayingFromCache ? '在线音质' : '播放音质',
                         style: AppTypography.caption(context),
                       ),
                       const SizedBox(height: 8),
@@ -404,7 +406,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                             runSpacing: 8,
                             children: formatted.map((q) {
                               final label =
-                                  '${q.tierLabel} · ${q.formatLabel}';
+                                  '${q.tierLabel} · ${q.formatLabel}${q.requiresVip ? ' · VIP' : ''}';
                               return GlassPillButton(
                                 label: label,
                                 selected: q.option.id == currentQ,
@@ -422,7 +424,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                       const SizedBox(height: 16),
                     ],
                     Text(
-                      '播完当前章后行为',
+                      '播放模式',
                       style: AppTypography.caption(context),
                     ),
                     const SizedBox(height: 8),
@@ -557,7 +559,8 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
     final brightness = Theme.of(context).brightness;
     final isDark = brightness == Brightness.dark;
     final cover = book.coverUrl.trim();
-    final isNetwork = cover.startsWith('http://') || cover.startsWith('https://');
+    final isNetwork =
+        cover.startsWith('http://') || cover.startsWith('https://');
     final isLocal = cover.isNotEmpty && !isNetwork;
 
     if (!isNetwork && !isLocal) {
@@ -603,8 +606,12 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.45),
-                Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.92),
+                Theme.of(context)
+                    .scaffoldBackgroundColor
+                    .withValues(alpha: 0.45),
+                Theme.of(context)
+                    .scaffoldBackgroundColor
+                    .withValues(alpha: 0.92),
               ],
             ),
           ),
@@ -631,14 +638,13 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
           );
         }
 
-        final inShelf =
-            widget.controller.isInBookshelf(book.id, book.sourceId);
+        final inShelf = widget.controller.isInBookshelf(book.id, book.sourceId);
         final totalSeconds = player.duration.inSeconds > 0
             ? player.duration.inSeconds.toDouble()
             : 1.0;
-        final currentSeconds = (_dragSeconds ??
-                player.position.inSeconds.toDouble())
-            .clamp(0.0, totalSeconds);
+        final currentSeconds =
+            (_dragSeconds ?? player.position.inSeconds.toDouble())
+                .clamp(0.0, totalSeconds);
         final displayPosition = Duration(seconds: currentSeconds.round());
         final remaining = player.duration > displayPosition
             ? player.duration - displayPosition
@@ -656,8 +662,8 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                     final coverHeight =
                         (constraints.maxHeight * 0.29).clamp(96.0, 244.0);
                     final coverWidth = coverHeight * 0.78;
-                    final minBodyHeight =
-                        (constraints.maxHeight - 24).clamp(0.0, double.infinity);
+                    final minBodyHeight = (constraints.maxHeight - 24)
+                        .clamp(0.0, double.infinity);
 
                     return SingleChildScrollView(
                       padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
@@ -742,8 +748,8 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                                             .codeStyle(context),
                                                       ),
                                                       const SizedBox(height: 8),
-                                                      if (book.narrator
-                                                          .isNotEmpty)
+                                                      if (book
+                                                          .narrator.isNotEmpty)
                                                         Padding(
                                                           padding:
                                                               const EdgeInsets
@@ -751,7 +757,8 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                                                   bottom: 6),
                                                           child: Text(
                                                             '播讲：${book.narrator}',
-                                                            style: const TextStyle(
+                                                            style:
+                                                                const TextStyle(
                                                               fontSize: 12.5,
                                                               fontWeight:
                                                                   FontWeight
@@ -992,8 +999,8 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                         icon: CupertinoIcons.speedometer,
                                         label:
                                             '${player.speed.toStringAsFixed(1)}x',
-                                        active: (player.speed - 1.0).abs() >
-                                            0.04,
+                                        active:
+                                            (player.speed - 1.0).abs() > 0.04,
                                         onTap: () => _showSpeedSheet(player),
                                       ),
                                       _ToolAction(
