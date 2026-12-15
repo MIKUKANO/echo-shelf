@@ -1,7 +1,7 @@
 /// Built-in version metadata and SemVer comparison helpers for EchoShelf.
 abstract final class AppVersion {
-  static const String version = '0.8.2';
-  static const int buildNumber = 12;
+  static const String version = '0.8.3';
+  static const int buildNumber = 13;
   static const String githubOwner = 'MIKUKANO';
   static const String githubRepo = 'echo-shelf';
   static const String latestReleaseApiUrl =
