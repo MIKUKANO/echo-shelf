@@ -30,7 +30,7 @@ class BookSourceBadge extends StatelessWidget {
         ),
       ),
       child: Text(
-        label.toUpperCase(),
+        label,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: ArchiveDesign.codeStyle(context).copyWith(

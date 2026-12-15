@@ -61,7 +61,6 @@ class HistoryPage extends StatelessWidget {
             surfaceTintColor: Colors.transparent,
             title: const ArchiveMasthead(
               title: '播放历史记录',
-              code: 'ARCHIVE · HISTORY',
             ),
             actions: [
               if (entries.isNotEmpty) ...[

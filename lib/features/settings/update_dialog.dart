@@ -118,8 +118,7 @@ class _ReleaseDialogState extends State<_ReleaseDialog> {
                           onTap: () => Navigator.pop(context))
                     ]),
                     const SizedBox(height: 18),
-                    ArchiveSectionHeader(
-                        title: release.name, code: '01 / RELEASE'),
+                    ArchiveSectionHeader(title: release.name),
                     if (asset != null)
                       Text(
                           '${ApkUpdate.abi} · ${formatByteSize(asset.sizeBytes)}',

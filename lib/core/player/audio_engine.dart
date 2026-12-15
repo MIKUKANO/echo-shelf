@@ -8,6 +8,8 @@ class AudioTrackMeta {
     required this.title,
     this.artist = '',
     this.artUri = '',
+    this.hasPrevious = false,
+    this.hasNext = false,
     this.duration = Duration.zero,
   });
 
@@ -16,6 +18,8 @@ class AudioTrackMeta {
   final String title;
   final String artist;
   final String artUri;
+  final bool hasPrevious;
+  final bool hasNext;
   final Duration duration;
 }
 
@@ -87,4 +91,8 @@ abstract class AudioEngine {
   Future<void> stop();
 
   Future<void> dispose();
+}
+
+abstract interface class SystemSeekSteps {
+  void configureSeekSteps(int rewind, int forward);
 }

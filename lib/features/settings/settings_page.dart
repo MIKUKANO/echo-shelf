@@ -11,6 +11,7 @@ import '../../core/update/update_service.dart';
 import '../downloads/downloads_page.dart';
 import '../history/history_page.dart';
 import 'update_dialog.dart';
+import 'listening_setup.dart';
 
 /// Settings page for appearance, bookshelf layout preferences, storage/history, and updates.
 class SettingsPage extends StatelessWidget {
@@ -92,7 +93,6 @@ class SettingsPage extends StatelessWidget {
               surfaceTintColor: Colors.transparent,
               title: const ArchiveMasthead(
                 title: '个人设置',
-                code: 'TINGYU / SETTINGS',
               ),
             ),
             SliverPadding(
@@ -101,7 +101,6 @@ class SettingsPage extends StatelessWidget {
                 children: [
                   const ArchiveSectionHeader(
                     title: '主题模式',
-                    code: '01 / APPEARANCE',
                   ),
                   const SizedBox(height: 10),
                   GlassSegmentedControl<ThemeMode>(
@@ -128,7 +127,6 @@ class SettingsPage extends StatelessWidget {
                   const SizedBox(height: 18),
                   const ArchiveSectionHeader(
                     title: '选择主色',
-                    code: '02 / PALETTE',
                   ),
                   const SizedBox(height: 10),
                   LayoutBuilder(builder: (context, box) {
@@ -189,7 +187,6 @@ class SettingsPage extends StatelessWidget {
                   const SizedBox(height: 22),
                   const ArchiveSectionHeader(
                     title: '书架样式',
-                    code: '03 / SHELF LAYOUT',
                   ),
                   const SizedBox(height: 10),
                   GlassSegmentedControl<String>(
@@ -226,12 +223,28 @@ class SettingsPage extends StatelessWidget {
                   const SizedBox(height: 22),
                   const ArchiveSectionHeader(
                     title: '存储与记录',
-                    code: '04 / STORAGE & HISTORY',
                   ),
                   const SizedBox(height: 8),
                   ArchivePanel(
                     child: Column(
                       children: [
+                        ListTile(
+                          leading: const Icon(CupertinoIcons.headphones),
+                          title: const Text('存储与后台播放'),
+                          subtitle: Text(
+                              controller.storageNotice ??
+                                  controller.storageLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis),
+                          trailing: const Icon(CupertinoIcons.chevron_right,
+                              size: 18),
+                          onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute<void>(
+                                  builder: (_) =>
+                                      ListeningSetup(controller: controller))),
+                        ),
+                        const ArchiveRule(),
                         ListTile(
                           leading: const Icon(CupertinoIcons.arrow_down_circle),
                           title: const Text('离线缓存管理'),
@@ -239,7 +252,7 @@ class SettingsPage extends StatelessWidget {
                             cachedCount == 0
                                 ? (customDir == null
                                     ? '暂无缓存'
-                                    : '暂无缓存 · 自定义：$customDir')
+                                    : '暂无缓存 · ${controller.storageLabel}')
                                 : '已缓存 $cachedCount 章 · ${formatByteSize(cachedBytes)}',
                           ),
                           trailing: const Icon(CupertinoIcons.chevron_right,
@@ -280,7 +293,6 @@ class SettingsPage extends StatelessWidget {
                     const SizedBox(height: 22),
                     ArchiveSectionHeader(
                       title: '本地音频目录 (${folders.length})',
-                      code: '05 / LOCAL FOLDERS',
                     ),
                     const SizedBox(height: 8),
                     ArchivePanel(
@@ -308,9 +320,8 @@ class SettingsPage extends StatelessWidget {
                     ),
                   ],
                   const SizedBox(height: 22),
-                  ArchiveSectionHeader(
+                  const ArchiveSectionHeader(
                     title: '关于与致谢',
-                    code: folders.isEmpty ? '05 / ABOUT' : '06 / ABOUT',
                   ),
                   const SizedBox(height: 8),
                   ArchivePanel(

@@ -19,6 +19,22 @@ class AppPreferences {
 
   final SharedPreferences _prefs;
 
+  static const _setupKey = 'tingyu_setup_v1';
+  bool get needsSetup =>
+      _prefs.getBool(_setupKey) ??
+      !_prefs.getKeys().any((key) =>
+          key.startsWith('echo_') || key == 'tingyu_download_queue_v1');
+  Future<void> beginSetup() async {
+    // Keep the guide visible if the app closes during the first repository sync.
+    if (_prefs.getBool(_setupKey) == null) {
+      await _prefs.setBool(_setupKey, true);
+    }
+  }
+
+  Future<void> finishSetup() async {
+    if (!await _prefs.setBool(_setupKey, false)) throw StateError('设置保存失败');
+  }
+
   static const _themeModeKey = 'echo_theme_mode';
   static const _accentSeedKey = 'echo_accent_seed';
   static const _bookshelfKey = 'echo_bookshelf_v1';
@@ -325,11 +341,10 @@ class AppPreferences {
 
   Future<void> saveCustomCacheDir(String? path) async {
     final trimmed = path?.trim();
-    if (trimmed == null || trimmed.isEmpty) {
-      await _prefs.remove(_customCacheDirKey);
-    } else {
-      await _prefs.setString(_customCacheDirKey, trimmed);
-    }
+    final saved = trimmed == null || trimmed.isEmpty
+        ? await _prefs.remove(_customCacheDirKey)
+        : await _prefs.setString(_customCacheDirKey, trimmed);
+    if (!saved) throw StateError('缓存位置保存失败，请重试');
   }
 
   String? loadIgnoredUpdateTag() {

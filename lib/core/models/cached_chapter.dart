@@ -1,3 +1,5 @@
+import 'package:path/path.dart' as p;
+
 /// Persisted metadata for an offline-cached audio chapter file.
 class CachedChapterRecord {
   const CachedChapterRecord({
@@ -10,6 +12,7 @@ class CachedChapterRecord {
     required this.downloadedAt,
     this.qualityId = '',
     this.section = 0,
+    this.mediaExtension = '',
   });
 
   final String bookKey;
@@ -21,6 +24,9 @@ class CachedChapterRecord {
   final DateTime downloadedAt;
   final String qualityId;
   final int section;
+  final String mediaExtension;
+  String get extension =>
+      mediaExtension.isEmpty ? p.extension(localPath) : mediaExtension;
 
   factory CachedChapterRecord.fromJson(Map<String, dynamic> json) {
     final rawDate = json['downloadedAt']?.toString();
@@ -32,6 +38,7 @@ class CachedChapterRecord {
       localPath: (json['localPath'] ?? '').toString(),
       fileSizeBytes: (json['fileSizeBytes'] as num?)?.toInt() ?? 0,
       qualityId: (json['qualityId'] ?? '').toString(),
+      mediaExtension: json['mediaExtension']?.toString() ?? '',
       section: (json['section'] as num?)?.toInt() ?? 0,
       downloadedAt: rawDate != null
           ? (DateTime.tryParse(rawDate) ??
@@ -46,6 +53,7 @@ class CachedChapterRecord {
       chapterId: chapterId,
       chapterTitle: chapterTitle,
       localPath: path,
+      mediaExtension: extension,
       fileSizeBytes: fileSizeBytes,
       downloadedAt: downloadedAt,
       qualityId: qualityId,
@@ -58,6 +66,7 @@ class CachedChapterRecord {
       'chapterId': chapterId,
       'chapterTitle': chapterTitle,
       'localPath': localPath,
+      'mediaExtension': extension,
       'fileSizeBytes': fileSizeBytes,
       'downloadedAt': downloadedAt.toIso8601String(),
       'qualityId': qualityId,

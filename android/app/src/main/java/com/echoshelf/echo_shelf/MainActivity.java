@@ -19,10 +19,16 @@ public class MainActivity extends AudioServiceActivity {
     private static final int INSTALL_PERMISSION = 3731;
     private MethodChannel updates;
     private MethodChannel exports;
+    private MethodChannel folders;
+    private AudioFolders audioFolders;
     private MethodChannel.Result pending;
 
     @Override public void configureFlutterEngine(@NonNull FlutterEngine engine) {
         super.configureFlutterEngine(engine);
+        folders = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(),
+                "com.echoshelf.echo_shelf/folders");
+        audioFolders = new AudioFolders(this);
+        folders.setMethodCallHandler(audioFolders);
         exports = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(),
                 "com.echoshelf.echo_shelf/downloads");
         exports.setMethodCallHandler((call, result) -> {
@@ -50,6 +56,8 @@ public class MainActivity extends AudioServiceActivity {
     }
 
     @Override public void cleanUpFlutterEngine(@NonNull FlutterEngine engine) {
+        if (folders != null) folders.setMethodCallHandler(null);
+        if (audioFolders != null) audioFolders.close();
         if (exports != null) exports.setMethodCallHandler(null);
         if (updates != null) updates.setMethodCallHandler(null);
         if (pending != null) finishRequest("安装已中断");
@@ -126,6 +134,7 @@ public class MainActivity extends AudioServiceActivity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (audioFolders != null) audioFolders.onResult(requestCode, resultCode, data);
         if (requestCode != INSTALL_PERMISSION || pending == null) return;
         if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
             finishRequest("未允许安装应用");

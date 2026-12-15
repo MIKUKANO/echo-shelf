@@ -270,7 +270,7 @@ class _SourceWebLoginPageState extends State<SourceWebLoginPage>
         surfaceTintColor: Colors.transparent,
         title: ArchiveMasthead(
           title: '${widget.manifest.name} · 登录',
-          code: _desktopMode ? 'DESKTOP · SCAN VIEW' : 'ACCOUNT',
+          code: _desktopMode ? '扫码登录' : null,
         ),
         actions: [
           GlassIconChip(

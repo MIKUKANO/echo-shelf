@@ -188,13 +188,12 @@ Future<bool> showSourceConfigSheet(
                       ),
                       ArchiveMasthead(
                         title: manifest.name,
-                        code: 'SOURCE CONFIG · v${manifest.version}',
+                        code: '版本 ${manifest.version}',
                       ),
                       if (supportsWebLogin) ...[
                         const SizedBox(height: 16),
                         const ArchiveSectionHeader(
                           title: '账号登录',
-                          code: '01 / ACCOUNT',
                         ),
                         const SizedBox(height: 10),
                         GlassSegmentedControl<int>(
@@ -326,7 +325,7 @@ Future<bool> showSourceConfigSheet(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'ACCOUNT · 当前账号状态',
+                                '当前账号状态',
                                 style: ArchiveDesign.codeStyle(
                                   context,
                                   color: colorScheme.primary,
@@ -371,12 +370,7 @@ Future<bool> showSourceConfigSheet(
                       ],
                       if (formattedQualities.isNotEmpty) ...[
                         const SizedBox(height: 18),
-                        ArchiveSectionHeader(
-                          title: '音质',
-                          code: supportsWebLogin
-                              ? '02 / QUALITY'
-                              : '01 / QUALITY',
-                        ),
+                        const ArchiveSectionHeader(title: '音质'),
                         const SizedBox(height: 10),
                         _QualityTierSelector(
                           qualities: formattedQualities,

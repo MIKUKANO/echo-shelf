@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
@@ -11,8 +14,34 @@ import 'audio_engine.dart';
 class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
   EchoAudioHandler(this._player) {
     _eventSub = _player.playbackEventStream.listen(_broadcastPlaybackState);
+    _playingSub = _player.playingStream.distinct().listen((playing) {
+      _broadcastPlaybackState(_player.playbackEvent);
+      _idle?.cancel();
+      if (!playing && _player.processingState != ProcessingState.idle) {
+        _idle = Timer(const Duration(minutes: 5), () {
+          if (!_player.playing) unawaited(stop());
+        });
+      }
+    });
+    _durationSub = _player.durationStream.listen((duration) {
+      final current = mediaItem.value;
+      if (current != null &&
+          duration != null &&
+          duration > Duration.zero &&
+          current.duration != duration) {
+        mediaItem.add(current.copyWith(duration: duration));
+      }
+    });
+    _speedSub = _player.speedStream
+        .listen((_) => _broadcastPlaybackState(_player.playbackEvent));
   }
 
+  bool _hasPrevious = false, _hasNext = false;
+  Timer? _idle;
+  int rewindSeconds = 15, forwardSeconds = 30;
+  late final StreamSubscription<bool> _playingSub;
+  late final StreamSubscription<Duration?> _durationSub;
+  late final StreamSubscription<double> _speedSub;
   final AudioPlayer _player;
   late final StreamSubscription<PlaybackEvent> _eventSub;
 
@@ -20,6 +49,8 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> Function()? onSkipToPrevious;
 
   void updateNowPlaying(AudioTrackMeta meta) {
+    _hasPrevious = meta.hasPrevious;
+    _hasNext = meta.hasNext;
     final parsedArt =
         meta.artUri.trim().isNotEmpty ? Uri.tryParse(meta.artUri.trim()) : null;
     mediaItem.add(
@@ -27,7 +58,9 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
         id: meta.id,
         album: meta.album,
         title: meta.title,
-        artist: meta.artist.isEmpty ? '听屿' : meta.artist,
+        artist: [meta.album, meta.artist]
+            .where((v) => v.trim().isNotEmpty)
+            .join(' · '),
         artUri: parsedArt != null && parsedArt.hasScheme ? parsedArt : null,
         duration: meta.duration > Duration.zero ? meta.duration : null,
       ),
@@ -35,7 +68,19 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    if (_player.processingState == ProcessingState.completed) {
+      await _player.seek(Duration.zero);
+    }
+    unawaited(_player.play().catchError((Object e) {
+      debugPrint('系统播放失败 (${e.runtimeType})');
+    }));
+  }
+
+  @override
+  Future<void> onTaskRemoved() async {
+    if (!_player.playing) await stop();
+  }
 
   @override
   Future<void> pause() => _player.pause();
@@ -45,20 +90,21 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> stop() async {
+    _idle?.cancel();
     await _player.stop();
     await super.stop();
   }
 
   @override
   Future<void> rewind() async {
-    final target = _player.position - const Duration(seconds: 15);
+    final target = _player.position - Duration(seconds: rewindSeconds);
     await _player.seek(target < Duration.zero ? Duration.zero : target);
   }
 
   @override
   Future<void> fastForward() async {
     final total = _player.duration;
-    var target = _player.position + const Duration(seconds: 30);
+    var target = _player.position + Duration(seconds: forwardSeconds);
     if (total != null && target > total) {
       target = total;
     }
@@ -85,18 +131,19 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
     playbackState.add(
       playbackState.value.copyWith(
         controls: [
-          MediaControl.skipToPrevious,
+          if (_hasPrevious) MediaControl.skipToPrevious,
           MediaControl.rewind,
           if (playing) MediaControl.pause else MediaControl.play,
           MediaControl.fastForward,
-          MediaControl.skipToNext,
+          if (_hasNext) MediaControl.skipToNext,
         ],
         systemActions: const {
           MediaAction.seek,
           MediaAction.seekForward,
           MediaAction.seekBackward,
         },
-        androidCompactActionIndices: const [1, 2, 3],
+        androidCompactActionIndices:
+            _hasPrevious ? const [1, 2, 3] : const [0, 1, 2],
         processingState: const {
           ProcessingState.idle: AudioProcessingState.idle,
           ProcessingState.loading: AudioProcessingState.loading,
@@ -108,18 +155,21 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
         updatePosition: _player.position,
         bufferedPosition: _player.bufferedPosition,
         speed: _player.speed,
-        queueIndex: 0,
       ),
     );
   }
 
   Future<void> release() async {
+    _idle?.cancel();
+    await _playingSub.cancel();
+    await _speedSub.cancel();
+    await _durationSub.cancel();
     await _eventSub.cancel();
   }
 }
 
 /// Production [AudioEngine] backed by just_audio, audio_service, and audio_session.
-class JustAudioEngine implements AudioEngine {
+class JustAudioEngine implements AudioEngine, SystemSeekSteps {
   JustAudioEngine();
 
   final AudioPlayer _player = AudioPlayer();
@@ -127,9 +177,18 @@ class JustAudioEngine implements AudioEngine {
       StreamController<AudioEngineSnapshot>.broadcast();
 
   EchoAudioHandler? _handler;
-  bool _initialized = false;
+  Future<void>? _initializing;
+  int _rewind = 15, _forward = 30;
+
+  @override
+  void configureSeekSteps(int rewind, int forward) {
+    _rewind = rewind;
+    _forward = forward;
+    _handler?.rewindSeconds = rewind;
+    _handler?.forwardSeconds = forward;
+  }
+
   bool _disposed = false;
-  bool _resumeAfterInterruption = false;
 
   AudioEngineSnapshot _snapshot = const AudioEngineSnapshot();
   final List<StreamSubscription<dynamic>> _subs = [];
@@ -150,10 +209,10 @@ class JustAudioEngine implements AudioEngine {
     _handler?.onSkipToPrevious = onSkipToPrevious;
   }
 
-  Future<void> _ensureInitialized() async {
-    if (_initialized || _disposed) return;
-    _initialized = true;
+  Future<void> initialize() => _initializing ??= _initialize();
 
+  Future<void> _initialize() async {
+    if (_disposed) return;
     _subs.add(
       _player.playerStateStream.listen((state) {
         final buffering = state.processingState == ProcessingState.loading ||
@@ -169,8 +228,18 @@ class JustAudioEngine implements AudioEngine {
       }),
     );
 
+    _subs.add(_player.errorStream.listen((error) {
+      if (_disposed) return;
+      _emit(_snapshot.copyWith(
+          playing: false,
+          buffering: false,
+          completed: false,
+          errorMessage: '音频中断，点击重试'));
+    }));
+
     _subs.add(
       _player.positionStream.listen((pos) {
+        if (_player.processingState == ProcessingState.idle) return;
         _emit(_snapshot.copyWith(position: pos, completed: false));
       }),
     );
@@ -192,39 +261,18 @@ class JustAudioEngine implements AudioEngine {
     try {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.speech());
-      _subs.add(
-        session.becomingNoisyEventStream.listen((_) {
-          _player.pause();
-        }),
-      );
-      _subs.add(
-        session.interruptionEventStream.listen((event) {
-          if (event.begin) {
-            if (event.type == AudioInterruptionType.duck) {
-              _player.setVolume(0.35);
-            } else if (_player.playing) {
-              _resumeAfterInterruption = true;
-              _player.pause();
-            }
-          } else {
-            if (event.type == AudioInterruptionType.duck) {
-              _player.setVolume(1.0);
-            } else if (_resumeAfterInterruption &&
-                event.type == AudioInterruptionType.pause) {
-              _resumeAfterInterruption = false;
-              _player.play();
-            }
-          }
-        }),
-      );
-    } catch (_) {
-      // AudioSession may be unavailable on non-mobile targets.
+      // just_audio already handles focus interruptions and headphone removal.
+    } catch (e) {
+      debugPrint('音频焦点初始化失败 (${e.runtimeType})');
     }
+    if (_disposed || !(Platform.isAndroid || Platform.isIOS)) return;
 
     try {
       _handler = await AudioService.init<EchoAudioHandler>(
         builder: () {
           final h = EchoAudioHandler(_player);
+          h.forwardSeconds = _forward;
+          h.rewindSeconds = _rewind;
           h.onSkipToNext = _onSkipToNext;
           h.onSkipToPrevious = _onSkipToPrevious;
           return h;
@@ -232,13 +280,33 @@ class JustAudioEngine implements AudioEngine {
         config: const AudioServiceConfig(
           androidNotificationChannelId: 'com.echoshelf.app.audio',
           androidNotificationChannelName: '听屿音频播放',
-          androidNotificationOngoing: true,
-          androidStopForegroundOnPause: true,
+          androidNotificationIcon: 'drawable/ic_stat_listening',
+          androidStopForegroundOnPause: false,
+          androidShowNotificationBadge: false,
+          androidResumeOnClick: true,
+          androidNotificationClickStartsActivity: true,
+          artDownscaleWidth: 512,
+          artDownscaleHeight: 512,
         ),
       );
-    } catch (_) {
-      // Fall back to direct AudioPlayer control when platform service isn't registered.
+    } catch (e) {
+      debugPrint('系统媒体服务初始化失败 (${e.runtimeType})');
+      _serviceUnavailable = true;
     }
+  }
+
+  bool _serviceUnavailable = false;
+  bool get serviceUnavailable => _serviceUnavailable;
+  int _generation = 0;
+  void _start() {
+    final generation = _generation;
+    // play() finishes on pause or end of track, not when audio starts.
+    unawaited(_player.play().catchError((Object error) {
+      if (!_disposed && _generation == generation) {
+        _emit(_snapshot.copyWith(
+            playing: false, buffering: false, errorMessage: '播放失败，点击重试'));
+      }
+    }));
   }
 
   void _emit(AudioEngineSnapshot next) {
@@ -254,28 +322,41 @@ class JustAudioEngine implements AudioEngine {
     Duration initialPosition = Duration.zero,
     double speed = 1.0,
   }) async {
-    await _ensureInitialized();
+    final generation = ++_generation;
+    await initialize();
+    if (_disposed || generation != _generation) return;
+    _snapshot = AudioEngineSnapshot(
+        position: initialPosition,
+        duration: meta.duration,
+        speed: speed,
+        buffering: true);
     _handler?.updateNowPlaying(meta);
 
-    final audioSource = source.isLocalFile
-        ? AudioSource.file(source.url)
-        : AudioSource.uri(
-            Uri.parse(source.url),
-            headers: source.headers.isEmpty ? null : source.headers,
-          );
+    final audioSource =
+        source.isLocalFile && !source.url.startsWith('content://')
+            ? AudioSource.file(source.url)
+            : AudioSource.uri(
+                Uri.parse(source.url),
+                headers: source.headers.isEmpty ? null : source.headers,
+              );
 
     await _player.setAudioSource(
       audioSource,
       initialPosition: initialPosition,
     );
+    if (_disposed || generation != _generation) return;
     await _player.setSpeed(speed);
-    await _player.play();
+    if (_disposed || generation != _generation) return;
+    _start();
   }
 
   @override
   Future<void> play() async {
-    await _ensureInitialized();
-    await _player.play();
+    await initialize();
+    if (_player.processingState == ProcessingState.completed) {
+      await _player.seek(Duration.zero);
+    }
+    _start();
   }
 
   @override
@@ -295,6 +376,7 @@ class JustAudioEngine implements AudioEngine {
 
   @override
   Future<void> stop() async {
+    _generation++;
     await _player.stop();
   }
 
@@ -302,10 +384,12 @@ class JustAudioEngine implements AudioEngine {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _generation++;
     for (final sub in _subs) {
       await sub.cancel();
     }
     _subs.clear();
+    await _handler?.stop();
     await _handler?.release();
     await _player.dispose();
     await _stateController.close();

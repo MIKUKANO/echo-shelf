@@ -4,6 +4,8 @@ import 'package:crypto/crypto.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import '../storage/audio_folders.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -135,6 +137,9 @@ String formatByteSize(int bytes) {
 class DownloadManager extends ChangeNotifier {
   DownloadManager({
     http.Client? httpClient,
+    this.folders = const AudioFolders(),
+    this.documentTree,
+    this.onStorageFallback,
     this.loadQueue,
     this.saveQueue,
     this.idleTimeout = const Duration(seconds: 35),
@@ -151,6 +156,10 @@ class DownloadManager extends ChangeNotifier {
         _loadRecords = loadRecords,
         _saveRecords = saveRecords;
 
+  final AudioFolders folders;
+  final String? Function()? documentTree;
+  final Future<void> Function()? onStorageFallback;
+  final Set<String> _missing = {};
   final String Function()? loadQueue;
   final Future<void> Function(String)? saveQueue;
   final Duration idleTimeout;
@@ -189,7 +198,11 @@ class DownloadManager extends ChangeNotifier {
     return write;
   }
 
-  bool _processingQueue = false;
+  Completer<void>? _draining;
+  bool get _processingQueue => _draining != null;
+
+  /// Also waits for cancelled downloads to close streams and remove partial files.
+  Future<void> get whenIdle => _draining?.future ?? Future<void>.value();
   bool _disposed = false;
 
   static Future<Directory> _defaultCacheRoot() async {
@@ -264,7 +277,20 @@ class DownloadManager extends ChangeNotifier {
 
   bool _exists(String key) {
     final rec = _records[key];
-    return rec != null && File(rec.localPath).existsSync();
+    return rec != null &&
+        !_missing.contains(rec.localPath) &&
+        (AudioFolders.document(rec.localPath) ||
+            File(rec.localPath).existsSync());
+  }
+
+  void unavailable(String path) {
+    _missing.add(path);
+    if (!_disposed) notifyListeners();
+  }
+
+  void reauthorized(String tree) {
+    _missing.removeWhere((path) => path.startsWith('$tree/'));
+    if (!_disposed) notifyListeners();
   }
 
   bool isCached(String bookKey, String chapterId) {
@@ -274,7 +300,7 @@ class DownloadManager extends ChangeNotifier {
   String? cachedFilePath(String bookKey, String chapterId) {
     final rec = _records[_entryKey(bookKey, chapterId)];
     if (rec == null) return null;
-    if (!File(rec.localPath).existsSync()) return null;
+    if (!_exists(_entryKey(bookKey, chapterId))) return null;
     return rec.localPath;
   }
 
@@ -364,7 +390,7 @@ class DownloadManager extends ChangeNotifier {
 
   Future<void> _drainQueue() async {
     if (_processingQueue || _disposed) return;
-    _processingQueue = true;
+    _draining = Completer<void>();
     try {
       while (_queue.isNotEmpty && !_disposed) {
         final job = _queue.removeAt(0);
@@ -377,9 +403,16 @@ class DownloadManager extends ChangeNotifier {
           if (_disposed || _jobs[job.key] != job) continue;
           final message = switch (err) {
             TimeoutException() => '连接超时，请重试',
-            FileSystemException() => '写入失败，请检查目录权限或可用空间',
+            FileSystemException(osError: OSError(errorCode: 28)) => '手机存储空间不足',
+            FileSystemException(osError: OSError(errorCode: 13)) =>
+              '无权写入，请重新选择缓存目录',
+            FileSystemException() => '文件写入失败，请检查目录或可用空间',
+            PlatformException() => err.message ?? '存储目录不可用',
             http.ClientException() || SocketException() => '网络连接失败，请重试',
-            _ => err.toString(),
+            StateError() => err.message,
+            FormatException() => err.message,
+            HttpException() => err.message,
+            _ => '下载失败，请检查音源和网络后重试',
           };
           _tasks[job.key] = job.state(DownloadStatus.failed, message);
           try {
@@ -395,7 +428,8 @@ class DownloadManager extends ChangeNotifier {
         }
       }
     } finally {
-      _processingQueue = false;
+      _draining!.complete();
+      _draining = null;
     }
   }
 
@@ -403,7 +437,7 @@ class DownloadManager extends ChangeNotifier {
     final key = job.key;
     final book = job.book;
     final provider = _providerLookup(book.sourceId);
-    if (provider == null) throw StateError('未找到音源适配器 (${book.sourceId})');
+    if (provider == null) throw StateError('请先安装对应音源');
     if (provider.manifest.playback?.supportsDownload == false) {
       throw StateError('该音源不支持离线缓存');
     }
@@ -531,22 +565,38 @@ class DownloadManager extends ChangeNotifier {
           chapterId: chapter.id,
           chapterTitle: chapter.title,
           localPath: '',
+          mediaExtension: ext,
           fileSizeBytes: received,
           downloadedAt: DateTime.now());
-      final target = await _availablePath(dir, cacheName(record, ext));
+      final name = cacheName(record, ext);
+      final tree = documentTree?.call();
       check();
-      final file = await (staged ?? part).rename(target);
+      final input = staged ?? part;
+      String? destination;
+      if (tree != null) {
+        try {
+          destination = await folders.store(
+              tree, input.path, safeName(book.title), name, received);
+        } on PlatformException catch (error) {
+          if (error.code != 'access' || onStorageFallback == null) rethrow;
+          // The user may already have switched folders during the copy.
+          if (documentTree?.call() == tree) await onStorageFallback!();
+        }
+      }
+      final target = destination ??
+          (await input.rename(await _availablePath(dir, name))).path;
       if (_disposed || _jobs[key] != job) {
-        await file.delete();
+        await folders.remove(target);
         return;
       }
+      _missing.remove(target);
       final saved = record.atPath(target);
       _records[key] = saved;
       try {
         await _persist(records: true);
       } catch (_) {
         if (_records[key] == saved) _records.remove(key);
-        await file.delete();
+        await folders.remove(target);
         rethrow;
       }
       if (_jobs[key] == job) {
@@ -587,8 +637,8 @@ class DownloadManager extends ChangeNotifier {
       for (final key in keys) {
         final record = _records[key];
         if (record == null) continue;
-        final file = File(record.localPath);
-        if (await file.exists()) await file.delete();
+        await folders.remove(record.localPath);
+        _missing.remove(record.localPath);
         if (_records[key] == record) _records.remove(key);
       }
     } finally {
@@ -662,22 +712,23 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<String> currentCacheDirectoryPath() async {
-    final dir = await _cacheRootResolver();
-    return dir.path;
+    return documentTree?.call() ?? (await _cacheRootResolver()).path;
   }
 
   /// Moves existing cached audio files into [newRoot] and updates persisted records.
-  Future<int> migrateCacheTo(Directory newRoot) async {
+  Future<int> migrateCacheTo(Directory newRoot, {String? tree}) async {
     if (_processingQueue || _queue.isNotEmpty) throw StateError('请先完成或取消下载');
     await newRoot.create(recursive: true);
     var moved = 0;
     for (final entry in _records.entries.toList()) {
       final rec = entry.value;
       final old = File(rec.localPath);
-      if (!await old.exists()) continue;
+      final fromTree = AudioFolders.document(rec.localPath);
+      if (!fromTree && !await old.exists()) continue;
+      if (tree != null && rec.localPath.startsWith('$tree/')) continue;
       final dir = await _bookDirectory(newRoot, rec.bookKey, rec.bookTitle);
-      final name = cacheName(rec, p.extension(rec.localPath));
-      if (p.equals(old.parent.path, dir.path)) {
+      final name = cacheName(rec, rec.extension);
+      if (tree == null && !fromTree && p.equals(old.parent.path, dir.path)) {
         final existing = p.basename(old.path);
         final collision = RegExp('^${RegExp.escape(p.withoutExtension(name))}'
             r' \(\d+\)'
@@ -685,22 +736,35 @@ class DownloadManager extends ChangeNotifier {
             r'$');
         if (existing == name || collision.hasMatch(existing)) continue;
       }
-      final target = await _availablePath(dir, name);
-      final dest = await old.copy(target);
-      if (await dest.length() != await old.length() ||
-          _records[entry.key] != rec) {
-        await dest.delete();
-        throw StateError('迁移未完成，原文件已保留');
+      final String target;
+      if (tree != null) {
+        target = await folders.store(tree, rec.localPath,
+            safeName(rec.bookTitle), name, rec.fileSizeBytes);
+      } else {
+        target = await _availablePath(dir, name);
+        if (fromTree) {
+          await folders.restore(rec.localPath, target, rec.fileSizeBytes);
+        } else {
+          final dest = await old.copy(target);
+          if (await dest.length() != await old.length()) {
+            await dest.delete();
+            throw StateError('迁移未完成，原文件已保留');
+          }
+        }
+      }
+      if (_records[entry.key] != rec) {
+        await folders.remove(target);
+        throw StateError('缓存已发生变化');
       }
       _records[entry.key] = rec.atPath(target);
       try {
         await _persist(records: true);
       } catch (_) {
         _records[entry.key] = rec;
-        await dest.delete();
+        await folders.remove(target);
         rethrow;
       }
-      await old.delete();
+      await folders.remove(rec.localPath);
       moved++;
     }
     if (!_disposed) notifyListeners();
@@ -715,14 +779,14 @@ class DownloadManager extends ChangeNotifier {
     int? sectionNumber,
   }) async {
     final srcFile = File(record.localPath);
-    if (!await srcFile.exists()) {
+    if (!AudioFolders.document(record.localPath) && !await srcFile.exists()) {
       throw StateError('缓存文件已不存在：${record.localPath}');
     }
     if (!await targetDir.exists()) {
       await targetDir.create(recursive: true);
     }
 
-    final rawExt = p.extension(record.localPath).replaceFirst('.', '');
+    final rawExt = record.extension.replaceFirst('.', '');
     final ext = rawExt.isEmpty ? 'mp3' : rawExt;
     final safeTitle = safeName(record.chapterTitle);
     final sec = sectionNumber ?? (record.section > 0 ? record.section : 1);
@@ -746,7 +810,11 @@ class DownloadManager extends ChangeNotifier {
       destPath =
           p.join(targetDir.path, '${p.withoutExtension(fileName)} ($i).$ext');
     }
-    await srcFile.copy(destPath);
+    if (AudioFolders.document(record.localPath)) {
+      await folders.restore(record.localPath, destPath, record.fileSizeBytes);
+    } else {
+      await srcFile.copy(destPath);
+    }
     return destPath;
   }
 

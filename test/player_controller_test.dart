@@ -14,6 +14,8 @@ class _FakeAudioEngine implements AudioEngine {
   final StreamController<AudioEngineSnapshot> _controller =
       StreamController<AudioEngineSnapshot>.broadcast();
 
+  AudioTrackMeta? lastMeta;
+  Future<void> Function()? systemNext, systemPrevious;
   AudioStreamSource? lastLoadedSource;
   Duration? lastInitialPosition;
   double lastSpeed = 1.0;
@@ -27,7 +29,10 @@ class _FakeAudioEngine implements AudioEngine {
   void setSkipCallbacks({
     Future<void> Function()? onSkipToNext,
     Future<void> Function()? onSkipToPrevious,
-  }) {}
+  }) {
+    systemNext = onSkipToNext;
+    systemPrevious = onSkipToPrevious;
+  }
 
   @override
   Future<void> loadAndPlay(
@@ -36,6 +41,7 @@ class _FakeAudioEngine implements AudioEngine {
     Duration initialPosition = Duration.zero,
     double speed = 1.0,
   }) async {
+    lastMeta = meta;
     lastLoadedSource = source;
     lastInitialPosition = initialPosition;
     lastSpeed = speed;
@@ -121,6 +127,13 @@ class _StubProvider implements AudioSourceProvider {
       const [];
 }
 
+class _SlowProvider extends _StubProvider {
+  final first = Completer<AudioStreamSource>();
+  @override
+  Future<AudioStreamSource> resolveStream(AudioChapter chapter) =>
+      chapter.index == 0 ? first.future : super.resolveStream(chapter);
+}
+
 void main() {
   const book = Audiobook(
     id: 'b1',
@@ -147,6 +160,76 @@ void main() {
     ),
   ];
 
+  test(
+      'media controls update chapter metadata and save progress on headset pause',
+      () async {
+    final engine = _FakeAudioEngine();
+    PlaybackProgress? saved;
+    final player = PlayerController(
+        engine: engine,
+        providerLookup: (_) => _StubProvider(),
+        loadProgress: (_) => saved,
+        saveProgress: (_, progress) async => saved = progress,
+        loadBookSettings: (_) => const BookPlaybackSettings(),
+        saveBookSettings: (_, __) async {});
+    addTearDown(player.dispose);
+    await player.playBook(book, chapters);
+    await Future<void>.delayed(Duration.zero);
+    expect(engine.lastMeta?.album, book.title);
+    expect(engine.lastMeta?.artist, book.author);
+    expect(engine.lastMeta?.hasPrevious, isFalse);
+    expect(engine.lastMeta?.hasNext, isTrue);
+    engine.emitSnapshot(
+        const AudioEngineSnapshot(position: Duration(seconds: 37)));
+    await Future<void>.delayed(Duration.zero);
+    expect(saved?.positionMs, 37000);
+    await engine.systemNext!();
+    expect(engine.lastMeta?.title, chapters.last.title);
+    expect(engine.lastMeta?.hasNext, isFalse);
+    expect(engine.lastMeta?.hasPrevious, isTrue);
+    await engine.systemPrevious!();
+    expect(player.currentIndex, 0);
+  });
+
+  test('slow first chapter never replaces the most recently selected chapter',
+      () async {
+    final engine = _FakeAudioEngine();
+    final provider = _SlowProvider();
+    final player = PlayerController(
+        engine: engine,
+        providerLookup: (_) => provider,
+        loadProgress: (_) => null,
+        saveProgress: (_, __) async {},
+        loadBookSettings: (_) => const BookPlaybackSettings(),
+        saveBookSettings: (_, __) async {});
+    addTearDown(player.dispose);
+    final first = player.playBook(book, chapters);
+    expect(player.isBuffering, isTrue);
+    await player.jumpToChapter(1);
+    provider.first.complete(AudioStreamSource(url: chapters.first.streamUrl));
+    await first;
+    expect(engine.lastLoadedSource?.url, chapters.last.streamUrl);
+    expect(player.currentIndex, 1);
+  });
+
+  test(
+      'offline Android documents are passed to the engine without file path conversion',
+      () async {
+    final engine = _FakeAudioEngine();
+    final player = PlayerController(
+        engine: engine,
+        providerLookup: (_) => null,
+        loadProgress: (_) => null,
+        saveProgress: (_, __) async {},
+        loadBookSettings: (_) => const BookPlaybackSettings(),
+        saveBookSettings: (_, __) async {});
+    addTearDown(player.dispose);
+    const uri = 'content://local/tree/main/document/track1';
+    await player.playBook(book, chapters, offlineFiles: {'c1': uri});
+    expect(engine.lastLoadedSource?.url, uri);
+    expect(player.isPlayingFromCache, isTrue);
+  });
+
   test('applies skip intro, persists resume progress, and clamps seek',
       () async {
     final engine = _FakeAudioEngine();
@@ -160,8 +243,7 @@ void main() {
       providerLookup: (_) => _StubProvider(),
       loadProgress: (k) => savedProgress[k],
       saveProgress: (k, p) async => savedProgress[k] = p,
-      loadBookSettings: (k) =>
-          savedSettings[k] ?? const BookPlaybackSettings(),
+      loadBookSettings: (k) => savedSettings[k] ?? const BookPlaybackSettings(),
       saveBookSettings: (k, s) async => savedSettings[k] = s,
     );
 
@@ -197,8 +279,7 @@ void main() {
       providerLookup: (_) => _StubProvider(),
       loadProgress: (k) => savedProgress[k],
       saveProgress: (k, p) async => savedProgress[k] = p,
-      loadBookSettings: (k) =>
-          savedSettings[k] ?? const BookPlaybackSettings(),
+      loadBookSettings: (k) => savedSettings[k] ?? const BookPlaybackSettings(),
       saveBookSettings: (k, s) async => savedSettings[k] = s,
     );
 
@@ -251,8 +332,7 @@ void main() {
       providerLookup: (_) => _StubProvider(),
       loadProgress: (k) => savedProgress[k],
       saveProgress: (k, p) async => savedProgress[k] = p,
-      loadBookSettings: (k) =>
-          savedSettings[k] ?? const BookPlaybackSettings(),
+      loadBookSettings: (k) => savedSettings[k] ?? const BookPlaybackSettings(),
       saveBookSettings: (k, s) async => savedSettings[k] = s,
       onSaveSeekSteps: (r, f) async {
         savedRewind = r;

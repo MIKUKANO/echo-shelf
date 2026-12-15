@@ -27,107 +27,36 @@ class DownloadsPage extends StatefulWidget {
 class _DownloadsPageState extends State<DownloadsPage> {
   static const _exports = MethodChannel('com.echoshelf.echo_shelf/downloads');
   String? _exportProgress;
-  String _cachePath = '加载中…';
-
-  @override
-  void initState() {
-    super.initState();
-    _refreshCachePath();
-  }
-
-  Future<void> _refreshCachePath() async {
-    final path = await widget.controller.currentCacheDirectoryPath();
-    if (!mounted) return;
-    setState(() => _cachePath = path);
-  }
-
   Future<void> _showChangeCacheDirDialog() async {
-    final pathController = TextEditingController(
-      text: widget.controller.customCacheDir ?? '',
-    );
-    var migrateExisting = true;
-
-    final result = await showDialog<(String, bool)?>(
-      context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              title: const Text('自定义缓存目录'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  FilledButton.tonalIcon(
-                    onPressed: () async {
-                      final picked = await widget.controller.pickDirectoryPath(
-                        dialogTitle: '选择音频缓存保存目录',
-                      );
-                      if (picked != null) {
-                        pathController.text = picked;
-                      }
-                    },
-                    icon: const Icon(Icons.folder_open_rounded),
-                    label: const Text('选择系统文件夹（推荐）'),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: pathController,
-                    decoration: const InputDecoration(
-                      labelText: '或输入目录路径',
-                      hintText: '/storage/emulated/0/Download/听屿',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: migrateExisting,
-                    onChanged: (v) =>
-                        setDialogState(() => migrateExisting = v ?? true),
-                    title: const Text(
-                      '迁移现有缓存文件到新目录',
-                      style: TextStyle(fontSize: 13.5),
-                    ),
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(null),
-                  child: const Text('取消'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.of(dialogContext)
-                      .pop((pathController.text.trim(), migrateExisting)),
-                  child: const Text('应用'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-    pathController.dispose();
-
-    if (result == null || result.$1.isEmpty) return;
-
+    final controller = widget.controller;
     try {
-      final moved = await widget.controller.setCustomCacheDir(
-        result.$1,
-        migrateExisting: result.$2,
-      );
-      await _refreshCachePath();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.$2 ? '缓存目录已更新，已迁移 $moved 个文件' : '缓存目录已更新，后续下载将保存至新位置',
-          ),
-        ),
-      );
+      final path = await controller.chooseCacheLocation();
+      if (path == null || !mounted) return;
+      var move = false;
+      if (controller.downloads.allRecords.isNotEmpty) {
+        final choice = await showDialog<bool>(
+            context: context,
+            builder: (ctx) =>
+                AlertDialog(title: const Text('一起迁移已有缓存？'), actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('仅新下载')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('迁移缓存')),
+                ]));
+        if (choice == null || !mounted) return;
+        move = choice;
+      }
+      final count =
+          await controller.setCustomCacheDir(path, migrateExisting: move);
+      _message(move ? '已迁移 $count 个文件' : '缓存目录已更新');
     } catch (e) {
-      _message(e is StateError ? e.message : '该目录无法写入，请重新选择');
+      _message(e is StateError
+          ? e.message
+          : e is PlatformException
+              ? e.message ?? '无法访问文件夹'
+              : '无法写入，请换一个文件夹');
     }
   }
 
@@ -143,7 +72,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
         null,
         migrateExisting: widget.controller.downloads.allRecords.isNotEmpty,
       );
-      await _refreshCachePath();
+
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('已恢复默认缓存目录（迁移 $moved 个文件）')),
@@ -163,17 +92,17 @@ class _DownloadsPageState extends State<DownloadsPage> {
             .firstOrNull;
     return [
       if (tier != null) tier.tierLabel,
-      p.extension(record.localPath).replaceFirst('.', '').toUpperCase(),
+      record.extension.replaceFirst('.', '').toUpperCase(),
       formatByteSize(record.fileSizeBytes)
     ].join(' · ');
   }
 
   Future<void> _play(CachedChapterRecord record) async {
     try {
-      await widget.controller.playOffline(record);
-      if (!mounted) return;
-      await Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => FullPlayerPage(controller: widget.controller)));
+      if (ModalRoute.of(context)?.isCurrent == false) return;
+      final playback = widget.controller.playOffline(record);
+      FullPlayerPage.open(context, widget.controller);
+      await playback;
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -187,20 +116,30 @@ class _DownloadsPageState extends State<DownloadsPage> {
     final folder = DownloadManager.safeName(records.first.bookTitle);
     var done = 0;
     Directory? target;
+    String? exportTree;
     String? location;
     try {
       for (final rec in records) {
         if (!mounted) return;
         setState(() => _exportProgress = '正在导出 $done / ${records.length}');
-        if (Platform.isAndroid && target == null) {
+        if (Platform.isAndroid && exportTree == null) {
           location = await _exports.invokeMethod<String>('export', {
             'folder': folder,
             'path': rec.localPath,
-            'name': widget.controller.downloads
-                .cacheName(rec, p.extension(rec.localPath)),
+            'name': widget.controller.downloads.cacheName(rec, rec.extension),
           });
         }
-        if (location == null || target != null) {
+        if (Platform.isAndroid && (location == null || exportTree != null)) {
+          exportTree ??= await widget.controller.chooseCacheLocation();
+          if (exportTree == null) return;
+          await widget.controller.folders.store(
+              exportTree,
+              rec.localPath,
+              folder,
+              widget.controller.downloads.cacheName(rec, rec.extension),
+              rec.fileSizeBytes);
+          location = '所选文件夹';
+        } else if (location == null || target != null) {
           if (target == null) {
             final picked = await widget.controller
                 .pickDirectoryPath(dialogTitle: '选择导出目录');
@@ -222,9 +161,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
 
   Future<void> _organize() async {
     try {
-      final manager = widget.controller.downloads;
-      final count = await manager
-          .migrateCacheTo(Directory(await manager.currentCacheDirectoryPath()));
+      final count = await widget.controller.organizeDownloads();
       _message('已整理 $count 个文件');
     } catch (error) {
       _message(error is StateError ? error.message : '整理失败，请检查目录权限或可用空间');
@@ -326,25 +263,12 @@ class _DownloadsPageState extends State<DownloadsPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            Text(
-                              isCustomDir
-                                  ? 'STORAGE · 自定义目录'
-                                  : 'STORAGE · 默认目录',
-                              style: ArchiveDesign.codeStyle(
-                                context,
-                                color: colorScheme.primary,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
                         Text('缓存保存位置',
                             style: AppTypography.sectionTitle(context)),
                         const SizedBox(height: 6),
                         SelectableText(
-                          _cachePath,
+                          widget.controller.storageNotice ??
+                              widget.controller.storageLabel,
                           style: ArchiveDesign.codeStyle(context).copyWith(
                             fontSize: 11.5,
                             letterSpacing: 0.2,

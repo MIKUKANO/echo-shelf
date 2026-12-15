@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
@@ -5,6 +8,7 @@ import '../core/theme/archive_design.dart';
 import '../core/theme/glass_surface.dart';
 import '../features/bookshelf/bookshelf_page.dart';
 import '../features/discover/discover_page.dart';
+import '../features/player/full_player_page.dart';
 import '../features/player/mini_player_bar.dart';
 import '../features/settings/settings_page.dart';
 import '../features/sources/sources_page.dart';
@@ -22,6 +26,24 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _currentIndex = 0;
+  late final StreamSubscription<bool> _mediaTaps;
+
+  @override
+  void initState() {
+    super.initState();
+    _mediaTaps = AudioService.notificationClicked.listen((clicked) {
+      if (!mounted || !clicked || !widget.controller.player.hasActiveBook) {
+        return;
+      }
+      FullPlayerPage.open(context, widget.controller);
+    });
+  }
+
+  @override
+  void dispose() {
+    _mediaTaps.cancel();
+    super.dispose();
+  }
 
   void _selectTab(int index) {
     if (_currentIndex == index) return;

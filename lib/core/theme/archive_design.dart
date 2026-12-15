@@ -19,8 +19,8 @@ abstract final class ArchiveDesign {
   static const Color darkMuted = Color(0xFFB7B7B7);
   static const Color darkMilk = Color(0xFFF6F6F6);
 
-  static const double panelRadius = 4.0;
-  static const double coverRadius = 3.5;
+  static const double panelRadius = 14.0;
+  static const double coverRadius = 7.0;
   static const double dockRadius = 28.0;
 
   static Color glassTint(Brightness brightness, {double opacity = 0.84}) {
@@ -62,8 +62,9 @@ abstract final class ArchiveDesign {
 
 class ArchiveMasthead extends StatelessWidget {
   const ArchiveMasthead(
-      {super.key, required this.title, required this.code, this.brand = false});
-  final String title, code;
+      {super.key, required this.title, this.code, this.brand = false});
+  final String title;
+  final String? code;
   final bool brand;
   @override
   Widget build(BuildContext context) {
@@ -83,60 +84,32 @@ class ArchiveMasthead extends StatelessWidget {
                   children: [
                     Text(title,
                         style: TextStyle(
-                            fontSize: 22,
+                            fontSize: 23,
                             height: 1.18,
-                            fontWeight: FontWeight.w500,
+                            fontWeight: FontWeight.w700,
                             color: ink)),
-                    const SizedBox(height: 3),
-                    Text(code.toUpperCase(),
-                        style: ArchiveDesign.codeStyle(context)),
+                    if (code?.isNotEmpty == true) ...[
+                      const SizedBox(height: 3),
+                      Text(code!, style: Theme.of(context).textTheme.bodySmall),
+                    ],
                   ]))),
     ]);
   }
 }
 
 class ArchiveSectionHeader extends StatelessWidget {
-  const ArchiveSectionHeader(
-      {super.key, required this.title, this.code, this.trailing});
+  const ArchiveSectionHeader({super.key, required this.title, this.trailing});
   final String title;
-  final String? code;
   final Widget? trailing;
   @override
   Widget build(BuildContext context) {
-    final ink = Theme.of(context).colorScheme.onSurface;
     return Row(children: [
       Expanded(
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (code?.isNotEmpty == true) ...[
-          Row(children: [
-            ConstrainedBox(
-                constraints: BoxConstraints(
-                    maxWidth: MediaQuery.sizeOf(context).width * .52),
-                child: Text(code!.toUpperCase(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: ArchiveDesign.codeStyle(context))),
-            const SizedBox(width: 9),
-            Expanded(
-                child:
-                    Container(height: .65, color: ink.withValues(alpha: .17))),
-            const SizedBox(width: 5),
-            ColoredBox(
-                color: ink.withValues(alpha: .82),
-                child: const SizedBox.square(dimension: 3)),
-          ]),
-          const SizedBox(height: 5),
-        ],
-        Text(title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-                fontSize: 17,
-                height: 1.35,
-                fontWeight: FontWeight.w500,
-                color: ink)),
-      ])),
+          child: Text(title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontSize: 17, height: 1.35, fontWeight: FontWeight.w600))),
       if (trailing != null) trailing!,
     ]);
   }

@@ -17,27 +17,6 @@ class MiniPlayerBar extends StatelessWidget {
 
   final AppController controller;
 
-  void _openFullPlayer(BuildContext context) {
-    Navigator.of(context).push(
-      PageRouteBuilder<void>(
-        pageBuilder: (_, __, ___) => FullPlayerPage(controller: controller),
-        transitionsBuilder: (_, animation, __, child) {
-          final curved = CurvedAnimation(
-            parent: animation,
-            curve: Curves.easeOutCubic,
-          );
-          return SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0, 1),
-              end: Offset.zero,
-            ).animate(curved),
-            child: child,
-          );
-        },
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -59,20 +38,19 @@ class MiniPlayerBar extends StatelessWidget {
                 '${formatPlaybackDuration(player.duration)}'
             : '';
         final subtitle = [
-          book.title,
+          if (player.errorMessage != null) '点击重试' else book.title,
           if (progressText.isNotEmpty) progressText,
         ].join(' · ');
 
         final ratio = player.duration.inMilliseconds > 0
-            ? (player.position.inMilliseconds /
-                    player.duration.inMilliseconds)
+            ? (player.position.inMilliseconds / player.duration.inMilliseconds)
                 .clamp(0.0, 1.0)
             : 0.0;
 
         return ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
           child: JellyTapSurface(
-            onTap: () => _openFullPlayer(context),
+            onTap: () => FullPlayerPage.open(context, controller),
             borderRadius: const BorderRadius.all(Radius.circular(20)),
             child: GlassSurface(
               borderRadius: const BorderRadius.all(Radius.circular(20)),
@@ -122,7 +100,11 @@ class MiniPlayerBar extends StatelessWidget {
                           HapticFeedback.lightImpact();
                           player.togglePlayPause();
                         },
-                        tooltip: isPlaying ? '暂停' : '播放',
+                        tooltip: player.errorMessage != null
+                            ? '重试播放'
+                            : isPlaying
+                                ? '暂停'
+                                : '播放',
                         icon: isBuffering
                             ? SizedBox(
                                 width: 20,
@@ -133,9 +115,11 @@ class MiniPlayerBar extends StatelessWidget {
                                 ),
                               )
                             : Icon(
-                                isPlaying
-                                    ? CupertinoIcons.pause_circle_fill
-                                    : CupertinoIcons.play_circle_fill,
+                                player.errorMessage != null
+                                    ? Icons.refresh_rounded
+                                    : isPlaying
+                                        ? CupertinoIcons.pause_circle_fill
+                                        : CupertinoIcons.play_circle_fill,
                                 size: 30,
                                 color: colorScheme.primary,
                               ),

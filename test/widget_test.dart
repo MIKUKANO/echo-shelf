@@ -13,6 +13,7 @@ import 'package:echo_shelf/core/theme/archive_wave_shelf.dart';
 import 'package:echo_shelf/core/theme/book_cover_card.dart';
 import 'package:echo_shelf/core/theme/glass_surface.dart';
 import 'package:echo_shelf/core/update/update_service.dart';
+import 'package:echo_shelf/features/book_detail/book_detail_page.dart';
 import 'package:echo_shelf/features/downloads/downloads_page.dart';
 import 'package:echo_shelf/features/history/history_page.dart';
 import 'package:echo_shelf/features/player/full_player_page.dart';
@@ -75,7 +76,115 @@ class _TestAudioEngine implements AudioEngine {
   }
 }
 
+class _DelayedBook implements AudioSourceProvider {
+  final first = Completer<AudioStreamSource>();
+  static const book = Audiobook(id: 'slow', sourceId: 'lrts', title: '海边的故事');
+  @override
+  SourceManifest get manifest => const SourceManifest(
+      id: 'lrts',
+      name: '听书',
+      version: '1',
+      lang: 'zh',
+      type: 'local',
+      description: '测试');
+  @override
+  Future<Audiobook> getDetail(String bookId) async => book;
+  @override
+  Future<List<AudioChapter>> getChapters(String bookId) async => List.generate(
+      80,
+      (i) => AudioChapter(
+          id: 'c$i',
+          bookId: bookId,
+          title: '海岸故事 ${i + 1}',
+          index: i,
+          durationMs: 100000));
+  @override
+  Future<AudioStreamSource> resolveStream(AudioChapter chapter) async =>
+      chapter.index == 0
+          ? first.future
+          : const AudioStreamSource(url: 'https://example.com/chapter.mp3');
+  @override
+  Future<List<Audiobook>> browseLatest({int page = 1}) async => [];
+  @override
+  Future<List<Audiobook>> search(String query, {int page = 1}) async => [];
+}
+
 void main() {
+  testWidgets(
+      'opens player while resolving, hides source IDs and locates current chapter in both orders',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final app =
+        AppController(audioEngine: _TestAudioEngine(), autoSyncOnInit: false);
+    addTearDown(app.dispose);
+    await app.init();
+    final provider = _DelayedBook();
+    app.registry.registerProvider(provider);
+    await tester.pumpWidget(MaterialApp(
+        home: BookDetailPage(book: _DelayedBook.book, controller: app)));
+    await tester.pumpAndSettle();
+    expect(find.text('LRTS'), findsNothing);
+    await tester.tap(find.text('海岸故事 1'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(FullPlayerPage), findsOneWidget);
+    expect(find.text('正在加载音频…'), findsOneWidget);
+    expect(find.text('lrts'), findsNothing);
+    expect(provider.first.isCompleted, isFalse);
+    provider.first.complete(
+        const AudioStreamSource(url: 'https://example.com/first.mp3'));
+    await tester.pumpAndSettle();
+    await app.player.jumpToChapter(56);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('目录'));
+    await tester.pumpAndSettle();
+    expect(find.text('海岸故事 57').hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('切换倒序'));
+    await tester.pumpAndSettle();
+    expect(find.text('海岸故事 57').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('海岸故事 56'));
+    await tester.pumpAndSettle();
+    expect(app.player.currentIndex, 55);
+    await tester.tap(find.byTooltip('收起'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BookDetailPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'first run selects private storage once and preserves installed settings',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    AppController build() => AppController(
+        enableSetup: true,
+        autoSyncOnInit: false,
+        audioEngine: _TestAudioEngine());
+    final controller = build();
+    addTearDown(controller.dispose);
+    await controller.init();
+    await tester.pumpWidget(EchoShelfApp(controller: controller));
+    await tester.pumpAndSettle();
+    expect(find.text('应用专用目录'), findsOneWidget);
+    expect(find.text('自选文件夹'), findsOneWidget);
+    await tester.tap(find.text('开始听书'));
+    await tester.pumpAndSettle();
+    expect(find.text('发现'), findsWidgets);
+    final next = build();
+    addTearDown(next.dispose);
+    await next.init();
+    expect(next.needsSetup, isFalse);
+    SharedPreferences.setMockInitialValues({'echo_theme_mode': 'dark'});
+    final upgraded = build();
+    addTearDown(upgraded.dispose);
+    await upgraded.init();
+    expect(upgraded.needsSetup, isFalse);
+    expect(upgraded.themeMode, ThemeMode.dark);
+  });
+
   testWidgets(
       'cache manager restores records and failed tasks on a narrow phone',
       (tester) async {
@@ -209,7 +318,7 @@ void main() {
     await tester.drag(sourcesScrollable.last, const Offset(0, -240));
     await tester.pumpAndSettle();
 
-    expect(find.text('LibriVox 公开有声书 (EN)'), findsOneWidget);
+    expect(find.text('LibriVox 公开有声书'), findsOneWidget);
 
     await tester.tap(find.text('安装'));
     await tester.pumpAndSettle();
@@ -286,7 +395,7 @@ void main() {
     await tester.tap(find.text('第一章'));
     await tester.pumpAndSettle();
     expect(find.byType(FullPlayerPage), findsOneWidget);
-    expect(find.text('1.0x'), findsOneWidget);
+    expect(find.text('1.0倍'), findsOneWidget);
     expect(find.text('定时'), findsOneWidget);
     expect(find.text('跳过'), findsOneWidget);
     expect(find.text('目录'), findsOneWidget);

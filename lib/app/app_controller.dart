@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/storage/audio_folders.dart';
 import '../core/download/download_manager.dart';
 import '../core/models/audiobook.dart';
 import '../core/models/book_playback_settings.dart';
@@ -33,11 +34,13 @@ import '../core/update/update_service.dart';
 class AppController extends ChangeNotifier {
   AppController({
     http.Client? httpClient,
+    this.folders = const AudioFolders(),
     AudioEngine? audioEngine,
     Future<Directory> Function()? cacheRootResolver,
     LocalFolderPickerService? folderPicker,
     AppUpdateService? updateService,
     this.autoSyncOnInit = true,
+    this.enableSetup,
     bool? autoCheckUpdatesOnInit,
   })  : _httpClient = httpClient ?? http.Client(),
         _audioEngine = audioEngine ?? JustAudioEngine(),
@@ -52,6 +55,9 @@ class AppController extends ChangeNotifier {
     downloads = DownloadManager(
       httpClient: _httpClient,
       cacheRootResolver: _resolveEffectiveCacheRoot,
+      folders: folders,
+      documentTree: () => documentTree,
+      onStorageFallback: _usePrivateStorage,
       providerLookup: providerFor,
       qualityLookup: (id) {
         final manifest = registry.installedManifestFor(id);
@@ -79,6 +85,7 @@ class AppController extends ChangeNotifier {
         await _prefs?.saveBookSettings(key, settings);
       },
       cachedFileLookup: downloads.cachedFilePath,
+      onCacheUnavailable: downloads.unavailable,
       onHistoryUpdated: _recordPlaybackHistory,
       onSaveSeekSteps: (rewindSec, forwardSec) async {
         await _prefs?.saveRewindSeconds(rewindSec);
@@ -93,6 +100,15 @@ class AppController extends ChangeNotifier {
   final Future<Directory> Function()? _overrideCacheRootResolver;
   final LocalFolderPickerService _folderPicker;
   final bool autoSyncOnInit;
+  final bool? enableSetup;
+  bool _needsSetup = false;
+  bool get needsSetup => _needsSetup;
+  Future<void> completeSetup() async {
+    await _prefs!.finishSetup();
+    _needsSetup = false;
+    notifyListeners();
+  }
+
   final bool _autoCheckUpdatesOnInit;
 
   final SourceRegistry registry = SourceRegistry();
@@ -115,12 +131,45 @@ class AppController extends ChangeNotifier {
   List<Audiobook> _bookshelf = [];
   List<String> _localFolders = [];
   List<PlaybackHistoryEntry> _history = [];
+  final AudioFolders folders;
   String? _customCacheDir;
+  String? storageNotice;
+  String? get documentTree =>
+      AudioFolders.document(_customCacheDir) ? _customCacheDir : null;
+  String get storageLabel => AudioFolders.label(_customCacheDir);
+
+  Future<void> _usePrivateStorage() async {
+    _customCacheDir = null;
+    storageNotice = '原目录不可用，已改用应用专用目录';
+    await _prefs?.saveCustomCacheDir(null);
+    notifyListeners();
+  }
+
+  Future<String?> chooseCacheLocation() => Platform.isAndroid
+      ? folders.pick()
+      : pickDirectoryPath(dialogTitle: '选择缓存文件夹');
+
+  Future<void> _checkLocation(String path) async {
+    if (AudioFolders.document(path)) {
+      await folders.check(path);
+      return;
+    }
+    if (!p.isAbsolute(path)) throw StateError('请选择可写目录');
+    final target = await Directory(path).create(recursive: true);
+    final probe = await target.createTemp('.tingyu-write-');
+    await probe.delete();
+  }
+
+  Future<int> organizeDownloads() async => downloads
+      .migrateCacheTo(await _resolveEffectiveCacheRoot(), tree: documentTree);
+
   UpdateCheckResult _updateState = const UpdateCheckResult();
   String? _ignoredUpdateTag;
   String _bookshelfViewMode = 'wave';
   int _gridColumns = 3;
 
+  bool get mediaServiceUnavailable =>
+      _audioEngine is JustAudioEngine && _audioEngine.serviceUnavailable;
   bool get initialized => _initialized;
   bool get isSyncingRepos => _isSyncingRepos;
   String? get syncError => _syncError;
@@ -157,7 +206,7 @@ class AppController extends ChangeNotifier {
 
   Future<Directory> _resolveEffectiveCacheRoot() async {
     final custom = _customCacheDir?.trim();
-    if (custom != null && custom.isNotEmpty) {
+    if (custom != null && custom.isNotEmpty && !AudioFolders.document(custom)) {
       return Directory(custom);
     }
     return _resolveDefaultCacheRoot();
@@ -177,22 +226,19 @@ class AppController extends ChangeNotifier {
     final trimmed = newDir?.trim();
     final targetPath = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
 
-    if (targetPath != null) {
-      if (!p.isAbsolute(targetPath)) throw StateError('请选择本机可写目录');
-      final target = await Directory(targetPath).create(recursive:true);
-      final probe = await target.createTemp('.tingyu-write-');
-      await probe.delete();
-    }
+    if (targetPath != null) await _checkLocation(targetPath);
     var moved = 0;
     if (migrateExisting) {
-      final destDir = targetPath != null
+      final tree = AudioFolders.document(targetPath) ? targetPath : null;
+      final dest = targetPath != null && tree == null
           ? Directory(targetPath)
           : await _resolveDefaultCacheRoot();
-      moved = await downloads.migrateCacheTo(destDir);
+      moved = await downloads.migrateCacheTo(dest, tree: tree);
     }
-
-    _customCacheDir = targetPath;
     await _prefs?.saveCustomCacheDir(targetPath);
+    storageNotice = null;
+    _customCacheDir = targetPath;
+    if (AudioFolders.document(targetPath)) downloads.reauthorized(targetPath!);
     notifyListeners();
     return moved;
   }
@@ -225,6 +271,9 @@ class AppController extends ChangeNotifier {
     final sharedPrefs = await SharedPreferences.getInstance();
     final prefs = AppPreferences(sharedPrefs);
     _prefs = prefs;
+    _needsSetup = (enableSetup ?? Platform.isAndroid) && prefs.needsSetup;
+    if (_needsSetup) await prefs.beginSetup();
+
     final credStore = PrefsCredentialStore(prefs);
     _credentialStore = credStore;
 
@@ -234,6 +283,14 @@ class AppController extends ChangeNotifier {
     _localFolders = prefs.loadLocalFolders();
     _history = prefs.loadPlaybackHistory();
     _customCacheDir = prefs.loadCustomCacheDir();
+    if (_customCacheDir != null) {
+      try {
+        await _checkLocation(_customCacheDir!)
+            .timeout(const Duration(seconds: 5));
+      } catch (_) {
+        await _usePrivateStorage();
+      }
+    }
     _ignoredUpdateTag = prefs.loadIgnoredUpdateTag();
     _bookshelfViewMode = prefs.loadBookshelfViewMode();
     _gridColumns = prefs.loadGridColumns();
@@ -617,7 +674,7 @@ class AppController extends ChangeNotifier {
     await _prefs?.savePlaybackHistory(const []);
   }
 
-  Future<void> playOffline(CachedChapterRecord selected) async {
+  Future<void> playOffline(CachedChapterRecord selected) {
     final key = selected.bookKey;
     final split = key.indexOf('::');
     if (split < 1) throw StateError('无法识别离线书籍');
@@ -632,7 +689,7 @@ class AppController extends ChangeNotifier {
       ..sort((a, b) => a.section.compareTo(b.section));
     final index = records.indexWhere((r) => r.chapterId == selected.chapterId);
     if (index < 0) throw StateError('本地音频文件已不存在');
-    await player.playBook(
+    return player.playBook(
         book,
         [
           for (final (i, record) in records.indexed)
@@ -652,28 +709,12 @@ class AppController extends ChangeNotifier {
     int? startIndex,
     bool resumeSavedProgress = true,
   }) async {
-    final key = PlayerController.bookKeyFor(book.sourceId, book.id);
-    final existingSettings = _prefs?.loadBookSettings(key);
-    if (existingSettings != null &&
-        existingSettings.skipIntroSec == 0 &&
-        existingSettings.skipOutroSec == 0 &&
-        (book.defaultSkipIntroSec > 0 || book.defaultSkipOutroSec > 0)) {
-      await _prefs?.saveBookSettings(
-        key,
-        existingSettings.copyWith(
-          skipIntroSec: book.defaultSkipIntroSec,
-          skipOutroSec: book.defaultSkipOutroSec,
-        ),
-      );
-    }
-
-    await _prefs?.saveLastPlayedBook(book);
-    await player.playBook(
-      book,
-      chapters,
-      startIndex: startIndex,
-      resumeSavedProgress: resumeSavedProgress,
-    );
+    // Selecting a chapter updates the player synchronously, even on a slow network.
+    await Future.wait([
+      player.playBook(book, chapters,
+          startIndex: startIndex, resumeSavedProgress: resumeSavedProgress),
+      if (_prefs != null) _prefs!.saveLastPlayedBook(book),
+    ]);
   }
 
   @override

@@ -70,22 +70,29 @@ class _BookshelfPageState extends State<BookshelfPage> {
 
     if (action == null || action.isEmpty) return;
 
-    int? addedCount;
-    if (action == '__PICK_SYSTEM__') {
-      addedCount = await widget.controller.pickAndImportLocalFolder();
-      if (addedCount == null) return;
-    } else {
-      addedCount = await widget.controller.importLocalFolderPath(action);
-    }
+    try {
+      int? addedCount;
+      if (action == '__PICK_SYSTEM__') {
+        addedCount = await widget.controller.pickAndImportLocalFolder();
+        if (addedCount == null) return;
+      } else {
+        addedCount = await widget.controller.importLocalFolderPath(action);
+      }
 
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          addedCount == 0 ? '未发现新书' : '已导入 $addedCount 本',
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            addedCount == 0 ? '未发现新书' : '已导入 $addedCount 本',
+          ),
         ),
-      ),
-    );
+      );
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(err is StateError ? err.message : '无法读取所选文件夹')));
+      }
+    }
   }
 
   void _cycleViewMode(String current) {
@@ -125,8 +132,17 @@ class _BookshelfPageState extends State<BookshelfPage> {
   }
 
   String _sourceTagFor(Audiobook book) {
-    if (book.sourceId == 'local-audio') return 'LOCAL';
-    return book.sourceId;
+    if (book.sourceId == 'local-audio') return '本地';
+    final source = widget.controller.registry
+        .installedManifestFor(book.sourceId)
+        ?.name
+        .trim();
+    if (source == null ||
+        source.isEmpty ||
+        source.toLowerCase() == book.sourceId.toLowerCase()) {
+      return '在线';
+    }
+    return source;
   }
 
   String? _progressLabelFor(Audiobook book) {
@@ -158,7 +174,6 @@ class _BookshelfPageState extends State<BookshelfPage> {
               surfaceTintColor: Colors.transparent,
               title: const ArchiveMasthead(
                 title: '我的书架',
-                code: 'TINGYU / BOOKSHELF',
               ),
               actions: [
                 GlassIconChip(
@@ -243,7 +258,6 @@ class _BookshelfPageState extends State<BookshelfPage> {
                 sliver: SliverToBoxAdapter(
                     child: ArchiveSectionHeader(
                   title: '全部藏书 (${books.length})',
-                  code: '01 / COLLECTION',
                   trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                     if (viewMode == 'grid')
                       GlassPillButton(
@@ -279,8 +293,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
                 const SliverPadding(
                     padding: EdgeInsets.fromLTRB(24, 28, 24, 0),
                     sliver: SliverToBoxAdapter(
-                        child: ArchiveSectionHeader(
-                            title: '全部书籍', code: '02 / INDEX'))),
+                        child: ArchiveSectionHeader(title: '全部书籍'))),
               ],
               if (viewMode == 'grid') ...[
                 _buildBookGridSliver(books, gridColumns),

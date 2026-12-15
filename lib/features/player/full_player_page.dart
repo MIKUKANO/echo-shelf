@@ -26,6 +26,32 @@ class FullPlayerPage extends StatefulWidget {
 
   final AppController controller;
 
+  static final _routes = Expando<Route<void>>();
+
+  static Future<void> open(
+      BuildContext context, AppController controller) async {
+    final nav = Navigator.of(context);
+    final existing = _routes[nav];
+    if (existing != null && existing.isActive) {
+      if (!existing.isCurrent) nav.popUntil((route) => route == existing);
+      return;
+    }
+    final route = PageRouteBuilder<void>(
+      settings: const RouteSettings(name: '/player'),
+      pageBuilder: (_, __, ___) => FullPlayerPage(controller: controller),
+      transitionsBuilder: (_, animation, __, child) => SlideTransition(
+          position: Tween(begin: const Offset(0, 1), end: Offset.zero)
+              .animate(animation.drive(CurveTween(curve: Curves.easeOutCubic))),
+          child: child),
+    );
+    _routes[nav] = route;
+    try {
+      await nav.push(route);
+    } finally {
+      if (_routes[nav] == route) _routes[nav] = null;
+    }
+  }
+
   @override
   State<FullPlayerPage> createState() => _FullPlayerPageState();
 }
@@ -50,7 +76,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '播放倍速 · ${player.speed.toStringAsFixed(2)}x',
+                    '播放倍速 · ${player.speed.toStringAsFixed(2)}倍',
                     style: AppTypography.sectionTitle(context),
                   ),
                   const SizedBox(height: 12),
@@ -59,7 +85,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                     max: 3.0,
                     divisions: 50,
                     value: player.speed.clamp(0.5, 3.0),
-                    label: '${player.speed.toStringAsFixed(2)}x',
+                    label: '${player.speed.toStringAsFixed(2)}倍',
                     onChanged: (v) => player.setSpeed(v),
                   ),
                   const SizedBox(height: 8),
@@ -69,7 +95,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                     children: presets.map((p) {
                       final selected = (player.speed - p).abs() < 0.04;
                       return GlassPillButton(
-                        label: '${p}x',
+                        label: '$p倍',
                         selected: selected,
                         onTap: () => player.setSpeed(p),
                       );
@@ -105,7 +131,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          '睡眠定时关闭',
+                          '定时停止播放',
                           style: AppTypography.sectionTitle(context),
                         ),
                       ),
@@ -187,7 +213,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                     max: 180,
                     divisions: 36,
                     value: player.skipIntroSec.toDouble().clamp(0, 180),
-                    label: '${player.skipIntroSec}s',
+                    label: '${player.skipIntroSec}秒',
                     onChanged: (v) =>
                         player.updateSkipSettings(introSec: v.round()),
                   ),
@@ -198,7 +224,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                     max: 180,
                     divisions: 36,
                     value: player.skipOutroSec.toDouble().clamp(0, 180),
-                    label: '${player.skipOutroSec}s',
+                    label: '${player.skipOutroSec}秒',
                     onChanged: (v) =>
                         player.updateSkipSettings(outroSec: v.round()),
                   ),
@@ -213,7 +239,8 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
 
   Future<void> _showChaptersSheet(PlayerController player) async {
     var descending = false;
-    final scrollController = ScrollController();
+    int? locatedIndex;
+    final rowHeight = MediaQuery.textScalerOf(context).scale(18) * 2.8 + 24;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -235,6 +262,30 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
               maxChildSize: 0.9,
               minChildSize: 0.4,
               builder: (_, controller) {
+                void locate({bool animate = false}) {
+                  if (!controller.hasClients) return;
+                  final position = controller.position;
+                  final i = descending
+                      ? chapters.length - 1 - player.currentIndex
+                      : player.currentIndex;
+                  final offset = ((i + .5) * rowHeight -
+                          position.viewportDimension / 2 +
+                          4)
+                      .clamp(0.0, position.maxScrollExtent)
+                      .toDouble();
+                  if (animate) {
+                    controller.animateTo(offset,
+                        duration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOutCubic);
+                  } else {
+                    controller.jumpTo(offset);
+                  }
+                }
+
+                if (locatedIndex != player.currentIndex) {
+                  locatedIndex = player.currentIndex;
+                  WidgetsBinding.instance.addPostFrameCallback((_) => locate());
+                }
                 return Column(
                   children: [
                     Padding(
@@ -248,28 +299,17 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                             ),
                           ),
                           TextButton.icon(
-                            onPressed: () {
-                              final targetPos = descending
-                                  ? (chapters.length - 1 - player.currentIndex)
-                                  : player.currentIndex;
-                              final offset =
-                                  (targetPos * 56.0).clamp(0.0, 999999.0);
-                              if (scrollController.hasClients) {
-                                scrollController.animateTo(
-                                  offset,
-                                  duration: const Duration(milliseconds: 260),
-                                  curve: Curves.easeOutCubic,
-                                );
-                              }
-                            },
+                            onPressed: () => locate(animate: true),
                             icon:
                                 const Icon(Icons.my_location_rounded, size: 16),
                             label: const Text('定位当前'),
                           ),
                           IconButton(
                             tooltip: descending ? '切换正序' : '切换倒序',
-                            onPressed: () =>
-                                setModalState(() => descending = !descending),
+                            onPressed: () => setModalState(() {
+                              descending = !descending;
+                              locatedIndex = null;
+                            }),
                             icon: Icon(
                               descending
                                   ? Icons.arrow_upward_rounded
@@ -281,11 +321,11 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                     ),
                     const Divider(height: 1),
                     Expanded(
-                      child: ListView.separated(
-                        controller: scrollController,
+                      child: ListView.builder(
+                        controller: controller,
+                        itemExtent: rowHeight,
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                         itemCount: chapters.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
                         itemBuilder: (context, displayIdx) {
                           final rawIndex = descending
                               ? chapters.length - 1 - displayIdx
@@ -297,6 +337,11 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                   .isCached(bookKey, ch.id);
 
                           return ListTile(
+                            selected: active,
+                            selectedTileColor:
+                                colorScheme.primary.withValues(alpha: 0.09),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14)),
                             leading: Text(
                               '${rawIndex + 1}',
                               style: TextStyle(
@@ -335,7 +380,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                             ),
                             onTap: () {
                               Navigator.of(context).pop();
-                              player.jumpToChapter(rawIndex);
+                              if (!active) player.jumpToChapter(rawIndex);
                             },
                           );
                         },
@@ -349,7 +394,6 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
         );
       },
     );
-    scrollController.dispose();
   }
 
   Future<void> _showPlaybackOptionsSheet(PlayerController player) async {
@@ -382,8 +426,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const ArchiveMasthead(
-                        title: '播放选项', code: 'TINGYU / PLAYBACK'),
+                    const ArchiveMasthead(title: '播放选项'),
                     const SizedBox(height: 14),
                     if (!player.offlineOnly &&
                         manifest != null &&
@@ -468,7 +511,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                       runSpacing: 8,
                       children: stepPresets.map((sec) {
                         return GlassPillButton(
-                          label: '-${sec}s',
+                          label: '-$sec秒',
                           selected: player.rewindSeconds == sec,
                           onTap: () => player.setSeekSteps(rewindSec: sec),
                         );
@@ -485,7 +528,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                       runSpacing: 8,
                       children: stepPresets.map((sec) {
                         return GlassPillButton(
-                          label: '+${sec}s',
+                          label: '+$sec秒',
                           selected: player.forwardSeconds == sec,
                           onTap: () => player.setSeekSteps(forwardSec: sec),
                         );
@@ -651,7 +694,14 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
         final remaining = player.duration > displayPosition
             ? player.duration - displayPosition
             : Duration.zero;
-        final sourceTag = player.isPlayingFromCache ? 'CACHE · 离线' : 'STREAM';
+        final sourceTag = player.isPlayingFromCache
+            ? '离线播放'
+            : book.sourceId == 'local-audio'
+                ? '本地音频'
+                : '在线听书';
+        final canSeek = player.duration > Duration.zero &&
+            !player.isBuffering &&
+            player.errorMessage == null;
 
         return Scaffold(
           body: Stack(
@@ -662,13 +712,17 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     final coverHeight =
-                        (constraints.maxHeight * 0.29).clamp(96.0, 244.0);
+                        (constraints.maxHeight * 0.32).clamp(96.0, 272.0);
                     final coverWidth = coverHeight * 0.78;
                     final minBodyHeight = (constraints.maxHeight - 24)
                         .clamp(0.0, double.infinity);
 
                     return SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                      padding: EdgeInsets.fromLTRB(
+                          constraints.maxWidth < 360 ? 10 : 20,
+                          8,
+                          constraints.maxWidth < 360 ? 10 : 20,
+                          16),
                       child: ConstrainedBox(
                         constraints: BoxConstraints(minHeight: minBodyHeight),
                         child: Column(
@@ -682,24 +736,25 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                   onTap: () => Navigator.of(context).pop(),
                                 ),
                                 Expanded(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        '$sourceTag · CH ${player.currentIndex + 1}/${player.chapters.length}',
-                                        style: ArchiveDesign.codeStyle(
-                                          context,
-                                          color: colorScheme.primary,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        book.sourceId,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: AppTypography.caption(context),
-                                      ),
-                                    ],
+                                  child: TextButton(
+                                    onPressed: () => _showChaptersSheet(player),
+                                    child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                              player.isBuffering
+                                                  ? '正在加载音频…'
+                                                  : sourceTag,
+                                              style: AppTypography.caption(
+                                                  context)),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                              '第${chapter.index + 1}章 · 共${player.chapters.length}${player.offlineOnly ? '章已缓存' : '章'}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                  fontWeight: FontWeight.w600)),
+                                        ]),
                                   ),
                                 ),
                                 GlassIconChip(
@@ -745,7 +800,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                                             .start,
                                                     children: [
                                                       Text(
-                                                        'ARCHIVE NOTE · 点击切回封面',
+                                                        '内容简介 · 轻触返回封面',
                                                         style: ArchiveDesign
                                                             .codeStyle(context),
                                                       ),
@@ -798,7 +853,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                                   book: book,
                                                   borderRadius:
                                                       const BorderRadius.all(
-                                                    Radius.circular(10),
+                                                    Radius.circular(14),
                                                   ),
                                                 ),
                                               ),
@@ -825,10 +880,13 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                     textAlign: TextAlign.center,
                                     style: AppTypography.mutedBody(context),
                                   ),
+                                  if (widget.controller.mediaServiceUnavailable)
+                                    const Text('系统媒体服务未连接，请重新打开听屿',
+                                        textAlign: TextAlign.center),
                                   if (player.errorMessage != null) ...[
                                     const SizedBox(height: 8),
                                     Text(
-                                      player.errorMessage!,
+                                      '${player.errorMessage!} · 轻触下方重试',
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       textAlign: TextAlign.center,
@@ -872,11 +930,11 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                   min: 0,
                                   max: totalSeconds,
                                   value: currentSeconds,
-                                  onChanged: player.duration > Duration.zero
+                                  onChanged: canSeek
                                       ? (value) =>
                                           setState(() => _dragSeconds = value)
                                       : null,
-                                  onChangeEnd: player.duration > Duration.zero
+                                  onChangeEnd: canSeek
                                       ? (value) {
                                           HapticFeedback.selectionClick();
                                           setState(() => _dragSeconds = null);
@@ -921,7 +979,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                       ),
                                     ),
                                     _SeekStepButton(
-                                      label: '-${player.rewindSeconds}s',
+                                      label: '-${player.rewindSeconds}秒',
                                       icon: Icons.replay_rounded,
                                       onTap: () {
                                         HapticFeedback.lightImpact();
@@ -949,20 +1007,30 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                                 height: 24,
                                                 child:
                                                     CircularProgressIndicator(
+                                                  semanticsLabel: '正在加载音频',
                                                   strokeWidth: 2.5,
                                                   color: colorScheme.onPrimary,
                                                 ),
                                               )
                                             : Icon(
-                                                player.isPlaying
-                                                    ? Icons.pause_rounded
-                                                    : Icons.play_arrow_rounded,
+                                                player.errorMessage != null
+                                                    ? Icons.refresh_rounded
+                                                    : player.isPlaying
+                                                        ? Icons.pause_rounded
+                                                        : Icons
+                                                            .play_arrow_rounded,
+                                                semanticLabel:
+                                                    player.errorMessage != null
+                                                        ? '重试播放'
+                                                        : player.isPlaying
+                                                            ? '暂停'
+                                                            : '播放',
                                                 size: 34,
                                               ),
                                       ),
                                     ),
                                     _SeekStepButton(
-                                      label: '+${player.forwardSeconds}s',
+                                      label: '+${player.forwardSeconds}秒',
                                       icon: Icons.forward_rounded,
                                       onTap: () {
                                         HapticFeedback.lightImpact();
@@ -999,8 +1067,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                     children: [
                                       _ToolAction(
                                         icon: CupertinoIcons.speedometer,
-                                        label:
-                                            '${player.speed.toStringAsFixed(1)}x',
+                                        label: '${player.speed}倍',
                                         active:
                                             (player.speed - 1.0).abs() > 0.04,
                                         onTap: () => _showSpeedSheet(player),
@@ -1071,19 +1138,21 @@ class _SeekStepButton extends StatelessWidget {
       borderRadius: const BorderRadius.all(Radius.circular(18)),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 24),
             const SizedBox(height: 1),
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+            SizedBox(
+                width: 42,
+                child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w600),
+                    ))),
           ],
         ),
       ),

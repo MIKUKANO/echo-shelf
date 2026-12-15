@@ -180,7 +180,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                     shrinkWrap: true,
                     padding: const EdgeInsets.fromLTRB(24, 0, 24, 22),
                     children: [
-                  const ArchiveSectionHeader(title: '音源', code: '01 / SOURCE'),
+                  const ArchiveSectionHeader(title: '音源'),
                   for (final source in sources)
                     ListTile(
                         contentPadding: EdgeInsets.zero,
@@ -200,7 +200,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           _load();
                         }),
                   const SizedBox(height: 14),
-                  const ArchiveSectionHeader(title: '显示方式', code: '02 / VIEW'),
+                  const ArchiveSectionHeader(title: '显示方式'),
                   const SizedBox(height: 10),
                   GlassSegmentedControl<bool>(
                       segments: const [
@@ -337,8 +337,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                                       size: 19))))
                       : ArchiveMasthead(
                           title: '听屿',
-                          code:
-                              compact ? source!.name : 'TINGYU / AUDIO ARCHIVE',
+                          code: compact ? source!.name : null,
                           brand: true),
                   actions: [
                     if (compact) filter,
@@ -359,7 +358,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
                             title: _query.isNotEmpty
                                 ? '搜索结果'
                                 : source?.name ?? '发现',
-                            code: '01 / CATALOG',
                             trailing: source == null ? null : filter))),
               if (ranked)
                 SliverPadding(
@@ -373,8 +371,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 const SliverPadding(
                     padding: EdgeInsets.fromLTRB(24, 28, 24, 0),
                     sliver: SliverToBoxAdapter(
-                        child: ArchiveSectionHeader(
-                            title: '全部书籍', code: '02 / INDEX'))),
+                        child: ArchiveSectionHeader(title: '全部书籍'))),
               if (hasBooks)
                 SliverPadding(
                     padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),

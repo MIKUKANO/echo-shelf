@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import '../core/theme/app_palette.dart';
 import 'app_controller.dart';
 import 'home_shell.dart';
+import '../features/settings/listening_setup.dart';
 
 /// Root EchoShelf Flutter application widget.
 class EchoShelfApp extends StatefulWidget {
-  const EchoShelfApp({super.key, this.controller});
+  const EchoShelfApp({super.key, this.controller, this.ownsController = false});
+  final bool ownsController;
 
   final AppController? controller;
 
@@ -26,7 +28,7 @@ class _EchoShelfAppState extends State<EchoShelfApp> {
 
   @override
   void dispose() {
-    if (widget.controller == null) {
+    if (widget.controller == null || widget.ownsController) {
       _controller.dispose();
     }
     super.dispose();
@@ -43,7 +45,11 @@ class _EchoShelfAppState extends State<EchoShelfApp> {
           theme: AppPalette.lightTheme(seedValue: _controller.accentSeed),
           darkTheme: AppPalette.darkTheme(seedValue: _controller.accentSeed),
           themeMode: _controller.themeMode,
-          home: HomeShell(controller: _controller),
+          home: !_controller.initialized
+              ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+              : _controller.needsSetup
+                  ? ListeningSetup(controller: _controller, firstRun: true)
+                  : HomeShell(controller: _controller),
         );
       },
     );

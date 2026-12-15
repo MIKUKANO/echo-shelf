@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:echo_shelf/core/storage/audio_folders.dart';
 import 'dart:io';
 
 import 'package:echo_shelf/core/download/download_manager.dart';
@@ -10,9 +11,35 @@ import 'package:echo_shelf/core/models/source_manifest.dart';
 import 'package:echo_shelf/core/player/audio_engine.dart';
 import 'package:echo_shelf/core/player/player_controller.dart';
 import 'package:echo_shelf/core/source/audio_source_provider.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
+class _Documents extends AudioFolders {
+  bool denied = false;
+  final data = <String, List<int>>{};
+  @override
+  Future<String> store(
+      String tree, String source, String folder, String name, int size) async {
+    if (denied) throw PlatformException(code: 'access');
+    final uri = '$tree/document/7';
+    final bytes = await File(source).readAsBytes();
+    expect(bytes.length, size);
+    data[uri] = bytes;
+    return uri;
+  }
+
+  @override
+  Future<void> restore(String source, String target, int size) async {
+    await File(target).writeAsBytes(data[source]!);
+  }
+
+  @override
+  Future<void> remove(String source) async {
+    if (data.remove(source) == null) await super.remove(source);
+  }
+}
 
 class _StubRemoteProvider implements AudioSourceProvider {
   int resolveCalls = 0;
@@ -523,6 +550,8 @@ void main() {
     stream.add([4, 5, 6]);
     await finished.future.timeout(const Duration(seconds: 3));
     await stream.close();
+    await m.whenIdle.timeout(const Duration(seconds: 3));
+    expect(root.listSync(recursive: true).whereType<File>(), isEmpty);
     expect(m.activeTasks, isEmpty);
     expect(m.allRecords, isEmpty);
     expect(provider.resolveCalls, 1);
@@ -573,5 +602,73 @@ void main() {
     expect(DownloadManager.safeName('../书名:上下册'), '_书名_上下册');
     await m.clearAllCache();
     expect(existing.readAsStringSync(), 'untouched');
+  });
+
+  test('lost folder permission keeps the completed chapter in private storage',
+      () async {
+    final root = await Directory.systemTemp.createTemp('tingyu-revoked-');
+    addTearDown(() => root.delete(recursive: true));
+    final docs = _Documents()..denied = true;
+    String? tree = 'content://storage/tree/books';
+    final provider = _StubRemoteProvider();
+    final manager = DownloadManager(
+        cacheRootResolver: () async => root,
+        providerLookup: (_) => provider,
+        folders: docs,
+        documentTree: () => tree,
+        onStorageFallback: () async {
+          tree = null;
+        },
+        loadRecords: () => [],
+        saveRecords: (_) async {},
+        httpClient:
+            MockClient((_) async => http.Response('ID3...sample', 200)));
+    addTearDown(manager.dispose);
+    await manager.init();
+    await manager.enqueueChapter(book, ch1);
+    await manager.whenIdle.timeout(const Duration(seconds: 3));
+    expect(tree, isNull);
+    expect(provider.resolveCalls, 1);
+    expect(File(manager.allRecords.single.localPath).readAsStringSync(),
+        'ID3...sample');
+  });
+
+  test('document folder cache survives restart and returns to private storage',
+      () async {
+    final root = await Directory.systemTemp.createTemp('tingyu-saf-');
+    addTearDown(() => root.delete(recursive: true));
+    final docs = _Documents();
+    final provider = _StubRemoteProvider();
+    var saved = <CachedChapterRecord>[];
+    DownloadManager create() => DownloadManager(
+        cacheRootResolver: () async => root,
+        providerLookup: (_) => provider,
+        folders: docs,
+        documentTree: () => 'content://storage/tree/primary%3A听书',
+        loadRecords: () => saved,
+        saveRecords: (r) async => saved =
+            r.map((e) => CachedChapterRecord.fromJson(e.toJson())).toList(),
+        httpClient:
+            MockClient((_) async => http.Response('ID3...sample', 200)));
+    final m = create();
+    await m.init();
+    await m.enqueueChapter(book, ch1);
+    await _waitForDownloads(m);
+    m.dispose();
+    final n = create();
+    addTearDown(n.dispose);
+    await n.init();
+    expect(saved.single.extension, '.mp3');
+    expect(
+        n.cachedFilePath(saved.single.bookKey, ch1.id), docs.data.keys.single);
+    final path = docs.data.keys.single;
+    n.unavailable(path);
+    expect(n.isCached(saved.single.bookKey, ch1.id), isFalse);
+    n.reauthorized('content://storage/tree/primary%3A听书');
+    expect(n.isCached(saved.single.bookKey, ch1.id), isTrue);
+    expect(await n.migrateCacheTo(root), 1);
+    expect(docs.data, isEmpty);
+    expect(File(saved.single.localPath).readAsStringSync(), 'ID3...sample');
+    expect(saved.single.localPath, endsWith('第一章.mp3'));
   });
 }

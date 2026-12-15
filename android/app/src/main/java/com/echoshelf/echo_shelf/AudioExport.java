@@ -10,7 +10,7 @@ import android.webkit.MimeTypeMap;
 import androidx.annotation.RequiresApi;
 import io.flutter.plugin.common.MethodChannel;
 import java.io.File;
-import java.io.FileInputStream;
+import java.io.InputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.Locale;
@@ -25,7 +25,7 @@ final class AudioExport {
             ContentResolver resolver = activity.getContentResolver();
             Uri item = null;
             try {
-                if (!valid(folder) || !valid(name) || !new File(path).isFile()) {
+                if (!valid(folder) || !valid(name) || (!path.startsWith("content://") && !new File(path).isFile())) {
                     throw new IOException();
                 }
                 String relative = Environment.DIRECTORY_DOWNLOADS + "/听屿/" + folder;
@@ -39,7 +39,7 @@ final class AudioExport {
                 values.put(MediaStore.MediaColumns.IS_PENDING, 1);
                 item = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
                 if (item == null) throw new IOException();
-                try (FileInputStream in = new FileInputStream(path);
+                try (InputStream in = AudioFolders.open(resolver, path);
                      OutputStream out = resolver.openOutputStream(item, "w")) {
                     if (out == null) throw new IOException();
                     byte[] buffer = new byte[65536];

@@ -50,7 +50,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
     try {
       final provider = widget.controller.providerFor(_book.sourceId);
       if (provider == null) {
-        throw StateError('未找到对应音源适配器 (${_book.sourceId})');
+        throw StateError('请先在「音源」中安装这本书的音源');
       }
       final detail = await provider.getDetail(_book.id);
       final chapters = await provider.getChapters(_book.id);
@@ -63,24 +63,35 @@ class _BookDetailPageState extends State<BookDetailPage> {
     } catch (err) {
       if (!mounted) return;
       setState(() {
-        _error = err.toString();
+        _error = err is StateError ? err.message : '请检查网络或音源登录状态';
         _loading = false;
       });
     }
   }
 
   Future<void> _startPlayback({int? startIndex}) async {
-    await widget.controller.playBook(
-      _book,
-      _chapters,
-      startIndex: startIndex,
-    );
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => FullPlayerPage(controller: widget.controller),
-      ),
-    );
+    final controller = widget.controller;
+    final player = controller.player;
+    if (_chapters.isEmpty || ModalRoute.of(context)?.isCurrent == false) return;
+    final sameChapter = player.currentBook?.id == _book.id &&
+        player.currentBook?.sourceId == _book.sourceId &&
+        !player.offlineOnly &&
+        (startIndex == null ||
+            player.currentChapter?.id == _chapters[startIndex].id);
+    final playback = sameChapter
+        ? (player.isPlaying || player.isBuffering
+            ? Future<void>.value()
+            : player.togglePlayPause())
+        : controller.playBook(_book, _chapters, startIndex: startIndex);
+    FullPlayerPage.open(context, controller);
+    try {
+      await playback;
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('无法保存播放记录，请检查可用空间')));
+      }
+    }
   }
 
   void _manageDownloads() {
@@ -204,14 +215,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      _book.sourceId.toUpperCase(),
-                                      style: ArchiveDesign.codeStyle(
-                                        context,
-                                        color: colorScheme.primary,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 3),
+                                    if (isLocalSource) const Text('本地音频'),
                                     Text(
                                       _book.title,
                                       style:
@@ -446,23 +450,34 @@ class _BookDetailPageState extends State<BookDetailPage> {
                         }
 
                         return ListTile(
+                          selected: isSelected,
+                          selectedTileColor:
+                              colorScheme.primary.withValues(alpha: 0.08),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12)),
                           contentPadding:
-                              const EdgeInsets.symmetric(horizontal: 6),
+                              const EdgeInsets.only(left: 10, right: 4),
                           leading: CircleAvatar(
                             radius: 16,
                             backgroundColor: isSelected
                                 ? colorScheme.primary
                                 : colorScheme.primary.withValues(alpha: 0.1),
-                            child: Text(
-                              '${rawIndex + 1}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: isSelected
-                                    ? colorScheme.onPrimary
-                                    : colorScheme.primary,
-                              ),
-                            ),
+                            child: isSelected
+                                ? Icon(
+                                    widget.controller.player.isPlaying
+                                        ? Icons.graphic_eq_rounded
+                                        : Icons.headphones_rounded,
+                                    size: 18,
+                                    color: colorScheme.onPrimary)
+                                : FittedBox(
+                                    child: Text(
+                                    '${rawIndex + 1}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: colorScheme.primary,
+                                    ),
+                                  )),
                           ),
                           title: Text(
                             chapter.title,
@@ -475,17 +490,18 @@ class _BookDetailPageState extends State<BookDetailPage> {
                               color: isSelected ? colorScheme.primary : null,
                             ),
                           ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (durationLabel.isNotEmpty)
-                                Text(
-                                  durationLabel,
-                                  style: AppTypography.caption(context),
-                                ),
-                              if (downloadIcon != null) downloadIcon,
-                            ],
-                          ),
+                          subtitle: durationLabel.isEmpty && !isSelected
+                              ? null
+                              : Text(
+                                  [
+                                    if (isSelected)
+                                      widget.controller.player.isPlaying
+                                          ? '正在播放'
+                                          : '当前章节',
+                                    if (durationLabel.isNotEmpty) durationLabel
+                                  ].join(' · '),
+                                  style: AppTypography.caption(context)),
+                          trailing: downloadIcon,
                           onTap: () => _startPlayback(startIndex: rawIndex),
                         );
                       },

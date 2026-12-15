@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import '../storage/audio_folders.dart';
 
 import 'package:flutter/foundation.dart';
 
@@ -31,6 +32,7 @@ class PlayerController extends ChangeNotifier {
       BookPlaybackSettings settings,
     ) saveBookSettings,
     String? Function(String bookKey, String chapterId)? cachedFileLookup,
+    this.onCacheUnavailable,
     Future<void> Function(
       Audiobook book,
       AudioChapter chapter,
@@ -103,6 +105,10 @@ class PlayerController extends ChangeNotifier {
   DateTime? _lastProgressPersistAt;
   bool _handlingCompletion = false;
   bool _disposed = false;
+  int _loadToken = 0;
+  bool _resolving = false;
+  bool _loadingEngine = false;
+  final void Function(String)? onCacheUnavailable;
 
   Audiobook? get currentBook => _currentBook;
   List<AudioChapter> get chapters => List.unmodifiable(_chapters);
@@ -148,7 +154,15 @@ class PlayerController extends ChangeNotifier {
     }
 
     final key = bookKeyFor(book.sourceId, book.id);
-    final settings = _loadBookSettings(key);
+    var settings = _loadBookSettings(key);
+    final applyDefaults = settings.skipIntroSec == 0 &&
+        settings.skipOutroSec == 0 &&
+        (book.defaultSkipIntroSec > 0 || book.defaultSkipOutroSec > 0);
+    if (applyDefaults) {
+      settings = settings.copyWith(
+          skipIntroSec: book.defaultSkipIntroSec,
+          skipOutroSec: book.defaultSkipOutroSec);
+    }
     final savedProgress = _loadProgress(key);
 
     var targetIndex = startIndex ?? 0;
@@ -179,7 +193,10 @@ class PlayerController extends ChangeNotifier {
     _loopMode = settings.loopMode;
     _errorMessage = null;
 
-    await _loadCurrentChapter(initialPosition: initialPosition);
+    await Future.wait([
+      _loadCurrentChapter(initialPosition: initialPosition),
+      if (applyDefaults) _saveBookSettings(key, settings),
+    ]);
   }
 
   Future<void> _loadCurrentChapter({
@@ -190,22 +207,33 @@ class PlayerController extends ChangeNotifier {
     if (book == null || chapter == null) return;
 
     final bookKey = bookKeyFor(book.sourceId, book.id);
+    final token = ++_loadToken;
+    final priorLoad = _loadingEngine;
+    _resolving = true;
+    _loadingEngine = false;
+    final wasPlaying = _isPlaying;
+    _isPlaying = false;
     final cachedPath = offlineOnly
         ? _offlineFiles![chapter.id]
         : _cachedFileLookup?.call(bookKey, chapter.id);
     final hasValidCache = cachedPath != null &&
         cachedPath.isNotEmpty &&
-        File(cachedPath).existsSync();
+        (AudioFolders.document(cachedPath) || File(cachedPath).existsSync());
 
     if (offlineOnly && !hasValidCache) {
+      _resolving = false;
       _errorMessage = '本地音频文件已不存在';
+      unawaited(_engine.stop());
       _isBuffering = false;
       notifyListeners();
       return;
     }
     final provider = hasValidCache ? null : _providerLookup(book.sourceId);
     if (!hasValidCache && provider == null) {
-      _errorMessage = '未找到对应音源适配器 (${book.sourceId})';
+      _resolving = false;
+      _isBuffering = false;
+      _errorMessage = '请先安装对应音源';
+      unawaited(_engine.stop());
       notifyListeners();
       return;
     }
@@ -221,37 +249,62 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
 
     try {
+      if (priorLoad) {
+        await _engine.stop();
+      } else if (wasPlaying) {
+        await _engine.pause();
+      }
+      if (token != _loadToken || _disposed) return;
       final streamSource = hasValidCache
           ? AudioStreamSource(url: cachedPath, isLocalFile: true)
           : await provider!.resolveStream(chapter);
+      if (token != _loadToken || _disposed) return;
       if (streamSource.url.trim().isEmpty) {
         throw StateError('音频流地址为空');
       }
 
+      _resolving = false;
+      _loadingEngine = true;
       await _engine.loadAndPlay(
         streamSource,
         meta: AudioTrackMeta(
-          id: chapter.id,
+          id: '$bookKey::${chapter.id}',
           album: book.title,
           title: chapter.title,
-          artist: book.author,
+          artist: book.narrator.isNotEmpty ? book.narrator : book.author,
+          hasPrevious: hasPrevious,
+          hasNext: hasNext,
           artUri: book.coverUrl,
           duration: _duration,
         ),
         initialPosition: initialPosition,
         speed: _speed,
       );
+      if (token != _loadToken || _disposed) return;
+      _loadingEngine = false;
       await _persistCurrentProgress(force: true);
     } catch (err) {
+      if (token != _loadToken || _disposed) return;
+      _resolving = false;
+      _loadingEngine = false;
       _isBuffering = false;
       _isPlaying = false;
-      _errorMessage = err.toString();
+      if (hasValidCache && AudioFolders.document(cachedPath)) {
+        onCacheUnavailable?.call(cachedPath);
+        _errorMessage = '无法读取缓存，请重新授权文件夹或重新下载';
+      } else {
+        _errorMessage = err is StateError ? err.message : '加载失败，请检查网络或音源登录状态';
+      }
       notifyListeners();
     }
   }
 
   Future<void> togglePlayPause() async {
-    if (!hasActiveBook) return;
+    if (!hasActiveBook || _resolving || _loadingEngine) return;
+    if (_errorMessage != null) {
+      await _loadCurrentChapter(initialPosition: _position);
+      return;
+    }
     if (_isPlaying) {
       await _engine.pause();
       await _persistCurrentProgress(force: true);
@@ -261,7 +314,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> seekTo(Duration target) async {
-    if (!hasActiveBook) return;
+    if (!hasActiveBook || _resolving || _loadingEngine) return;
     var clamped = target;
     if (clamped < Duration.zero) {
       clamped = Duration.zero;
@@ -279,31 +332,19 @@ class PlayerController extends ChangeNotifier {
     await seekTo(_position + delta);
   }
 
-  Future<void> skipToNext() async {
-    if (!hasNext) return;
-    await _persistCurrentProgress(force: true);
-    _currentIndex += 1;
-    await _loadCurrentChapter(
-      initialPosition: Duration(seconds: _skipIntroSec),
-    );
-  }
-
-  Future<void> skipToPrevious() async {
-    if (!hasPrevious) return;
-    await _persistCurrentProgress(force: true);
-    _currentIndex -= 1;
-    await _loadCurrentChapter(
-      initialPosition: Duration(seconds: _skipIntroSec),
-    );
-  }
+  Future<void> skipToNext() => jumpToChapter(_currentIndex + 1);
+  Future<void> skipToPrevious() => jumpToChapter(_currentIndex - 1);
 
   Future<void> jumpToChapter(int index) async {
     if (index < 0 || index >= _chapters.length) return;
-    await _persistCurrentProgress(force: true);
+    final token = ++_loadToken;
+    if (!_resolving && !_loadingEngine) {
+      await _persistCurrentProgress(force: true);
+    }
+    if (_disposed || token != _loadToken) return;
     _currentIndex = index;
     await _loadCurrentChapter(
-      initialPosition: Duration(seconds: _skipIntroSec),
-    );
+        initialPosition: Duration(seconds: _skipIntroSec));
   }
 
   /// Reloads the current chapter stream (e.g., after switching quality) while preserving position.
@@ -348,6 +389,11 @@ class PlayerController extends ChangeNotifier {
       _forwardSeconds = forwardSec.clamp(5, 120);
     }
     notifyListeners();
+    final engine = _engine;
+    if (engine is SystemSeekSteps) {
+      (engine as SystemSeekSteps)
+          .configureSeekSteps(_rewindSeconds, _forwardSeconds);
+    }
     await _onSaveSeekSteps?.call(_rewindSeconds, _forwardSeconds);
   }
 
@@ -359,13 +405,14 @@ class PlayerController extends ChangeNotifier {
     }
     _sleepMode = SleepTimerMode.duration;
     _sleepRemaining = duration;
+    final deadline = DateTime.now().add(duration);
     _sleepTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       final remaining = _sleepRemaining;
       if (remaining == null) {
         timer.cancel();
         return;
       }
-      final next = remaining - const Duration(seconds: 1);
+      final next = deadline.difference(DateTime.now());
       if (next <= Duration.zero) {
         cancelSleepTimer(notify: false);
         _engine.pause();
@@ -425,6 +472,8 @@ class PlayerController extends ChangeNotifier {
 
     _lastProgressPersistAt = now;
     final key = bookKeyFor(book.sourceId, book.id);
+    final index = _currentIndex;
+    final millis = _position.inMilliseconds;
     await _saveProgress(
       key,
       PlaybackProgress(
@@ -438,14 +487,14 @@ class PlayerController extends ChangeNotifier {
     await _onHistoryUpdated?.call(
       book,
       chapter,
-      _currentIndex,
-      _position.inMilliseconds,
+      index,
+      millis,
     );
   }
 
   void _handleEngineSnapshot(AudioEngineSnapshot snapshot) {
-    if (_disposed) return;
-
+    if (_disposed || _resolving || !hasActiveBook) return;
+    final paused = _isPlaying && !snapshot.playing;
     _isPlaying = snapshot.playing;
     _isBuffering = snapshot.buffering;
     _position = snapshot.position;
@@ -457,13 +506,22 @@ class PlayerController extends ChangeNotifier {
       _errorMessage = snapshot.errorMessage;
     }
 
-    _persistCurrentProgress();
+    if (!_loadingEngine) unawaited(_persistCurrentProgress(force: paused));
 
-    final hitOutroSkip = _skipOutroSec > 0 &&
+    if (_handlingCompletion &&
+        !snapshot.completed &&
+        snapshot.playing &&
+        _position < _duration - Duration(seconds: _skipOutroSec)) {
+      _handlingCompletion = false;
+    }
+    final hitOutroSkip = _isPlaying &&
+        _skipOutroSec > 0 &&
         _duration > Duration(seconds: _skipOutroSec + 5) &&
         _position >= _duration - Duration(seconds: _skipOutroSec);
 
-    if ((snapshot.completed || hitOutroSkip) && !_handlingCompletion) {
+    if (!_loadingEngine &&
+        (snapshot.completed || hitOutroSkip) &&
+        !_handlingCompletion) {
       _handlingCompletion = true;
       unawaited(_onChapterEnded());
       return;

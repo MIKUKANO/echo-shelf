@@ -92,7 +92,6 @@ class _SourcesPageState extends State<SourcesPage> {
                 surfaceTintColor: Colors.transparent,
                 title: const ArchiveMasthead(
                   title: '音源管理',
-                  code: 'TINGYU / SOURCES',
                 ),
                 actions: [
                   if (syncing)
@@ -139,7 +138,6 @@ class _SourcesPageState extends State<SourcesPage> {
                     ],
                     ArchiveSectionHeader(
                       title: '已安装音源 (${installed.length})',
-                      code: '01 / INSTALLED',
                     ),
                     const SizedBox(height: 8),
                     if (installed.isEmpty)
@@ -172,7 +170,7 @@ class _SourcesPageState extends State<SourcesPage> {
                               overflow: TextOverflow.ellipsis,
                             ),
                             subtitle: Text(
-                              'v${source.version} · ${source.lang.toUpperCase()}',
+                              '版本 ${source.version}',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -205,7 +203,6 @@ class _SourcesPageState extends State<SourcesPage> {
                     const SizedBox(height: 16),
                     const ArchiveSectionHeader(
                       title: '已订阅源仓库',
-                      code: '02 / REPOSITORIES',
                     ),
                     const SizedBox(height: 8),
                     ...repos.map((repo) {
@@ -252,7 +249,6 @@ class _SourcesPageState extends State<SourcesPage> {
                     const SizedBox(height: 16),
                     ArchiveSectionHeader(
                       title: '可用音源 (${catalog.length})',
-                      code: '03 / CATALOG',
                     ),
                     const SizedBox(height: 8),
                     if (catalog.isEmpty)
@@ -283,10 +279,10 @@ class _SourcesPageState extends State<SourcesPage> {
                             horizontalTitleGap: 10,
                             leading: _SourceAvatar(iconUrl: candidate.iconUrl),
                             title: Text(
-                              '${candidate.name} (${candidate.lang.toUpperCase()})',
+                              candidate.name,
                             ),
                             subtitle: Text(
-                              'v${candidate.version}',
+                              '版本 ${candidate.version}',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
