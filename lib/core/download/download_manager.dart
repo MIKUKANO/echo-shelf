@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -28,6 +30,8 @@ class DownloadTaskState {
     required this.bookKey,
     required this.chapterId,
     required this.chapterTitle,
+    this.bookTitle = '',
+    this.qualityId = '',
     this.status = DownloadStatus.idle,
     this.receivedBytes = 0,
     this.totalBytes = 0,
@@ -37,6 +41,8 @@ class DownloadTaskState {
   final String bookKey;
   final String chapterId;
   final String chapterTitle;
+  final String bookTitle;
+  final String qualityId;
   final DownloadStatus status;
   final int receivedBytes;
   final int totalBytes;
@@ -58,6 +64,8 @@ class DownloadTaskState {
       bookKey: bookKey,
       chapterId: chapterId,
       chapterTitle: chapterTitle,
+      bookTitle: bookTitle,
+      qualityId: qualityId,
       status: status ?? this.status,
       receivedBytes: receivedBytes ?? this.receivedBytes,
       totalBytes: totalBytes ?? this.totalBytes,
@@ -67,15 +75,47 @@ class DownloadTaskState {
 }
 
 class _QueuedDownloadJob {
-  const _QueuedDownloadJob({
-    required this.book,
-    required this.chapter,
-    required this.qualityId,
-  });
-
+  _QueuedDownloadJob(this.book, this.chapter, this.qualityId,
+      {this.refreshLink = false});
   final Audiobook book;
   final AudioChapter chapter;
   final String qualityId;
+  final bool refreshLink;
+  final abort = Completer<void>();
+  String get bookKey => DownloadManager.bookKeyFor(book.sourceId, book.id);
+  String get key => '$bookKey::${chapter.id}::$qualityId';
+
+  DownloadTaskState state(DownloadStatus status, [String? message]) =>
+      DownloadTaskState(
+          bookKey: bookKey,
+          bookTitle: book.title,
+          chapterId: chapter.id,
+          chapterTitle: chapter.title,
+          qualityId: qualityId,
+          status: status,
+          errorMessage: message);
+
+  // Resolve fresh links after restart. Never store temporary URLs or headers.
+  Map<String, dynamic> snapshot(bool failed) => {
+        'book': {'sourceId': book.sourceId, 'id': book.id, 'title': book.title},
+        'chapter': {
+          'id': chapter.id,
+          'bookId': chapter.bookId,
+          'title': chapter.title,
+          'index': chapter.index,
+          'durationMs': chapter.durationMs,
+          'requiresAuth': chapter.requiresAuth
+        },
+        'quality': qualityId,
+        'failed': failed,
+        'refresh': refreshLink ||
+            chapter.streamUrl.isNotEmpty ||
+            chapter.headers.isNotEmpty,
+      };
+
+  void stop() {
+    if (!abort.isCompleted) abort.complete();
+  }
 }
 
 /// Formats byte sizes into human-readable labels (`B`, `KB`, `MB`, `GB`).
@@ -95,6 +135,9 @@ String formatByteSize(int bytes) {
 class DownloadManager extends ChangeNotifier {
   DownloadManager({
     http.Client? httpClient,
+    this.loadQueue,
+    this.saveQueue,
+    this.idleTimeout = const Duration(seconds: 35),
     Future<Directory> Function()? cacheRootResolver,
     String Function(String sourceId)? qualityLookup,
     required AudioSourceProvider? Function(String sourceId) providerLookup,
@@ -108,6 +151,9 @@ class DownloadManager extends ChangeNotifier {
         _loadRecords = loadRecords,
         _saveRecords = saveRecords;
 
+  final String Function()? loadQueue;
+  final Future<void> Function(String)? saveQueue;
+  final Duration idleTimeout;
   final http.Client _httpClient;
   final Future<Directory> Function() _cacheRootResolver;
   final AudioSourceProvider? Function(String sourceId) _providerLookup;
@@ -117,7 +163,32 @@ class DownloadManager extends ChangeNotifier {
 
   final Map<String, CachedChapterRecord> _records = {};
   final Map<String, DownloadTaskState> _tasks = {};
+  final Map<String, _QueuedDownloadJob> _jobs = {};
   final List<_QueuedDownloadJob> _queue = [];
+  Future<void> _writes = Future.value();
+
+  Future<void> _persist({bool records = false}) {
+    final write = _writes.then((_) async {
+      if (records) await _saveRecords(_records.values.toList());
+      if (saveQueue != null) {
+        final snapshot = jsonEncode([
+          for (final job in _jobs.values)
+            if (!_exists(job.key))
+              job.snapshot(_tasks[job.key]?.status == DownloadStatus.failed),
+        ]);
+        try {
+          await saveQueue!(snapshot);
+        } catch (_) {
+          // A committed file is already durable. A stale queue entry will be
+          // skipped by init, so never remove its audio if only this write fails.
+          if (!records) rethrow;
+        }
+      }
+    });
+    _writes = write.catchError((Object _) {});
+    return write;
+  }
+
   bool _processingQueue = false;
   bool _disposed = false;
 
@@ -152,28 +223,52 @@ class DownloadManager extends ChangeNotifier {
 
   Future<void> init() async {
     final loaded = _loadRecords();
-    var pruned = false;
     _records.clear();
-
     for (final rec in loaded) {
-      if (rec.localPath.isNotEmpty && await File(rec.localPath).exists()) {
+      // External storage may be temporarily inaccessible at startup.
+      if (rec.localPath.isNotEmpty) {
         _records[_entryKey(rec.bookKey, rec.chapterId, rec.qualityId)] = rec;
-      } else {
-        pruned = true;
       }
     }
+    final raw = loadQueue?.call();
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final list = jsonDecode(raw);
+        if (list is List) {
+          for (final row in list.whereType<Map<String, dynamic>>()) {
+            try {
+              final job = _QueuedDownloadJob(
+                  Audiobook.fromJson(row['book']),
+                  AudioChapter.fromJson(row['chapter']),
+                  row['quality'] as String,
+                  refreshLink: row['refresh'] == true);
+              if (job.book.id.isEmpty ||
+                  job.chapter.id.isEmpty ||
+                  _jobs.containsKey(job.key) ||
+                  _exists(job.key)) {
+                continue;
+              }
+              _register(job, failed: row['failed'] == true);
+            } catch (_) {
+              continue;
+            }
+          }
+        }
+      } on FormatException {
+        // Completed records are independent of the queue.
+      }
+    }
+    if (!_disposed) notifyListeners();
+    unawaited(_drainQueue());
+  }
 
-    if (pruned) {
-      await _saveRecords(_records.values.toList());
-    }
-    if (!_disposed) {
-      notifyListeners();
-    }
+  bool _exists(String key) {
+    final rec = _records[key];
+    return rec != null && File(rec.localPath).existsSync();
   }
 
   bool isCached(String bookKey, String chapterId) {
-    final rec = _records[_entryKey(bookKey, chapterId)];
-    return rec != null && File(rec.localPath).existsSync();
+    return _exists(_entryKey(bookKey, chapterId));
   }
 
   String? cachedFilePath(String bookKey, String chapterId) {
@@ -191,226 +286,379 @@ class DownloadManager extends ChangeNotifier {
     return _records.values.where((r) => r.bookKey == bookKey).toList();
   }
 
-  Future<void> enqueueChapter(Audiobook book, AudioChapter chapter) async {
-    final bKey = bookKeyFor(book.sourceId, book.id);
-    final qualityId = _quality(bKey);
-    final eKey = _entryKey(bKey, chapter.id, qualityId);
+  void _register(_QueuedDownloadJob job, {bool failed = false}) {
+    _jobs[job.key] = job;
+    _tasks[job.key] = failed
+        ? job.state(DownloadStatus.failed, '上次下载未完成')
+        : job.state(DownloadStatus.queued);
+    if (!failed) _queue.add(job);
+  }
 
-    if (isCached(bKey, chapter.id)) return;
-    final existing = _tasks[eKey];
-    if (existing != null &&
-        (existing.status == DownloadStatus.queued ||
-            existing.status == DownloadStatus.downloading)) {
-      return;
+  Future<void> enqueueChapter(Audiobook book, AudioChapter chapter) =>
+      enqueueAll(book, [chapter]);
+
+  Future<void> enqueueAll(Audiobook book, List<AudioChapter> chapters) async {
+    final quality = _quality(bookKeyFor(book.sourceId, book.id));
+    var added = false;
+    for (final chapter in chapters) {
+      final job = _QueuedDownloadJob(book, chapter, quality);
+      if (_exists(job.key) ||
+          (_jobs.containsKey(job.key) &&
+              _tasks[job.key]?.status != DownloadStatus.failed)) {
+        continue;
+      }
+      _register(job);
+      added = true;
     }
+    if (added) await _startQueue();
+  }
 
-    _tasks[eKey] = DownloadTaskState(
-      bookKey: bKey,
-      chapterId: chapter.id,
-      chapterTitle: chapter.title,
-      status: DownloadStatus.queued,
-    );
-    _queue.add(
-        _QueuedDownloadJob(book: book, chapter: chapter, qualityId: qualityId));
-    if (!_disposed) {
-      notifyListeners();
+  Future<void> _startQueue() async {
+    if (!_disposed) notifyListeners();
+    try {
+      await _persist();
+    } catch (_) {
+      for (final job in _queue) {
+        _tasks[job.key] = job.state(DownloadStatus.failed, '无法保存下载队列，请检查可用空间');
+      }
+      _queue.clear();
+      if (!_disposed) notifyListeners();
+      return;
     }
     unawaited(_drainQueue());
   }
 
-  Future<void> enqueueAll(
-    Audiobook book,
-    List<AudioChapter> chapters,
-  ) async {
-    for (final chapter in chapters) {
-      await enqueueChapter(book, chapter);
+  Future<void> cancelAllTasks() async {
+    for (final job in _jobs.values) {
+      job.stop();
     }
+    _queue.clear();
+    _jobs.clear();
+    _tasks.clear();
+    if (!_disposed) notifyListeners();
+    await _persist();
+  }
+
+  Future<void> retry(DownloadTaskState task) async {
+    final key = _entryKey(task.bookKey, task.chapterId, task.qualityId);
+    final old = _jobs[key];
+    if (old == null || _tasks[key]?.status != DownloadStatus.failed) return;
+    _register(_QueuedDownloadJob(old.book, old.chapter, old.qualityId,
+        refreshLink: old.refreshLink));
+    await _startQueue();
+  }
+
+  void _cancel(String key) {
+    final job = _jobs.remove(key);
+    if (job == null) return;
+    job.stop();
+    _queue.remove(job);
+    _tasks.remove(key);
+  }
+
+  Future<void> cancel(DownloadTaskState task) async {
+    _cancel(_entryKey(task.bookKey, task.chapterId, task.qualityId));
+    if (!_disposed) notifyListeners();
+    await _persist();
   }
 
   Future<void> _drainQueue() async {
-    if (_processingQueue) return;
+    if (_processingQueue || _disposed) return;
     _processingQueue = true;
-
     try {
       while (_queue.isNotEmpty && !_disposed) {
         final job = _queue.removeAt(0);
-        await _downloadSingle(job.book, job.chapter, job.qualityId);
+        if (_jobs[job.key] != job) continue;
+        _tasks[job.key] = job.state(DownloadStatus.downloading);
+        notifyListeners();
+        try {
+          await _downloadSingle(job);
+        } catch (err) {
+          if (_disposed || _jobs[job.key] != job) continue;
+          final message = switch (err) {
+            TimeoutException() => '连接超时，请重试',
+            FileSystemException() => '写入失败，请检查目录权限或可用空间',
+            http.ClientException() || SocketException() => '网络连接失败，请重试',
+            _ => err.toString(),
+          };
+          _tasks[job.key] = job.state(DownloadStatus.failed, message);
+          try {
+            await _persist();
+          } catch (_) {
+            if (_jobs[job.key] == job) {
+              _tasks[job.key] = job.state(DownloadStatus.failed, '无法保存下载记录');
+            }
+          }
+        } finally {
+          job.stop();
+          if (!_disposed) notifyListeners();
+        }
       }
     } finally {
       _processingQueue = false;
     }
   }
 
-  Future<void> _downloadSingle(
-      Audiobook book, AudioChapter chapter, String qualityId) async {
-    final bKey = bookKeyFor(book.sourceId, book.id);
-    final eKey = _entryKey(bKey, chapter.id, qualityId);
+  Future<void> _downloadSingle(_QueuedDownloadJob job) async {
+    final key = job.key;
+    final book = job.book;
+    final provider = _providerLookup(book.sourceId);
+    if (provider == null) throw StateError('未找到音源适配器 (${book.sourceId})');
+    if (provider.manifest.playback?.supportsDownload == false) {
+      throw StateError('该音源不支持离线缓存');
+    }
 
-    _tasks[eKey] = (_tasks[eKey] ??
-            DownloadTaskState(
-              bookKey: bKey,
-              chapterId: chapter.id,
-              chapterTitle: chapter.title,
-            ))
-        .copyWith(
-      status: DownloadStatus.downloading,
-      receivedBytes: 0,
-      totalBytes: 0,
-      errorMessage: null,
-    );
-    if (!_disposed) notifyListeners();
+    void check() {
+      if (_disposed || job.abort.isCompleted || _jobs[key] != job) {
+        throw StateError('下载已取消');
+      }
+    }
 
-    File? partFile;
-    IOSink? sink;
+    var lastNotify = DateTime.fromMillisecondsSinceEpoch(0);
+    void progress(int received, int total) {
+      check();
+      final now = DateTime.now();
+      if (received != total &&
+          now.difference(lastNotify).inMilliseconds < 180) {
+        return;
+      }
+      lastNotify = now;
+      _tasks[key] =
+          _tasks[key]!.copyWith(receivedBytes: received, totalBytes: total);
+      notifyListeners();
+    }
 
+    final root = await _cacheRootResolver();
+    final dir = await _bookDirectory(root, job.bookKey, book.title);
+    final stem =
+        '.tingyu-${sha256.convert(utf8.encode(key)).toString().substring(0, 20)}';
+    final part = File(p.join(dir.path, '$stem.part'));
+    File? staged;
     try {
-      final provider = _providerLookup(book.sourceId);
-      if (provider == null) {
-        throw StateError('未找到音源适配器 (${book.sourceId})');
+      var chapter = job.chapter;
+      if (job.refreshLink) {
+        final chapters =
+            await provider.getChapters(book.id).timeout(idleTimeout);
+        chapter = chapters.firstWhere((c) => c.id == job.chapter.id,
+            orElse: () => throw StateError('章节已下架或不存在'));
       }
-      if (provider.manifest.playback?.supportsDownload == false) {
-        throw StateError('该音源不支持离线缓存');
-      }
-
-      final streamSource =
-          provider is DeclarativeApiSourceProvider && qualityId.isNotEmpty
-              ? await provider.resolveStream(chapter, qualityId: qualityId)
-              : await provider.resolveStream(chapter);
-      final rootDir = await _cacheRootResolver();
-      final bookDir = Directory(p.join(rootDir.path, _safeSlug(bKey)));
-      if (!await bookDir.exists()) {
-        await bookDir.create(recursive: true);
-      }
-
-      final stem = _safeSlug(
-          qualityId.isEmpty ? chapter.id : '${chapter.id}_$qualityId');
-      partFile = File(p.join(bookDir.path, '$stem.part'));
-      final Stream<List<int>> bytes;
-      final int totalBytes;
+      check();
+      final abort = job.abort.future;
+      final resolving = provider is DeclarativeApiSourceProvider
+          ? provider.resolveStream(chapter,
+              qualityId: job.qualityId.isEmpty ? null : job.qualityId,
+              downloadDirectory: dir,
+              downloadStem: stem,
+              onProgress: progress,
+              abortTrigger: abort)
+          : provider.resolveStream(chapter).timeout(idleTimeout);
+      // Wait for a file-writing resolver to close its .part before retrying.
+      final source = provider is DeclarativeApiSourceProvider
+          ? await resolving
+          : await Future.any<AudioStreamSource>([
+              resolving,
+              abort.then<AudioStreamSource>((_) => throw StateError('已取消')),
+            ]);
+      check();
+      final local = source.isLocalFile ? File(source.url) : null;
       final String mediaPath;
-      if (streamSource.isLocalFile) {
-        final local = File(streamSource.url);
-        totalBytes = await local.length();
+      final int total;
+      final Stream<List<int>> bytes;
+      if (local != null) {
+        total = await local.length();
         mediaPath = local.path;
-        bytes = local.openRead();
+        if (p.equals(p.withoutExtension(mediaPath), p.join(dir.path, stem))) {
+          staged = local;
+        }
+        bytes = local.openRead(0, staged == null ? null : 32.clamp(0, total));
       } else {
-        final uri = Uri.parse(streamSource.url);
-        if (uri.scheme != 'https' && uri.scheme != 'http') {
+        final uri = Uri.parse(source.url);
+        if (!['https', 'http'].contains(uri.scheme)) {
           throw const FormatException('无效音频流地址');
         }
-        final request = http.Request('GET', uri)
-          ..headers.addAll(streamSource.headers);
-        final response = await _httpClient.send(request);
+        final request = http.AbortableRequest('GET', uri, abortTrigger: abort)
+          ..headers.addAll(source.headers);
+        final response = await _httpClient.send(request).timeout(idleTimeout);
         if (response.statusCode != HttpStatus.ok) {
+          await response.stream.listen(null).cancel();
           throw HttpException('下载失败 (HTTP ${response.statusCode})');
         }
-        totalBytes = response.contentLength ?? 0;
+        total = response.contentLength ?? 0;
         mediaPath = uri.path;
         bytes = response.stream;
       }
+      check();
       final header = <int>[];
-      sink = partFile.openWrite();
       var received = 0;
-      var lastNotify = DateTime.now();
-
-      await for (final chunk in bytes) {
-        if (header.length < 32) {
-          header.addAll(chunk.take(32 - header.length));
+      final sink =
+          staged == null ? await part.open(mode: FileMode.write) : null;
+      try {
+        await for (final chunk in bytes.timeout(idleTimeout)) {
+          check();
+          if (header.length < 32) header.addAll(chunk.take(32 - header.length));
+          if (sink != null) {
+            await sink.writeFrom(chunk);
+            received += chunk.length;
+            progress(received, total);
+          }
         }
-        sink.add(chunk);
-        received += chunk.length;
-        final now = DateTime.now();
-        if (now.difference(lastNotify) >= const Duration(milliseconds: 120)) {
-          lastNotify = now;
-          _tasks[eKey] = _tasks[eKey]!.copyWith(
-            status: DownloadStatus.downloading,
-            receivedBytes: received,
-            totalBytes: totalBytes,
-          );
-          if (!_disposed) notifyListeners();
-        }
+        await sink?.flush();
+      } finally {
+        await sink?.close();
       }
-
-      await sink.flush();
-      await sink.close();
-      sink = null;
-
-      if (received == 0 || (totalBytes > 0 && received != totalBytes)) {
+      if (staged != null) received = total;
+      if (received == 0 || (total > 0 && received != total)) {
         throw const FormatException('音频下载不完整');
       }
       final detected = detectAudioExtension(header);
-      if (book.sourceId == 'lrts' && (detected.isEmpty || received < 16)) {
+      final prefix = String.fromCharCodes(header).trimLeft().toLowerCase();
+      if ((book.sourceId == 'lrts' && received < 16) ||
+          detected.isEmpty &&
+              (book.sourceId == 'lrts' ||
+                  prefix.startsWith('<') ||
+                  prefix.startsWith('{'))) {
         throw const FormatException('未识别到标准音频，请检查音质和登录状态');
       }
       final ext = detected.isNotEmpty
           ? detected
           : _inferExtension(mediaPath,
               fallbackFormat: provider.manifest.playback?.mediaFormat);
-      final targetPath = p.join(bookDir.path, '$stem$ext');
-      final targetFile = File(targetPath);
-      await partFile.rename(targetPath);
-
-      final fileSize = await targetFile.length();
-      _records[eKey] = CachedChapterRecord(
-        bookKey: bKey,
-        qualityId: qualityId,
-        section: chapter.index + 1,
-        bookTitle: book.title,
-        chapterId: chapter.id,
-        chapterTitle: chapter.title,
-        localPath: targetPath,
-        fileSizeBytes: fileSize,
-        downloadedAt: DateTime.now(),
-      );
-      _tasks.remove(eKey);
-      await _saveRecords(_records.values.toList());
-      if (!_disposed) notifyListeners();
-    } catch (err) {
-      await sink?.close();
-      if (partFile != null && await partFile.exists()) {
-        await partFile.delete();
+      final record = CachedChapterRecord(
+          bookKey: job.bookKey,
+          qualityId: job.qualityId,
+          section: chapter.index + 1,
+          bookTitle: book.title,
+          chapterId: chapter.id,
+          chapterTitle: chapter.title,
+          localPath: '',
+          fileSizeBytes: received,
+          downloadedAt: DateTime.now());
+      final target = await _availablePath(dir, cacheName(record, ext));
+      check();
+      final file = await (staged ?? part).rename(target);
+      if (_disposed || _jobs[key] != job) {
+        await file.delete();
+        return;
       }
-      _tasks[eKey] = (_tasks[eKey] ??
-              DownloadTaskState(
-                bookKey: bKey,
-                chapterId: chapter.id,
-                chapterTitle: chapter.title,
-              ))
-          .copyWith(
-        status: DownloadStatus.failed,
-        errorMessage: err.toString(),
-      );
-      if (!_disposed) notifyListeners();
+      final saved = record.atPath(target);
+      _records[key] = saved;
+      try {
+        await _persist(records: true);
+      } catch (_) {
+        if (_records[key] == saved) _records.remove(key);
+        await file.delete();
+        rethrow;
+      }
+      if (_jobs[key] == job) {
+        _jobs.remove(key);
+        _tasks.remove(key);
+      }
+    } finally {
+      for (final file in [part, if (staged != null) staged]) {
+        try {
+          if (await file.exists()) await file.delete();
+        } on FileSystemException {
+          // A retry reuses this staging path.
+        }
+      }
     }
   }
 
   Future<void> deleteChapterCache(String bookKey, String chapterId,
-      {String? qualityId}) async {
-    final eKey = _entryKey(bookKey, chapterId, qualityId);
-    final rec = _records.remove(eKey);
-    _tasks.remove(eKey);
-    if (rec != null) {
-      final file = File(rec.localPath);
-      if (await file.exists()) {
-        await file.delete();
-      }
+          {String? qualityId}) =>
+      _removeEntries([_entryKey(bookKey, chapterId, qualityId)]);
+
+  Future<void> deleteBookCache(String bookKey) => _removeEntries({
+        for (final entry in _records.entries)
+          if (entry.value.bookKey == bookKey) entry.key,
+        for (final job in _jobs.values)
+          if (job.bookKey == bookKey) job.key,
+      });
+
+  Future<void> clearAllCache() =>
+      _removeEntries({..._jobs.keys, ..._records.keys});
+
+  Future<void> _removeEntries(Iterable<String> keys) async {
+    // A custom root can be a shared folder containing unrelated user files.
+    for (final key in keys) {
+      _cancel(key);
     }
-    await _saveRecords(_records.values.toList());
-    if (!_disposed) notifyListeners();
+    try {
+      for (final key in keys) {
+        final record = _records[key];
+        if (record == null) continue;
+        final file = File(record.localPath);
+        if (await file.exists()) await file.delete();
+        if (_records[key] == record) _records.remove(key);
+      }
+    } finally {
+      await _persist(records: true);
+      if (!_disposed) notifyListeners();
+    }
   }
 
-  Future<void> deleteBookCache(String bookKey) async {
-    final targets = _records.values.where((r) => r.bookKey == bookKey).toList();
-    for (final rec in targets) {
-      _records.remove(_entryKey(rec.bookKey, rec.chapterId, rec.qualityId));
-      _tasks.remove(_entryKey(rec.bookKey, rec.chapterId, rec.qualityId));
-      final file = File(rec.localPath);
-      if (await file.exists()) {
-        await file.delete();
-      }
+  static String safeName(String name) {
+    final cleaned = name
+        .replaceAll(RegExp(r'[\x00-\x1f\\/:*?"<>|]+'), '_')
+        .trim()
+        .replaceAll(RegExp(r'^[. ]+|[. ]+$'), '');
+    final clipped = String.fromCharCodes(cleaned.runes.take(45))
+        .replaceAll(RegExp(r'[. ]+$'), '');
+    if (clipped.isEmpty) return '未命名';
+    if (RegExp(r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)',
+            caseSensitive: false)
+        .hasMatch(clipped)) {
+      return '_$clipped';
     }
-    await _saveRecords(_records.values.toList());
-    if (!_disposed) notifyListeners();
+    return clipped;
+  }
+
+  String cacheName(CachedChapterRecord record, String extension) {
+    final quality = record.qualityId;
+    final source = record.bookKey.split('::').first;
+    final options = _providerLookup(source)?.manifest.playback?.qualities;
+    final label =
+        options?.where((q) => q.id == quality).firstOrNull?.label ?? quality;
+    final suffix = quality.isEmpty
+        ? ''
+        : ' [${String.fromCharCodes(safeName(label).runes.take(10))}]';
+    final index = record.section > 0
+        ? "${record.section.toString().padLeft(4, '0')}_"
+        : '';
+    return '$index${safeName(record.chapterTitle)}$suffix$extension';
+  }
+
+  Future<Directory> _bookDirectory(
+      Directory root, String bookKey, String title) async {
+    final base = safeName(title);
+    final used = <String>{};
+    for (final r in _records.values) {
+      final parent = p.dirname(r.localPath);
+      if (!p.equals(p.dirname(parent), root.path)) continue;
+      final name = p.basename(parent);
+      if (r.bookKey == bookKey &&
+          (name == base || name.startsWith('$base ('))) {
+        return Directory(parent).create(recursive: true);
+      }
+      if (r.bookKey != bookKey) used.add(name.toLowerCase());
+    }
+    var candidate = base;
+    for (var i = 2; used.contains(candidate.toLowerCase()); i++) {
+      candidate = '$base ($i)';
+    }
+    return Directory(p.join(root.path, candidate)).create(recursive: true);
+  }
+
+  Future<String> _availablePath(Directory dir, String name) async {
+    var candidate = p.join(dir.path, name);
+    for (var i = 2;
+        await FileSystemEntity.type(candidate, followLinks: false) !=
+            FileSystemEntityType.notFound;
+        i++) {
+      candidate = p.join(
+          dir.path, '${p.withoutExtension(name)} ($i)${p.extension(name)}');
+    }
+    return candidate;
   }
 
   Future<String> currentCacheDirectoryPath() async {
@@ -420,52 +668,42 @@ class DownloadManager extends ChangeNotifier {
 
   /// Moves existing cached audio files into [newRoot] and updates persisted records.
   Future<int> migrateCacheTo(Directory newRoot) async {
-    if (!await newRoot.exists()) {
-      await newRoot.create(recursive: true);
-    }
-
+    if (_processingQueue || _queue.isNotEmpty) throw StateError('请先完成或取消下载');
+    await newRoot.create(recursive: true);
     var moved = 0;
-    final entries = _records.entries.toList();
-    for (final entry in entries) {
+    for (final entry in _records.entries.toList()) {
       final rec = entry.value;
-      final srcFile = File(rec.localPath);
-      if (!await srcFile.exists()) continue;
-
-      final bookDir = Directory(p.join(newRoot.path, _safeSlug(rec.bookKey)));
-      if (!await bookDir.exists()) {
-        await bookDir.create(recursive: true);
+      final old = File(rec.localPath);
+      if (!await old.exists()) continue;
+      final dir = await _bookDirectory(newRoot, rec.bookKey, rec.bookTitle);
+      final name = cacheName(rec, p.extension(rec.localPath));
+      if (p.equals(old.parent.path, dir.path)) {
+        final existing = p.basename(old.path);
+        final collision = RegExp('^${RegExp.escape(p.withoutExtension(name))}'
+            r' \(\d+\)'
+            '${RegExp.escape(p.extension(name))}'
+            r'$');
+        if (existing == name || collision.hasMatch(existing)) continue;
       }
-
-      final destPath = p.join(bookDir.path, p.basename(rec.localPath));
-      if (p.equals(p.normalize(srcFile.path), p.normalize(destPath))) {
-        continue;
+      final target = await _availablePath(dir, name);
+      final dest = await old.copy(target);
+      if (await dest.length() != await old.length() ||
+          _records[entry.key] != rec) {
+        await dest.delete();
+        throw StateError('迁移未完成，原文件已保留');
       }
-
-      await srcFile.copy(destPath);
+      _records[entry.key] = rec.atPath(target);
       try {
-        await srcFile.delete();
+        await _persist(records: true);
       } catch (_) {
-        // Ignore deletion error if source cannot be removed.
+        _records[entry.key] = rec;
+        await dest.delete();
+        rethrow;
       }
-
-      _records[entry.key] = CachedChapterRecord(
-        bookKey: rec.bookKey,
-        bookTitle: rec.bookTitle,
-        chapterId: rec.chapterId,
-        chapterTitle: rec.chapterTitle,
-        localPath: destPath,
-        section: rec.section,
-        qualityId: rec.qualityId,
-        fileSizeBytes: rec.fileSizeBytes,
-        downloadedAt: rec.downloadedAt,
-      );
+      await old.delete();
       moved++;
     }
-
-    if (moved > 0) {
-      await _saveRecords(_records.values.toList());
-      if (!_disposed) notifyListeners();
-    }
+    if (!_disposed) notifyListeners();
     return moved;
   }
 
@@ -486,7 +724,7 @@ class DownloadManager extends ChangeNotifier {
 
     final rawExt = p.extension(record.localPath).replaceFirst('.', '');
     final ext = rawExt.isEmpty ? 'mp3' : rawExt;
-    final safeTitle = _sanitizeFileName(record.chapterTitle);
+    final safeTitle = safeName(record.chapterTitle);
     final sec = sectionNumber ?? (record.section > 0 ? record.section : 1);
 
     var fileName = '$safeTitle.$ext';
@@ -497,7 +735,7 @@ class DownloadManager extends ChangeNotifier {
           .replaceAll('{section}', '$sec')
           .replaceAll('{title}', safeTitle)
           .replaceAll('{ext}', ext);
-      fileName = _sanitizeFileName(fileName);
+      fileName = safeName(fileName);
     }
 
     if (p.extension(fileName).toLowerCase() != '.$ext') {
@@ -510,37 +748,6 @@ class DownloadManager extends ChangeNotifier {
     }
     await srcFile.copy(destPath);
     return destPath;
-  }
-
-  String _sanitizeFileName(String name) {
-    final cleaned = name.replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_').trim();
-    return cleaned.isEmpty ? 'chapter' : cleaned;
-  }
-
-  Future<void> clearAllCache() async {
-    final all = _records.values.toList();
-    _records.clear();
-    _tasks.clear();
-    _queue.clear();
-    for (final rec in all) {
-      final file = File(rec.localPath);
-      if (await file.exists()) {
-        await file.delete();
-      }
-    }
-    final rootDir = await _cacheRootResolver();
-    if (await rootDir.exists()) {
-      await rootDir.delete(recursive: true);
-    }
-    await _saveRecords(const []);
-    if (!_disposed) notifyListeners();
-  }
-
-  String _safeSlug(String input) {
-    final hash = input.hashCode.toUnsigned(32).toRadixString(16);
-    final cleaned = input.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    final clipped = cleaned.length > 36 ? cleaned.substring(0, 36) : cleaned;
-    return '${clipped}_$hash';
   }
 
   String _inferExtension(String pathStr, {String? fallbackFormat}) {
@@ -559,6 +766,9 @@ class DownloadManager extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final job in _jobs.values) {
+      job.stop();
+    }
     _queue.clear();
     super.dispose();
   }

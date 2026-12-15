@@ -11,6 +11,7 @@ import '../../core/theme/book_cover_card.dart';
 import '../../core/theme/glass_controls.dart';
 import '../book_detail/book_detail_page.dart';
 import '../history/history_page.dart';
+import '../downloads/downloads_page.dart';
 
 /// Bookshelf page featuring the 3D archival wave shelf, grid/list views, and local folder import.
 class BookshelfPage extends StatefulWidget {
@@ -243,13 +244,15 @@ class _BookshelfPageState extends State<BookshelfPage> {
                     child: ArchiveSectionHeader(
                   title: '全部藏书 (${books.length})',
                   code: '01 / COLLECTION',
-                  trailing: viewMode != 'grid'
-                      ? null
-                      : GlassPillButton(
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (viewMode == 'grid')
+                      GlassPillButton(
                           label: '$gridColumns 列',
                           icon: CupertinoIcons.square_grid_2x2,
                           onTap: () => widget.controller.setGridColumns(
                               gridColumns == 4 ? 2 : gridColumns + 1)),
+                    _offlineButton(),
+                  ]),
                 ))),
             if (books.isEmpty)
               SliverToBoxAdapter(
@@ -266,18 +269,24 @@ class _BookshelfPageState extends State<BookshelfPage> {
             else ...[
               if (viewMode == 'wave') ...[
                 SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 186),
+                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 0),
                     sliver: SliverToBoxAdapter(
                         child: ArchiveWaveShelf(
                             books: books,
                             onOpen: _openDetail,
                             progressLabel: _progressLabelFor,
                             sourceLabel: _sourceTagFor))),
-              ] else if (viewMode == 'grid') ...[
+                const SliverPadding(
+                    padding: EdgeInsets.fromLTRB(24, 28, 24, 0),
+                    sliver: SliverToBoxAdapter(
+                        child: ArchiveSectionHeader(
+                            title: '全部书籍', code: '02 / INDEX'))),
+              ],
+              if (viewMode == 'grid') ...[
                 _buildBookGridSliver(books, gridColumns),
               ] else
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 186),
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 186),
                   sliver: SliverList.builder(
                     itemCount: books.length,
                     itemBuilder: (context, index) {
@@ -299,6 +308,14 @@ class _BookshelfPageState extends State<BookshelfPage> {
         );
       },
     );
+  }
+
+  Widget _offlineButton() {
+    return GlassIconChip(
+        tooltip: '离线缓存管理',
+        icon: CupertinoIcons.arrow_down_circle,
+        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => DownloadsPage(controller: widget.controller))));
   }
 
   Widget _buildBookGridSliver(List<Audiobook> books, int columns) {

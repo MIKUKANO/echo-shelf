@@ -51,6 +51,13 @@ class _StubRemoteProvider implements AudioSourceProvider {
       const [];
 }
 
+class _RefreshProvider extends _StubRemoteProvider {
+  _RefreshProvider(this.chapters);
+  final List<AudioChapter> chapters;
+  @override
+  Future<List<AudioChapter>> getChapters(String bookId) async => chapters;
+}
+
 class _StubLocalProvider extends _StubRemoteProvider {
   _StubLocalProvider(this.localPath);
 
@@ -397,5 +404,174 @@ void main() {
     expect(engine.lastSource?.url, path.path);
     expect(player.isPlayingFromCache, isTrue);
     expect(player.offlineOnly, isTrue);
+  });
+
+  test('interrupted queue survives restart with original tier and fresh links',
+      () async {
+    final root = await Directory.systemTemp.createTemp('tingyu-resume-');
+    addTearDown(() => root.delete(recursive: true));
+    var queue = '[]';
+    var saved = <CachedChapterRecord>[];
+    var quality = 'super';
+    final provider = _RefreshProvider([ch1, chFail]);
+    final pending = Completer<http.StreamedResponse>();
+    final started = Completer<void>();
+    var restart = false;
+    final client = MockClient.streaming((request, _) async {
+      if (!restart) {
+        started.complete();
+        return pending.future;
+      }
+      return http.StreamedResponse(
+          Stream.value('ID3..................'.codeUnits), 200);
+    });
+    DownloadManager create() => DownloadManager(
+        cacheRootResolver: () async => root,
+        providerLookup: (_) => provider,
+        qualityLookup: (_) => quality,
+        httpClient: client,
+        loadQueue: () => queue,
+        saveQueue: (s) async => queue = s,
+        loadRecords: () => saved,
+        saveRecords: (s) async => saved = s);
+    final old = create();
+    await old.init();
+    await old.enqueueAll(book, [ch1, chFail, ch1]);
+    await started.future.timeout(const Duration(seconds: 3));
+    expect(queue, isNot(contains('example.com')));
+    expect(old.activeTasks, hasLength(2));
+    old.dispose();
+    pending.complete(http.StreamedResponse(const Stream.empty(), 200));
+    restart = true;
+    quality = 'standard';
+    final next = create();
+    addTearDown(next.dispose);
+    await next.init();
+    await _waitForDownloads(next);
+    expect(next.activeTasks, isEmpty);
+    expect(saved.map((r) => r.qualityId), ['super', 'super']);
+    expect(queue, '[]');
+    expect(saved.first.localPath, contains('离线测试书籍'));
+    expect(saved.first.localPath, endsWith('0001_第一章 [super].mp3'));
+    final other = File('${root.path}/other.txt')..writeAsStringSync('keep');
+    await next.clearAllCache();
+    expect(other.readAsStringSync(), 'keep');
+  });
+
+  test(
+      'stalled response times out, next chapter completes and failed task retries',
+      () async {
+    final root = await Directory.systemTemp.createTemp('tingyu-timeout-');
+    addTearDown(() => root.delete(recursive: true));
+    var attempt = 0;
+    final stalled = StreamController<List<int>>();
+    addTearDown(stalled.close);
+    final provider = _StubRemoteProvider();
+    final m = DownloadManager(
+        cacheRootResolver: () async => root,
+        providerLookup: (_) => provider,
+        idleTimeout: const Duration(milliseconds: 100),
+        loadRecords: () => [],
+        saveRecords: (_) async {},
+        httpClient: MockClient.streaming((request, _) async {
+          if (attempt++ == 0) return http.StreamedResponse(stalled.stream, 200);
+          return http.StreamedResponse(Stream.value('ID3...'.codeUnits), 200);
+        }));
+    addTearDown(m.dispose);
+    await m.init();
+    await m.enqueueAll(book, [ch1, chFail]);
+    await _waitForDownloads(m);
+    expect(m.activeTasks.single.errorMessage, contains('超时'));
+    expect(m.allRecords.single.chapterId, chFail.id);
+    await m.retry(m.activeTasks.single);
+    await _waitForDownloads(m);
+    expect(m.allRecords, hasLength(2));
+    expect(
+        root.listSync(recursive: true).where((e) => e.path.endsWith('.part')),
+        isEmpty);
+  });
+
+  test('cancel active and queued downloads without resurrecting tasks',
+      () async {
+    final root = await Directory.systemTemp.createTemp('tingyu-cancel-');
+    addTearDown(() => root.delete(recursive: true));
+    final provider = _StubRemoteProvider();
+    final stream = StreamController<List<int>>();
+    final progress = Completer<void>();
+    final finished = Completer<void>();
+    stream.onCancel = () => finished.complete();
+    final m = DownloadManager(
+        cacheRootResolver: () async => root,
+        providerLookup: (_) => provider,
+        loadRecords: () => [],
+        saveRecords: (_) async {},
+        httpClient: MockClient.streaming((req, _) async {
+          stream.add([1, 2, 3]);
+          return http.StreamedResponse(stream.stream, 200, contentLength: 6);
+        }));
+    addTearDown(m.dispose);
+    m.addListener(() {
+      if (!progress.isCompleted && m.activeTasks.firstOrNull?.progress == 0.5) {
+        progress.complete();
+      }
+    });
+    await m.init();
+    await m.enqueueAll(book, [ch1, chFail]);
+    await progress.future.timeout(const Duration(seconds: 3));
+    await m.cancel(m.activeTasks.last);
+    await m.cancel(m.activeTasks.single);
+    stream.add([4, 5, 6]);
+    await finished.future.timeout(const Duration(seconds: 3));
+    await stream.close();
+    expect(m.activeTasks, isEmpty);
+    expect(m.allRecords, isEmpty);
+    expect(provider.resolveCalls, 1);
+  });
+
+  test('same titles do not overwrite, legacy migration preserves other files',
+      () async {
+    final root = await Directory.systemTemp.createTemp('tingyu-names-');
+    addTearDown(() => root.delete(recursive: true));
+    final old = File('${root.path}/legacy.mp3')..writeAsStringSync('ID3legacy');
+    final existing = File('${root.path}/同名/0001_第一章.mp3')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('untouched');
+    final oldRecord = CachedChapterRecord(
+        bookKey: 'stub-remote::book-1',
+        bookTitle: '同名',
+        chapterId: 'one',
+        chapterTitle: '第一章',
+        section: 1,
+        localPath: old.path,
+        fileSizeBytes: 9,
+        downloadedAt: DateTime.now());
+    var saved = [oldRecord];
+    final provider = _StubRemoteProvider();
+    final m = DownloadManager(
+        cacheRootResolver: () async => root,
+        providerLookup: (_) => provider,
+        loadRecords: () => saved,
+        saveRecords: (s) async => saved = s,
+        httpClient: MockClient((r) async => http.Response('ID3new', 200)));
+    addTearDown(m.dispose);
+    await m.init();
+    expect(await m.migrateCacheTo(root), 1);
+    expect(await m.migrateCacheTo(root), 0);
+    expect(File(saved.single.localPath).readAsStringSync(), 'ID3legacy');
+    expect(saved.single.localPath, endsWith('0001_第一章 (2).mp3'));
+    expect(old.existsSync(), isFalse);
+    await m.enqueueChapter(
+        const Audiobook(id: 'book-1', sourceId: 'stub-remote', title: '同名'),
+        ch1);
+    await m.enqueueChapter(
+        const Audiobook(id: 'book-2', sourceId: 'stub-remote', title: '同名'),
+        ch1);
+    await _waitForDownloads(m);
+    expect(m.allRecords.map((r) => r.localPath).toSet(), hasLength(3));
+    expect(m.allRecords.last.localPath, contains('同名 (2)'));
+    expect(m.allRecords[1].localPath, endsWith('第一章 (3).mp3'));
+    expect(DownloadManager.safeName('../书名:上下册'), '_书名_上下册');
+    await m.clearAllCache();
+    expect(existing.readAsStringSync(), 'untouched');
   });
 }

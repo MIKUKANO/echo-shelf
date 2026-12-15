@@ -57,6 +57,8 @@ class AppController extends ChangeNotifier {
         final manifest = registry.installedManifestFor(id);
         return manifest == null ? '' : selectedSourceQuality(manifest);
       },
+      loadQueue: () => _prefs!.loadDownloadQueue(),
+      saveQueue: (value) => _prefs!.saveDownloadQueue(value),
       loadRecords: () => _prefs?.loadCachedChapters() ?? const [],
       saveRecords: (records) async {
         await _prefs?.saveCachedChapters(records);
@@ -175,6 +177,12 @@ class AppController extends ChangeNotifier {
     final trimmed = newDir?.trim();
     final targetPath = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
 
+    if (targetPath != null) {
+      if (!p.isAbsolute(targetPath)) throw StateError('请选择本机可写目录');
+      final target = await Directory(targetPath).create(recursive:true);
+      final probe = await target.createTemp('.tingyu-write-');
+      await probe.delete();
+    }
     var moved = 0;
     if (migrateExisting) {
       final destDir = targetPath != null

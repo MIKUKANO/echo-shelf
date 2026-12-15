@@ -29,6 +29,7 @@ class AppPreferences {
   static const _progressPrefix = 'echo_book_progress_';
   static const _bookSettingsPrefix = 'echo_book_settings_';
   static const _lastBookKey = 'echo_last_played_book_v1';
+  static const _downloadQueueKey = 'tingyu_download_queue_v1';
   static const _cachedChaptersKey = 'echo_cached_chapters_v1';
   static const _historyKey = 'echo_playback_history_v1';
   static const _installedSourcesKey = 'echo_installed_sources_v1';
@@ -225,16 +226,29 @@ class AppPreferences {
     await _prefs.setString(_lastBookKey, jsonEncode(book.toJson()));
   }
 
+  String loadDownloadQueue() => _prefs.getString(_downloadQueueKey) ?? '[]';
+
+  Future<void> saveDownloadQueue(String value) async {
+    if (!await _prefs.setString(_downloadQueueKey, value)) {
+      throw StateError('无法保存下载队列');
+    }
+  }
+
   List<CachedChapterRecord> loadCachedChapters() {
     final raw = _prefs.getString(_cachedChaptersKey);
     if (raw == null || raw.isEmpty) return [];
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! List) return [];
-      return decoded
-          .whereType<Map<String, dynamic>>()
-          .map(CachedChapterRecord.fromJson)
-          .toList();
+      final result = <CachedChapterRecord>[];
+      for (final row in decoded.whereType<Map<String, dynamic>>()) {
+        try {
+          result.add(CachedChapterRecord.fromJson(row));
+        } catch (_) {
+          // An invalid entry must not hide every other cached book.
+        }
+      }
+      return result;
     } catch (_) {
       return [];
     }
@@ -242,7 +256,9 @@ class AppPreferences {
 
   Future<void> saveCachedChapters(List<CachedChapterRecord> records) async {
     final encoded = jsonEncode(records.map((r) => r.toJson()).toList());
-    await _prefs.setString(_cachedChaptersKey, encoded);
+    if (!await _prefs.setString(_cachedChaptersKey, encoded)) {
+      throw StateError('无法保存缓存记录');
+    }
   }
 
   List<PlaybackHistoryEntry> loadPlaybackHistory() {

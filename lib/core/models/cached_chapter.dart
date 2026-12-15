@@ -40,6 +40,17 @@ class CachedChapterRecord {
     );
   }
 
+  CachedChapterRecord atPath(String path) => CachedChapterRecord(
+      bookKey: bookKey,
+      bookTitle: bookTitle,
+      chapterId: chapterId,
+      chapterTitle: chapterTitle,
+      localPath: path,
+      fileSizeBytes: fileSizeBytes,
+      downloadedAt: downloadedAt,
+      qualityId: qualityId,
+      section: section);
+
   Map<String, dynamic> toJson() {
     return {
       'bookKey': bookKey,

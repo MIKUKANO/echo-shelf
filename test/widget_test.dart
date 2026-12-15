@@ -77,6 +77,66 @@ class _TestAudioEngine implements AudioEngine {
 
 void main() {
   testWidgets(
+      'cache manager restores records and failed tasks on a narrow phone',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final root = Directory.systemTemp.createTempSync('tingyu-manager-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final audio = File('${root.path}/track.mp3')..writeAsStringSync('ID3...');
+    SharedPreferences.setMockInitialValues({
+      'echo_cached_chapters_v1': jsonEncode([
+        {'fileSizeBytes': 'broken'},
+        {
+          'bookKey': 'sample::b',
+          'bookTitle': '测试藏书',
+          'chapterTitle': '已缓存章节',
+          'chapterId': 'c',
+          'localPath': audio.path,
+          'fileSizeBytes': 6,
+          'section': 1
+        }
+      ]),
+      'tingyu_download_queue_v1': jsonEncode([
+        {
+          'book': {'sourceId': 'sample', 'id': 'b', 'title': '测试藏书'},
+          'chapter': {'id': 'x', 'bookId': 'b', 'title': '失败章节', 'index': 1},
+          'quality': 'high',
+          'failed': true
+        }
+      ])
+    });
+    final controller = AppController(
+        audioEngine: _TestAudioEngine(),
+        cacheRootResolver: () async => root,
+        autoSyncOnInit: false);
+    addTearDown(controller.dispose);
+    await controller.init();
+    await tester
+        .pumpWidget(MaterialApp(home: DownloadsPage(controller: controller)));
+    await tester.pumpAndSettle();
+    expect(find.text('失败章节'), findsOneWidget);
+    expect(find.byTooltip('重试'), findsOneWidget);
+    await tester.tap(find.byTooltip('取消任务'));
+    await tester.pumpAndSettle();
+    expect(controller.downloads.activeTasks, isEmpty);
+    expect(
+        (await SharedPreferences.getInstance())
+            .getString('tingyu_download_queue_v1'),
+        '[]');
+    await tester.tap(find.text('测试藏书'));
+    await tester.pumpAndSettle();
+    expect(find.text('已缓存章节'), findsOneWidget);
+    await tester.tap(find.byTooltip('管理缓存'));
+    await tester.pumpAndSettle();
+    expect(find.text('导出整本缓存'), findsOneWidget);
+    expect(find.text('删除整本缓存'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
       'starts with zero installed sources, installs from catalog, and verifies core pages',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -313,6 +373,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ArchiveWaveShelf), findsOneWidget);
     expect(find.text('全部藏书 (2)'), findsOneWidget);
+    final shelf =
+        tester.widget<ArchiveWaveShelf>(find.byType(ArchiveWaveShelf));
+    expect(shelf.books, hasLength(2));
+    await tester.drag(find.byType(ArchiveWaveShelf), const Offset(-90, 0));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ArchiveWaveShelf), const Offset(0, -320));
+    await tester.pumpAndSettle();
+    expect(find.text('全部书籍'), findsOneWidget);
+    final rows =
+        tester.widgetList<BookCoverListTile>(find.byType(BookCoverListTile));
+    expect(rows.map((row) => row.book.id), shelf.books.map((book) => book.id));
+    await tester.drag(
+        find.byType(BookCoverListTile).first, const Offset(0, 400));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('离线缓存管理'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DownloadsPage), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
 
     await controller.setBookshelfViewMode('grid');
     await tester.pumpAndSettle();

@@ -32,6 +32,7 @@ class Qmc2MediaDownloader {
     required Directory outputDir,
     required String fileStem,
     void Function(int received, int total)? onProgress,
+    Future<void>? abortTrigger,
   }) async {
     await outputDir.create(recursive: true);
     final cipher = Qmc2Cipher.fromKey(Qmc2Key.fromEkey(ekey));
@@ -40,22 +41,26 @@ class Qmc2MediaDownloader {
       await partFile.delete();
     }
 
-    final request = http.Request('GET', uri);
+    final request =
+        http.AbortableRequest('GET', uri, abortTrigger: abortTrigger);
     request.headers.addAll(headers);
-    final response = await _client.send(request);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
+    final response =
+        await _client.send(request).timeout(const Duration(seconds: 25));
+    if (response.statusCode != HttpStatus.ok) {
+      await response.stream.listen(null).cancel();
       throw Qmc2Exception('下载加密音频失败 (HTTP ${response.statusCode})');
     }
 
     final totalBytes = response.contentLength ?? 0;
-    final sink = partFile.openWrite();
+    final sink = await partFile.open(mode: FileMode.write);
     final sniff = <int>[];
     final rawTail = <int>[];
     var extension = '';
     var written = 0;
 
     try {
-      await for (final chunk in response.stream) {
+      await for (final chunk
+          in response.stream.timeout(const Duration(seconds: 30))) {
         if (chunk.isEmpty) continue;
         final decrypted = Uint8List.fromList(chunk);
         cipher.transformAt(written, decrypted);
@@ -72,7 +77,7 @@ class Qmc2MediaDownloader {
           }
         }
 
-        sink.add(decrypted);
+        await sink.writeFrom(decrypted);
         written += decrypted.length;
         onProgress?.call(written, totalBytes);
 

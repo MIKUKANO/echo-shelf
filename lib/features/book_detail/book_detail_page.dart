@@ -11,6 +11,7 @@ import '../../core/theme/archive_design.dart';
 import '../../core/theme/book_cover_card.dart';
 import '../../core/theme/glass_controls.dart';
 import '../player/full_player_page.dart';
+import '../downloads/downloads_page.dart';
 
 /// Audiobook detail page with ArchivePanel metadata, chapter order toggle, and offline caching.
 class BookDetailPage extends StatefulWidget {
@@ -82,6 +83,11 @@ class _BookDetailPageState extends State<BookDetailPage> {
     );
   }
 
+  void _manageDownloads() {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => DownloadsPage(controller: widget.controller)));
+  }
+
   Future<void> _onChapterDownloadTap(
     String bookKey,
     AudioChapter chapter,
@@ -108,7 +114,14 @@ class _BookDetailPageState extends State<BookDetailPage> {
         },
       );
       if (confirmed == true) {
-        await downloads.deleteChapterCache(bookKey, chapter.id);
+        try {
+          await downloads.deleteChapterCache(bookKey, chapter.id);
+        } catch (_) {
+          if (mounted) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('删除失败，请检查目录权限')));
+          }
+        }
       }
       return;
     }
@@ -152,6 +165,12 @@ class _BookDetailPageState extends State<BookDetailPage> {
               overflow: TextOverflow.ellipsis,
             ),
             actions: [
+              if (!isLocalSource)
+                GlassIconChip(
+                  tooltip: '离线缓存管理',
+                  icon: CupertinoIcons.arrow_down_circle,
+                  onTap: _manageDownloads,
+                ),
               GlassIconChip(
                 tooltip: '刷新章节',
                 icon: CupertinoIcons.arrow_clockwise,
@@ -195,7 +214,8 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                     const SizedBox(height: 3),
                                     Text(
                                       _book.title,
-                                      style: AppTypography.sectionTitle(context),
+                                      style:
+                                          AppTypography.sectionTitle(context),
                                     ),
                                     if (_book.author.isNotEmpty) ...[
                                       const SizedBox(height: 5),
@@ -279,7 +299,8 @@ class _BookDetailPageState extends State<BookDetailPage> {
                         ),
                         if (_book.description.isNotEmpty) ...[
                           const SizedBox(height: 16),
-                          Text('内容简介', style: AppTypography.sectionTitle(context)),
+                          Text('内容简介',
+                              style: AppTypography.sectionTitle(context)),
                           const SizedBox(height: 6),
                           Text(
                             _book.description,
@@ -371,8 +392,10 @@ class _BookDetailPageState extends State<BookDetailPage> {
                               )
                             : '';
 
-                        final isCached = downloads.isCached(bookKey, chapter.id);
-                        final task = downloads.taskStateFor(bookKey, chapter.id);
+                        final isCached =
+                            downloads.isCached(bookKey, chapter.id);
+                        final task =
+                            downloads.taskStateFor(bookKey, chapter.id);
 
                         Widget? downloadIcon;
                         if (!isLocalSource) {
@@ -390,21 +413,22 @@ class _BookDetailPageState extends State<BookDetailPage> {
                           } else if (task != null &&
                               (task.status == DownloadStatus.queued ||
                                   task.status == DownloadStatus.downloading)) {
-                            downloadIcon = Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  value: task.progress,
-                                  strokeWidth: 2,
-                                ),
-                              ),
+                            downloadIcon = IconButton(
+                              tooltip: '查看下载任务',
+                              onPressed: _manageDownloads,
+                              icon: task.status == DownloadStatus.queued
+                                  ? const Icon(CupertinoIcons.clock, size: 18)
+                                  : SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                          value: task.progress,
+                                          strokeWidth: 2)),
                             );
                           } else {
                             downloadIcon = IconButton(
                               tooltip: task?.status == DownloadStatus.failed
-                                  ? '下载失败，点击重试'
+                                  ? '${task?.errorMessage ?? "下载失败"}，点击重试'
                                   : '离线缓存本章',
                               onPressed: () =>
                                   _onChapterDownloadTap(bookKey, chapter),

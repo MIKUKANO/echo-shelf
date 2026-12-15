@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:echo_shelf/core/download/download_manager.dart';
+import 'package:echo_shelf/core/models/audiobook.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -496,5 +499,70 @@ void main() {
     expect(stream.isLocalFile, isTrue);
     expect(stream.url.endsWith('.ogg'), isTrue);
     expect(await File(stream.url).readAsBytes(), plainBytes);
+  });
+
+  test(
+      'offline audio reports progress before completion and uses original format',
+      () async {
+    final root =
+        await Directory.systemTemp.createTemp('tingyu-offline-progress-');
+    addTearDown(() => root.delete(recursive: true));
+    final plain = Uint8List.fromList(
+        'OggS.......................................................'
+            .codeUnits);
+    final key = Qmc2Key.encodeEkey(List.generate(512, (i) => (i + 5) & 255));
+    final bytes = Uint8List.fromList(plain);
+    Qmc2Cipher.fromKey(Qmc2Key.fromEkey(key)).transformAt(0, bytes);
+    final payload = StreamController<List<int>>();
+    final client = MockClient.streaming((request, _) async {
+      if (request.url.host == 'cdn.example.com') {
+        return http.StreamedResponse(payload.stream, 200,
+            contentLength: bytes.length);
+      }
+      expect(request.url.queryParameters['quality'], '2');
+      final data = utf8.encode(jsonEncode({
+        'status': 0,
+        'data': {'path': 'https://cdn.example.com/song.mgg', 'ekey': key}
+      }));
+      return http.StreamedResponse(Stream.value(data), 200);
+    });
+    final provider = DeclarativeApiSourceProvider(
+        manifest: _buildSampleDeclarativeManifest(),
+        credentialStore: _MemoryCredStore({
+          'sample-api': {'cookie': 'test-fixture'}
+        }),
+        httpClient: client);
+    final m = DownloadManager(
+        qualityLookup: (_) => 'high',
+        cacheRootResolver: () async => root,
+        providerLookup: (_) => provider,
+        loadRecords: () => [],
+        saveRecords: (_) async {},
+        httpClient: client);
+    addTearDown(m.dispose);
+    await m.init();
+    final progress = Completer<void>(), done = Completer<void>();
+    m.addListener(() {
+      final task = m.activeTasks.firstOrNull;
+      if (!progress.isCompleted &&
+          task?.receivedBytes == 25 &&
+          task?.totalBytes == bytes.length) {
+        progress.complete();
+      }
+      if (task == null && !done.isCompleted) done.complete();
+    });
+    await m.enqueueChapter(
+        const Audiobook(id: 'b', sourceId: 'sample-api', title: '样书'),
+        const AudioChapter(id: 'c', bookId: 'b', title: '第一集', index: 0));
+    payload.add(bytes.sublist(0, 25));
+    await progress.future.timeout(const Duration(seconds: 5));
+    expect(m.allRecords, isEmpty);
+    payload.add(bytes.sublist(25));
+    await payload.close();
+    await done.future.timeout(const Duration(seconds: 5));
+    final file = File(m.allRecords.single.localPath);
+    expect(file.path, endsWith('.ogg'));
+    expect(await file.readAsBytes(), plain);
+    expect(root.listSync(recursive: true).whereType<File>(), hasLength(1));
   });
 }

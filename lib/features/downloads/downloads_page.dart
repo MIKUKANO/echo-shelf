@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/app_controller.dart';
@@ -24,6 +25,8 @@ class DownloadsPage extends StatefulWidget {
 }
 
 class _DownloadsPageState extends State<DownloadsPage> {
+  static const _exports = MethodChannel('com.echoshelf.echo_shelf/downloads');
+  String? _exportProgress;
   String _cachePath = '加载中…';
 
   @override
@@ -72,7 +75,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                     controller: pathController,
                     decoration: const InputDecoration(
                       labelText: '或输入目录路径',
-                      hintText: '/storage/emulated/0/Download/EchoShelfCache',
+                      hintText: '/storage/emulated/0/Download/听屿',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -109,31 +112,45 @@ class _DownloadsPageState extends State<DownloadsPage> {
 
     if (result == null || result.$1.isEmpty) return;
 
-    final moved = await widget.controller.setCustomCacheDir(
-      result.$1,
-      migrateExisting: result.$2,
-    );
-    await _refreshCachePath();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          result.$2 ? '缓存目录已更新，已迁移 $moved 个文件' : '缓存目录已更新，后续下载将保存至新位置',
+    try {
+      final moved = await widget.controller.setCustomCacheDir(
+        result.$1,
+        migrateExisting: result.$2,
+      );
+      await _refreshCachePath();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.$2 ? '缓存目录已更新，已迁移 $moved 个文件' : '缓存目录已更新，后续下载将保存至新位置',
+          ),
         ),
-      ),
-    );
+      );
+    } catch (e) {
+      _message(e is StateError ? e.message : '该目录无法写入，请重新选择');
+    }
+  }
+
+  void _message(String text) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    }
   }
 
   Future<void> _restoreDefaultCacheDir() async {
-    final moved = await widget.controller.setCustomCacheDir(
-      null,
-      migrateExisting: widget.controller.downloads.allRecords.isNotEmpty,
-    );
-    await _refreshCachePath();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已恢复默认缓存目录（迁移 $moved 个文件）')),
-    );
+    try {
+      final moved = await widget.controller.setCustomCacheDir(
+        null,
+        migrateExisting: widget.controller.downloads.allRecords.isNotEmpty,
+      );
+      await _refreshCachePath();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已恢复默认缓存目录（迁移 $moved 个文件）')),
+      );
+    } catch (e) {
+      _message(e is StateError ? e.message : '恢复缓存目录失败');
+    }
   }
 
   String _mediaLabel(CachedChapterRecord record) {
@@ -165,27 +182,75 @@ class _DownloadsPageState extends State<DownloadsPage> {
     }
   }
 
-  Future<void> _exportRecord(CachedChapterRecord rec, int section) async {
-    final targetPath = await widget.controller.pickDirectoryPath(
-      dialogTitle: '选择音频导出目录',
-    );
-    if (targetPath == null) return;
-
+  Future<void> _export(List<CachedChapterRecord> records) async {
+    if (_exportProgress != null || records.isEmpty) return;
+    final folder = DownloadManager.safeName(records.first.bookTitle);
+    var done = 0;
+    Directory? target;
+    String? location;
     try {
-      final exportedPath = await widget.controller.exportCachedChapter(
-        rec,
-        Directory(targetPath),
-        sectionNumber: section,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已导出至：$exportedPath')),
-      );
-    } catch (err) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('导出失败：$err')),
-      );
+      for (final rec in records) {
+        if (!mounted) return;
+        setState(() => _exportProgress = '正在导出 $done / ${records.length}');
+        if (Platform.isAndroid && target == null) {
+          location = await _exports.invokeMethod<String>('export', {
+            'folder': folder,
+            'path': rec.localPath,
+            'name': widget.controller.downloads
+                .cacheName(rec, p.extension(rec.localPath)),
+          });
+        }
+        if (location == null || target != null) {
+          if (target == null) {
+            final picked = await widget.controller
+                .pickDirectoryPath(dialogTitle: '选择导出目录');
+            if (picked == null) return;
+            target = Directory(p.join(picked, folder));
+          }
+          await widget.controller.exportCachedChapter(rec, target);
+          location = target.path;
+        }
+        done++;
+      }
+      _message('已导出 $done 个文件至 $location');
+    } catch (_) {
+      _message('已导出 $done 个文件，请检查剩余空间和目录权限');
+    } finally {
+      if (mounted) setState(() => _exportProgress = null);
+    }
+  }
+
+  Future<void> _organize() async {
+    try {
+      final manager = widget.controller.downloads;
+      final count = await manager
+          .migrateCacheTo(Directory(await manager.currentCacheDirectoryPath()));
+      _message('已整理 $count 个文件');
+    } catch (error) {
+      _message(error is StateError ? error.message : '整理失败，请检查目录权限或可用空间');
+    }
+  }
+
+  Future<void> _removeBook(String key, String title) async {
+    final yes = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+                title: const Text('删除整本缓存'),
+                content: Text('删除《$title》的缓存及下载任务？'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('取消')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('删除')),
+                ]));
+    if (yes == true && mounted) {
+      try {
+        await widget.controller.downloads.deleteBookCache(key);
+      } catch (_) {
+        _message('删除失败，请检查目录权限');
+      }
     }
   }
 
@@ -195,7 +260,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
       builder: (dialogContext) {
         return AlertDialog(
           title: const Text('清空全部离线缓存'),
-          content: const Text('确定删除所有已下载的章节音频文件吗？此操作无法撤销。'),
+          content: const Text('确定取消全部任务并删除所有已缓存的章节？'),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -210,7 +275,11 @@ class _DownloadsPageState extends State<DownloadsPage> {
       },
     );
     if (confirmed == true) {
-      await widget.controller.downloads.clearAllCache();
+      try {
+        await widget.controller.downloads.clearAllCache();
+      } catch (_) {
+        _message('清理失败，请检查目录权限');
+      }
     }
   }
 
@@ -235,7 +304,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
           appBar: AppBar(
             title: const Text('离线缓存管理'),
             actions: [
-              if (records.isNotEmpty)
+              if (records.isNotEmpty || tasks.isNotEmpty)
                 IconButton(
                   tooltip: '清空全部缓存',
                   onPressed: () => _confirmClearAll(context),
@@ -243,229 +312,330 @@ class _DownloadsPageState extends State<DownloadsPage> {
                 ),
             ],
           ),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
-            children: [
-              ArchivePanel(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          isCustomDir ? 'STORAGE · 自定义目录' : 'STORAGE · 默认目录',
-                          style: ArchiveDesign.codeStyle(
-                            context,
-                            color: colorScheme.primary,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text('缓存保存位置', style: AppTypography.sectionTitle(context)),
-                    const SizedBox(height: 6),
-                    Text(
-                      _cachePath,
-                      style: ArchiveDesign.codeStyle(context).copyWith(
-                        fontSize: 11.5,
-                        letterSpacing: 0.2,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        GlassPillButton(
-                          label: '更改目录',
-                          icon: CupertinoIcons.folder_badge_plus,
-                          onTap: _showChangeCacheDirDialog,
-                        ),
-                        if (isCustomDir)
-                          GlassPillButton(
-                            label: '恢复默认',
-                            onTap: _restoreDefaultCacheDir,
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              ArchivePanel(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 22,
-                      backgroundColor:
-                          colorScheme.primary.withValues(alpha: 0.12),
-                      child: Icon(
-                        Icons.offline_pin_rounded,
-                        color: colorScheme.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '已缓存 ${records.length} 个章节',
-                            style: AppTypography.sectionTitle(context),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            '共占用空间 ${formatByteSize(downloads.totalCacheBytes)}',
-                            style: AppTypography.mutedBody(context),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (tasks.isNotEmpty) ...[
-                const SizedBox(height: 20),
-                Text(
-                  '下载任务 (${tasks.length})',
-                  style: AppTypography.sectionTitle(context),
-                ),
-                const SizedBox(height: 8),
-                ...tasks.map((task) {
-                  final progress = task.progress;
-                  final isFailed = task.status == DownloadStatus.failed;
-                  final statusText = isFailed
-                      ? '下载失败：${task.errorMessage ?? ''}'
-                      : task.status == DownloadStatus.queued
-                          ? '等待队列中…'
-                          : task.totalBytes > 0
-                              ? '${formatByteSize(task.receivedBytes)} / '
-                                  '${formatByteSize(task.totalBytes)}'
-                              : formatByteSize(task.receivedBytes);
-
-                  return ArchivePanel(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding: const EdgeInsets.all(14),
+          body: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: CustomScrollView(slivers: [
+                SliverList.list(children: [
+                  const SizedBox(height: 8),
+                  if (_exportProgress != null)
+                    ListTile(
+                        title: Text(_exportProgress!),
+                        leading: const CupertinoActivityIndicator()),
+                  ArchivePanel(
+                    padding: const EdgeInsets.all(16),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          task.chapterTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        Row(
+                          children: [
+                            Text(
+                              isCustomDir
+                                  ? 'STORAGE · 自定义目录'
+                                  : 'STORAGE · 默认目录',
+                              style: ArchiveDesign.codeStyle(
+                                context,
+                                color: colorScheme.primary,
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 6),
-                        if (!isFailed) ...[
-                          LinearProgressIndicator(value: progress),
-                          const SizedBox(height: 6),
-                        ],
-                        Text(
-                          statusText,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: isFailed
-                              ? TextStyle(
-                                  fontSize: 12,
-                                  color: colorScheme.error,
-                                )
-                              : AppTypography.caption(context),
+                        Text('缓存保存位置',
+                            style: AppTypography.sectionTitle(context)),
+                        const SizedBox(height: 6),
+                        SelectableText(
+                          _cachePath,
+                          style: ArchiveDesign.codeStyle(context).copyWith(
+                            fontSize: 11.5,
+                            letterSpacing: 0.2,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            GlassPillButton(
+                              label: '更改目录',
+                              icon: CupertinoIcons.folder_badge_plus,
+                              onTap: _showChangeCacheDirDialog,
+                            ),
+                            if (records.isNotEmpty)
+                              GlassPillButton(
+                                  label: '整理到当前目录', onTap: _organize),
+                            if (isCustomDir)
+                              GlassPillButton(
+                                label: '恢复默认',
+                                onTap: _restoreDefaultCacheDir,
+                              ),
+                          ],
                         ),
                       ],
                     ),
-                  );
-                }),
-              ],
-              const SizedBox(height: 20),
-              Text('已缓存书籍', style: AppTypography.sectionTitle(context)),
-              const SizedBox(height: 8),
-              if (grouped.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 40),
-                  child: Center(
-                    child: Text(
-                      '暂无离线缓存',
-                      textAlign: TextAlign.center,
-                      style: AppTypography.mutedBody(context),
-                    ),
                   ),
-                )
-              else
-                ...grouped.entries.map((entry) {
-                  final bookRecords = entry.value
-                    ..sort((a, b) {
-                      final order = a.section.compareTo(b.section);
-                      return order != 0
-                          ? order
-                          : a.qualityId.compareTo(b.qualityId);
-                    });
-                  final bookTitle = bookRecords.first.bookTitle;
-                  final bookBytes = bookRecords.fold<int>(
-                    0,
-                    (sum, r) => sum + r.fileSizeBytes,
-                  );
-
-                  return ArchivePanel(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    child: ExpansionTile(
-                      shape: const Border(),
-                      title: Text(
-                        bookTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        '${bookRecords.map((r) => r.chapterId).toSet().length} 章 · ${formatByteSize(bookBytes)}',
-                        style: AppTypography.caption(context),
-                      ),
-                      trailing: IconButton(
-                        tooltip: '删除整本缓存',
-                        onPressed: () => downloads.deleteBookCache(entry.key),
-                        icon: const Icon(Icons.delete_outline_rounded),
-                      ),
-                      children: List.generate(bookRecords.length, (i) {
-                        final rec = bookRecords[i];
-                        return ListTile(
-                          dense: true,
-                          title: Text(
-                            rec.chapterTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                  const SizedBox(height: 12),
+                  ArchivePanel(
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 22,
+                          backgroundColor:
+                              colorScheme.primary.withValues(alpha: 0.12),
+                          child: Icon(
+                            Icons.offline_pin_rounded,
+                            color: colorScheme.primary,
                           ),
-                          subtitle: Text(_mediaLabel(rec)),
-                          onTap: () => _play(rec),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              IconButton(
-                                tooltip: '导出到本地目录',
-                                onPressed: () => _exportRecord(
-                                    rec, rec.section > 0 ? rec.section : i + 1),
-                                icon: const Icon(
-                                  Icons.drive_file_move_outlined,
-                                  size: 18,
-                                ),
+                              Text(
+                                '已缓存 ${records.length} 个章节',
+                                style: AppTypography.sectionTitle(context),
                               ),
-                              IconButton(
-                                tooltip: '删除该章缓存',
-                                onPressed: () => downloads.deleteChapterCache(
-                                  rec.bookKey,
-                                  rec.chapterId,
-                                  qualityId: rec.qualityId,
-                                ),
-                                icon: const Icon(Icons.close_rounded, size: 18),
+                              const SizedBox(height: 3),
+                              Text(
+                                '共占用空间 ${formatByteSize(downloads.totalCacheBytes)}',
+                                style: AppTypography.mutedBody(context),
                               ),
                             ],
                           ),
-                        );
-                      }),
+                        ),
+                      ],
                     ),
-                  );
-                }),
-            ],
-          ),
+                  ),
+                  if (tasks.isNotEmpty) ...[
+                    const SizedBox(height: 20),
+                    Row(children: [
+                      Expanded(
+                          child: Text('下载任务 (${tasks.length})',
+                              style: AppTypography.sectionTitle(context))),
+                      TextButton(
+                          onPressed: () async {
+                            final confirmed = await showDialog<bool>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                        title: const Text('取消所有未完成任务？'),
+                                        actions: [
+                                          TextButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(ctx, false),
+                                              child: const Text('返回')),
+                                          FilledButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(ctx, true),
+                                              child: const Text('取消全部')),
+                                        ]));
+                            if (confirmed == true && mounted) {
+                              try {
+                                await downloads.cancelAllTasks();
+                              } catch (_) {
+                                _message('无法保存任务状态');
+                              }
+                            }
+                          },
+                          child: const Text('取消全部')),
+                    ]),
+                    const SizedBox(height: 8),
+                  ],
+                ]),
+                SliverList.builder(
+                    itemCount: tasks.length,
+                    itemBuilder: (context, i) {
+                      final task = tasks[i];
+                      final progress = task.progress;
+                      final tiers = widget.controller.registry
+                          .installedManifestFor(task.bookKey.split('::').first)
+                          ?.playback
+                          ?.qualities;
+                      final tier = tiers
+                          ?.where((q) => q.id == task.qualityId)
+                          .firstOrNull
+                          ?.label;
+                      final isFailed = task.status == DownloadStatus.failed;
+                      final statusText = isFailed
+                          ? '下载失败：${task.errorMessage ?? ''}'
+                          : task.status == DownloadStatus.queued
+                              ? '等待队列中…'
+                              : task.totalBytes > 0
+                                  ? '${formatByteSize(task.receivedBytes)} / '
+                                      '${formatByteSize(task.totalBytes)}'
+                                  : task.receivedBytes == 0
+                                      ? '正在连接音源…'
+                                      : formatByteSize(task.receivedBytes);
+
+                      return ArchivePanel(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(children: [
+                              Expanded(
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                    Text(
+                                        tier == null
+                                            ? task.bookTitle
+                                            : '${task.bookTitle} · $tier',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTypography.caption(context)),
+                                    Text(task.chapterTitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w600)),
+                                  ])),
+                              if (isFailed)
+                                IconButton(
+                                    tooltip: '重试',
+                                    onPressed: () => downloads.retry(task),
+                                    icon: const Icon(Icons.refresh_rounded)),
+                              IconButton(
+                                  tooltip: '取消任务',
+                                  onPressed: () async {
+                                    try {
+                                      await downloads.cancel(task);
+                                    } catch (_) {
+                                      _message('无法保存任务状态');
+                                    }
+                                  },
+                                  icon: const Icon(Icons.close_rounded)),
+                            ]),
+                            const SizedBox(height: 6),
+                            if (!isFailed) ...[
+                              LinearProgressIndicator(value: progress),
+                              const SizedBox(height: 6),
+                            ],
+                            Text(
+                              statusText,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: isFailed
+                                  ? TextStyle(
+                                      fontSize: 12,
+                                      color: colorScheme.error,
+                                    )
+                                  : AppTypography.caption(context),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                SliverList.list(children: [
+                  const SizedBox(height: 20),
+                  Text('已缓存书籍', style: AppTypography.sectionTitle(context)),
+                  const SizedBox(height: 8),
+                  if (grouped.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 40),
+                      child: Center(
+                        child: Text(
+                          '暂无离线缓存',
+                          textAlign: TextAlign.center,
+                          style: AppTypography.mutedBody(context),
+                        ),
+                      ),
+                    )
+                  else
+                    ...grouped.entries.map((entry) {
+                      final bookRecords = entry.value
+                        ..sort((a, b) {
+                          final order = a.section.compareTo(b.section);
+                          return order != 0
+                              ? order
+                              : a.qualityId.compareTo(b.qualityId);
+                        });
+                      final bookTitle = bookRecords.first.bookTitle;
+                      final bookBytes = bookRecords.fold<int>(
+                        0,
+                        (sum, r) => sum + r.fileSizeBytes,
+                      );
+
+                      return ArchivePanel(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        child: ExpansionTile(
+                          shape: const Border(),
+                          title: Text(
+                            bookTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            '${bookRecords.map((r) => r.chapterId).toSet().length} 章 · ${formatByteSize(bookBytes)}',
+                            style: AppTypography.caption(context),
+                          ),
+                          key: PageStorageKey(entry.key),
+                          trailing: PopupMenuButton<String>(
+                              tooltip: '管理缓存',
+                              onSelected: (action) {
+                                if (action == 'export') _export(bookRecords);
+                                if (action == 'remove') {
+                                  _removeBook(entry.key, bookTitle);
+                                }
+                              },
+                              itemBuilder: (_) => [
+                                    PopupMenuItem(
+                                        value: 'export',
+                                        enabled: _exportProgress == null,
+                                        child: const Text('导出整本缓存')),
+                                    const PopupMenuItem(
+                                        value: 'remove', child: Text('删除整本缓存')),
+                                  ]),
+                          children: List.generate(bookRecords.length, (i) {
+                            final rec = bookRecords[i];
+                            return ListTile(
+                              dense: true,
+                              title: Text(
+                                rec.chapterTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Text(_mediaLabel(rec)),
+                              onTap: () => _play(rec),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: '导出到本地目录',
+                                    onPressed: _exportProgress != null
+                                        ? null
+                                        : () => _export([rec]),
+                                    icon: const Icon(
+                                      Icons.drive_file_move_outlined,
+                                      size: 18,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '删除该章缓存',
+                                    onPressed: () async {
+                                      try {
+                                        await downloads.deleteChapterCache(
+                                            rec.bookKey, rec.chapterId,
+                                            qualityId: rec.qualityId);
+                                      } catch (_) {
+                                        _message('删除失败，请检查目录权限');
+                                      }
+                                    },
+                                    icon: const Icon(Icons.close_rounded,
+                                        size: 18),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
+                        ),
+                      );
+                    }),
+                  const SizedBox(height: 36),
+                ]),
+              ])),
         );
       },
     );

@@ -174,7 +174,11 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
 
   @override
   Future<AudioStreamSource> resolveStream(AudioChapter chapter,
-      {String? qualityId}) async {
+      {String? qualityId,
+      Directory? downloadDirectory,
+      String? downloadStem,
+      void Function(int, int)? onProgress,
+      Future<void>? abortTrigger}) async {
     final action = _rules.stream;
     if (action == null || action.path.isEmpty) {
       return AudioStreamSource(
@@ -264,6 +268,21 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
     }
 
     if (encrypted) {
+      // An offline transfer owns its staging file and cancellation. Never
+      // cancel or prune the temporary file used by the active player.
+      if (downloadDirectory != null && downloadStem != null) {
+        final media =
+            await Qmc2MediaDownloader(client: _httpClient).downloadAndDecrypt(
+          uri: Uri.parse(streamUrl),
+          headers: streamHeaders,
+          ekey: ekey,
+          outputDir: downloadDirectory,
+          fileStem: downloadStem,
+          onProgress: onProgress,
+          abortTrigger: abortTrigger,
+        );
+        return AudioStreamSource(url: media.file.path, isLocalFile: true);
+      }
       final decryptedFile = await _resolveDecryptedFile(
         chapter: chapter,
         quality: qualityParam,
@@ -366,9 +385,10 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
       headers[_manifest.auth.cookieHeader] = authValue;
     }
 
-    final response = method == 'POST'
-        ? await _httpClient.post(uri, headers: headers)
-        : await _httpClient.get(uri, headers: headers);
+    final response = await (method == 'POST'
+            ? _httpClient.post(uri, headers: headers)
+            : _httpClient.get(uri, headers: headers))
+        .timeout(const Duration(seconds: 20));
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception('音源请求失败 (HTTP ${response.statusCode})');

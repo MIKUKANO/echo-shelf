@@ -18,10 +18,23 @@ import java.util.Arrays;
 public class MainActivity extends AudioServiceActivity {
     private static final int INSTALL_PERMISSION = 3731;
     private MethodChannel updates;
+    private MethodChannel exports;
     private MethodChannel.Result pending;
 
     @Override public void configureFlutterEngine(@NonNull FlutterEngine engine) {
         super.configureFlutterEngine(engine);
+        exports = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(),
+                "com.echoshelf.echo_shelf/downloads");
+        exports.setMethodCallHandler((call, result) -> {
+            if (!call.method.equals("export")) {
+                result.notImplemented();
+            } else if (Build.VERSION.SDK_INT < 29) {
+                result.success(null);
+            } else {
+                AudioExport.save(this, call.argument("path"), call.argument("folder"),
+                        call.argument("name"), result);
+            }
+        });
         updates = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(),
                 "com.echoshelf.echo_shelf/update");
         updates.setMethodCallHandler((call, result) -> {
@@ -37,6 +50,7 @@ public class MainActivity extends AudioServiceActivity {
     }
 
     @Override public void cleanUpFlutterEngine(@NonNull FlutterEngine engine) {
+        if (exports != null) exports.setMethodCallHandler(null);
         if (updates != null) updates.setMethodCallHandler(null);
         if (pending != null) finishRequest("安装已中断");
         super.cleanUpFlutterEngine(engine);
