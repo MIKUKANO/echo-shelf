@@ -18,11 +18,13 @@ import 'package:http/testing.dart';
 
 class _Documents extends AudioFolders {
   bool denied = false;
+  bool unavailable = false;
   final data = <String, List<int>>{};
   @override
   Future<String> store(
       String tree, String source, String folder, String name, int size) async {
     if (denied) throw PlatformException(code: 'access');
+    if (unavailable) throw PlatformException(code: 'io');
     final uri = '$tree/document/7';
     final bytes = await File(source).readAsBytes();
     expect(bytes.length, size);
@@ -631,6 +633,75 @@ void main() {
     expect(provider.resolveCalls, 1);
     expect(File(manager.allRecords.single.localPath).readAsStringSync(),
         'ID3...sample');
+  });
+
+  test(
+      'a temporary document write failure preserves the download and folder, then migrates without fetching again',
+      () async {
+    final root = await Directory.systemTemp.createTemp('tingyu-provider-');
+    addTearDown(() => root.delete(recursive: true));
+    final docs = _Documents()..unavailable = true;
+    const tree = 'content://storage/tree/books';
+    final provider = _StubRemoteProvider();
+    var notices = 0;
+    final manager = DownloadManager(
+        cacheRootResolver: () async => root,
+        providerLookup: (_) => provider,
+        folders: docs,
+        documentTree: () => tree,
+        onStorageFallback: () async => fail('the grant is still valid'),
+        onTemporaryStorageFallback: () => notices++,
+        loadRecords: () => [],
+        saveRecords: (_) async {},
+        httpClient:
+            MockClient((_) async => http.Response('ID3...sample', 200)));
+    addTearDown(manager.dispose);
+    await manager.init();
+    await manager.enqueueChapter(book, ch1);
+    await manager.whenIdle;
+    expect(notices, 1);
+    expect(manager.activeTasks, isEmpty);
+    final local = File(manager.allRecords.single.localPath);
+    expect(await local.readAsString(), 'ID3...sample');
+    docs.unavailable = false;
+    expect(await manager.migrateCacheTo(root, tree: tree), 1);
+    expect(manager.allRecords.single.localPath, startsWith('$tree/'));
+    expect(await local.exists(), isFalse);
+    expect(String.fromCharCodes(docs.data.values.single), 'ID3...sample');
+    expect(provider.resolveCalls, 1);
+  });
+
+  test('source rejection does not clear folder permission and can be retried',
+      () async {
+    final root = await Directory.systemTemp.createTemp('tingyu-retry-');
+    addTearDown(() => root.delete(recursive: true));
+    final docs = _Documents();
+    final provider = _StubRemoteProvider();
+    var rejected = true;
+    final manager = DownloadManager(
+        cacheRootResolver: () async => root,
+        providerLookup: (_) => provider,
+        folders: docs,
+        documentTree: () => 'content://storage/tree/books',
+        onStorageFallback: () async => fail('not a storage failure'),
+        onTemporaryStorageFallback: () => fail('no partial cache'),
+        loadRecords: () => [],
+        saveRecords: (_) async {},
+        httpClient: MockClient((_) async => rejected
+            ? http.Response('forbidden', 403)
+            : http.Response('ID3...sample', 200)));
+    addTearDown(manager.dispose);
+    await manager.init();
+    await manager.enqueueChapter(book, ch1);
+    await manager.whenIdle;
+    final failed = manager.activeTasks.single;
+    expect(failed.errorMessage, contains('音源拒绝下载（HTTP 403）'));
+    expect(manager.allRecords, isEmpty);
+    rejected = false;
+    await manager.retry(failed);
+    await manager.whenIdle;
+    expect(manager.activeTasks, isEmpty);
+    expect(manager.allRecords.single.localPath, docs.data.keys.single);
   });
 
   test('document folder cache survives restart and returns to private storage',

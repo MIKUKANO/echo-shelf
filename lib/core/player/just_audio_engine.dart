@@ -25,7 +25,8 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
     });
     _durationSub = _player.durationStream.listen((duration) {
       final current = mediaItem.value;
-      if (current != null &&
+      if (!switching &&
+          current != null &&
           duration != null &&
           duration > Duration.zero &&
           current.duration != duration) {
@@ -48,7 +49,8 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> Function()? onSkipToNext;
   Future<void> Function()? onSkipToPrevious;
 
-  void updateNowPlaying(AudioTrackMeta meta) {
+  bool switching = false;
+  void updateNowPlaying(AudioTrackMeta meta, Duration? actualDuration) {
     _hasPrevious = meta.hasPrevious;
     _hasNext = meta.hasNext;
     final parsedArt =
@@ -62,7 +64,8 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
             .where((v) => v.trim().isNotEmpty)
             .join(' · '),
         artUri: parsedArt != null && parsedArt.hasScheme ? parsedArt : null,
-        duration: meta.duration > Duration.zero ? meta.duration : null,
+        duration: actualDuration ??
+            (meta.duration > Duration.zero ? meta.duration : null),
       ),
     );
   }
@@ -127,6 +130,7 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> setSpeed(double speed) => _player.setSpeed(speed);
 
   void _broadcastPlaybackState(PlaybackEvent event) {
+    if (switching) return;
     final playing = _player.playing;
     playbackState.add(
       playbackState.value.copyWith(
@@ -189,6 +193,7 @@ class JustAudioEngine implements AudioEngine, SystemSeekSteps {
   }
 
   bool _disposed = false;
+  bool _switching = false;
 
   AudioEngineSnapshot _snapshot = const AudioEngineSnapshot();
   final List<StreamSubscription<dynamic>> _subs = [];
@@ -238,9 +243,10 @@ class JustAudioEngine implements AudioEngine, SystemSeekSteps {
     }));
 
     _subs.add(
-      _player.positionStream.listen((pos) {
+      _player.positionStream.listen((_) {
         if (_player.processingState == ProcessingState.idle) return;
-        _emit(_snapshot.copyWith(position: pos, completed: false));
+        // The stream can have an old tick in flight when the source changes.
+        _emit(_snapshot.copyWith(position: _player.position, completed: false));
       }),
     );
 
@@ -310,7 +316,7 @@ class JustAudioEngine implements AudioEngine, SystemSeekSteps {
   }
 
   void _emit(AudioEngineSnapshot next) {
-    if (_disposed) return;
+    if (_disposed || _switching) return;
     _snapshot = next;
     _stateController.add(next);
   }
@@ -325,13 +331,6 @@ class JustAudioEngine implements AudioEngine, SystemSeekSteps {
     final generation = ++_generation;
     await initialize();
     if (_disposed || generation != _generation) return;
-    _snapshot = AudioEngineSnapshot(
-        position: initialPosition,
-        duration: meta.duration,
-        speed: speed,
-        buffering: true);
-    _handler?.updateNowPlaying(meta);
-
     final audioSource =
         source.isLocalFile && !source.url.startsWith('content://')
             ? AudioSource.file(source.url)
@@ -340,13 +339,30 @@ class JustAudioEngine implements AudioEngine, SystemSeekSteps {
                 headers: source.headers.isEmpty ? null : source.headers,
               );
 
-    await _player.setAudioSource(
-      audioSource,
-      initialPosition: initialPosition,
-    );
-    if (_disposed || generation != _generation) return;
-    await _player.setSpeed(speed);
-    if (_disposed || generation != _generation) return;
+    _switching = true;
+    _handler?.switching = true;
+    try {
+      final actualDuration = await _player.setAudioSource(
+        audioSource,
+        initialIndex: 0,
+        initialPosition: initialPosition,
+      );
+      if (_disposed || generation != _generation) return;
+      await _player.setSpeed(speed);
+      if (_disposed || generation != _generation) return;
+      _snapshot = AudioEngineSnapshot(
+          loadId: meta.loadId,
+          position: initialPosition,
+          duration: actualDuration ?? meta.duration,
+          speed: speed);
+      _handler?.updateNowPlaying(meta, actualDuration);
+    } finally {
+      if (generation == _generation) {
+        _switching = false;
+        _handler?.switching = false;
+      }
+    }
+    _emit(_snapshot);
     _start();
   }
 
@@ -377,6 +393,8 @@ class JustAudioEngine implements AudioEngine, SystemSeekSteps {
   @override
   Future<void> stop() async {
     _generation++;
+    _switching = false;
+    _handler?.switching = false;
     await _player.stop();
   }
 

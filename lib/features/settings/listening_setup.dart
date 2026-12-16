@@ -6,15 +6,19 @@ import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../app/app_controller.dart';
+import '../../core/player/player_controller.dart';
 import '../../core/storage/audio_folders.dart';
 import '../../core/theme/archive_design.dart';
 import '../../core/theme/tingyu_mark.dart';
 
+enum ListeningSection { firstRun, storage, playback }
+
 class ListeningSetup extends StatefulWidget {
   const ListeningSetup(
-      {super.key, required this.controller, this.firstRun = false});
+      {super.key, required this.controller, required this.section});
   final AppController controller;
-  final bool firstRun;
+  final ListeningSection section;
+  bool get firstRun => section == ListeningSection.firstRun;
   @override
   State<ListeningSetup> createState() => _ListeningSetupState();
 }
@@ -22,6 +26,8 @@ class ListeningSetup extends StatefulWidget {
 class _ListeningSetupState extends State<ListeningSetup>
     with WidgetsBindingObserver {
   bool _busy = false, _hasNotification = true, _showNotification = false;
+  bool _supportsDownloads = false;
+  String? _storageMessage;
   late String? _folder = widget.controller.customCacheDir;
   @override
   void initState() {
@@ -45,6 +51,8 @@ class _ListeningSetupState extends State<ListeningSetup>
     if (!Platform.isAndroid) return;
     try {
       final sdk = await AudioFolders.sdk();
+      if (mounted) setState(() => _supportsDownloads = sdk >= 29);
+      if (widget.section == ListeningSection.storage) return;
       final allowed = await AudioFolders.notifications();
       if (mounted) {
         setState(() {
@@ -82,16 +90,33 @@ class _ListeningSetupState extends State<ListeningSetup>
     }
   }
 
-  Future<void> _choose() async {
+  Future<void> _choose({bool pick = true, String? location}) async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _storageMessage = null;
+    });
     try {
-      final path = await widget.controller.chooseCacheLocation();
-      if (path != null && mounted) setState(() => _folder = path);
+      final c = widget.controller;
+      final path = pick ? await c.chooseCacheLocation() : location;
+      if (!mounted) return;
+      if (pick && path == null) {
+        setState(() => _storageMessage = '未选择文件夹，已保留原位置。');
+        return;
+      }
+      // Commit as soon as Android returns the grant. Back must not discard it.
+      await c.setCustomCacheDir(path);
+      if (mounted) {
+        setState(() {
+          _folder = c.customCacheDir;
+          _storageMessage = '已保存 · ${c.storageLabel}';
+        });
+      }
     } catch (e) {
       if (mounted) {
-        _notify(
-            e is PlatformException ? e.message ?? '请选择可读写的文件夹' : '无法选择文件夹，请重试');
+        setState(() => _storageMessage = e is PlatformException
+            ? e.message ?? '请选择可读写的文件夹'
+            : '无法保存，请检查存储空间或更换目录');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -102,17 +127,7 @@ class _ListeningSetupState extends State<ListeningSetup>
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final c = widget.controller;
-      if (_folder != c.customCacheDir ||
-          _folder != null ||
-          c.storageNotice != null) {
-        await c.setCustomCacheDir(_folder);
-      }
-      if (widget.firstRun) {
-        await c.completeSetup();
-      } else if (mounted) {
-        Navigator.pop(context);
-      }
+      await widget.controller.completeSetup();
     } catch (e) {
       if (mounted) {
         _notify(e is PlatformException
@@ -127,14 +142,19 @@ class _ListeningSetupState extends State<ListeningSetup>
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
-    final custom = _folder != null;
+    final custom = _folder != null && _folder != AudioFolders.downloads;
     Widget check(bool active) => Icon(
         active
             ? Icons.check_circle_rounded
             : Icons.radio_button_unchecked_rounded,
         color: active ? primary : Theme.of(context).colorScheme.outline);
     return Scaffold(
-        appBar: widget.firstRun ? null : AppBar(title: const Text('存储与后台播放')),
+        appBar: widget.firstRun
+            ? null
+            : AppBar(
+                title: Text(widget.section == ListeningSection.storage
+                    ? '缓存位置'
+                    : '播放设置')),
         body: SafeArea(
             child: Center(
                 child: ConstrainedBox(
@@ -157,37 +177,67 @@ class _ListeningSetupState extends State<ListeningSetup>
                                 style: Theme.of(context).textTheme.bodyMedium),
                             const SizedBox(height: 28),
                           ],
-                          const ArchiveSectionHeader(title: '离线音频存放位置'),
-                          const SizedBox(height: 12),
-                          ArchivePanel(
-                              child: Column(children: [
-                            ListTile(
-                                leading: const Icon(
-                                    CupertinoIcons.device_phone_portrait),
-                                title: const Text('应用专用目录'),
-                                trailing: check(!custom),
-                                subtitle: const Text('无需额外授权，卸载应用时会一并清除。'),
-                                onTap: _busy
-                                    ? null
-                                    : () => setState(() => _folder = null)),
-                            const ArchiveRule(),
-                            ListTile(
-                                leading: const Icon(CupertinoIcons.folder),
-                                title: const Text('自选文件夹'),
-                                trailing: check(custom),
-                                subtitle: custom
-                                    ? Text(AudioFolders.label(_folder),
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis)
-                                    : const Text('在系统文件管理器中新建或选择一个文件夹，允许听屿读写。'),
-                                onTap: _busy ? null : _choose),
-                          ])),
-                          if (!widget.firstRun &&
-                              widget.controller.downloads.allRecords.isNotEmpty)
-                            const Padding(
-                                padding: EdgeInsets.only(top: 12),
-                                child: Text('更改位置只影响新下载。已有缓存可在「离线缓存管理」中迁移。')),
-                          if (Platform.isAndroid) ...[
+                          if (widget.section == ListeningSection.playback)
+                            _SeekPreferences(player: widget.controller.player),
+                          if (widget.section != ListeningSection.playback) ...[
+                            if (widget.firstRun) ...[
+                              const ArchiveSectionHeader(title: '缓存位置'),
+                              const SizedBox(height: 12),
+                            ],
+                            ArchivePanel(
+                                child: Column(children: [
+                              ListTile(
+                                  leading: const Icon(
+                                      CupertinoIcons.device_phone_portrait),
+                                  title: const Text('应用专用目录'),
+                                  trailing: check(_folder == null),
+                                  subtitle: const Text('卸载听屿时会一并清除。'),
+                                  onTap: _busy
+                                      ? null
+                                      : () => _choose(pick: false)),
+                              const ArchiveRule(),
+                              ListTile(
+                                  leading: const Icon(CupertinoIcons.folder),
+                                  title: const Text('自选文件夹'),
+                                  trailing: check(custom),
+                                  subtitle: custom
+                                      ? Text(AudioFolders.label(_folder),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis)
+                                      : const Text(AudioFolders.pickerHelp),
+                                  onTap: _busy ? null : () => _choose()),
+                              if (_supportsDownloads) ...[
+                                const ArchiveRule(),
+                                ListTile(
+                                    leading: const Icon(
+                                        CupertinoIcons.arrow_down_circle),
+                                    title: const Text('下载 / 听屿缓存'),
+                                    subtitle: const Text('无需授权，可在下载目录中查看。'),
+                                    trailing: check(
+                                        _folder == AudioFolders.downloads),
+                                    onTap: _busy
+                                        ? null
+                                        : () => _choose(
+                                            pick: false,
+                                            location: AudioFolders.downloads)),
+                              ],
+                            ])),
+                            if (_storageMessage != null)
+                              Padding(
+                                  padding: const EdgeInsets.only(top: 10),
+                                  child: Semantics(
+                                      liveRegion: true,
+                                      child: Text(_storageMessage!))),
+                            if (!widget.firstRun &&
+                                widget
+                                    .controller.downloads.allRecords.isNotEmpty)
+                              const Padding(
+                                  padding: EdgeInsets.only(top: 12),
+                                  child: Text(
+                                      '新下载的章节会保存到这里。要迁移已有缓存，请到「离线缓存」点「整理到当前目录」。')),
+                          ],
+                          if (Platform.isAndroid &&
+                              widget.section != ListeningSection.storage) ...[
                             const SizedBox(height: 28),
                             const ArchiveSectionHeader(title: '后台播放'),
                             const SizedBox(height: 12),
@@ -205,21 +255,57 @@ class _ListeningSetupState extends State<ListeningSetup>
                               ],
                               const ListTile(
                                   leading: Icon(CupertinoIcons.battery_100),
-                                  title: Text('系统后台与电池设置'),
-                                  subtitle: Text('锁屏后如果播放中断，请在应用的电池设置中允许后台运行。'),
+                                  title: Text('后台运行权限'),
+                                  subtitle: Text('锁屏后播放中断？在电池设置中允许后台运行。'),
                                   trailing: Icon(CupertinoIcons.arrow_up_right,
                                       size: 17),
                                   onTap: openAppSettings),
                             ])),
                           ],
-                          const SizedBox(height: 36),
-                          FilledButton(
-                              onPressed: _busy ? null : _save,
-                              style: FilledButton.styleFrom(
-                                  minimumSize: const Size.fromHeight(52)),
-                              child: _busy
-                                  ? const CupertinoActivityIndicator()
-                                  : Text(widget.firstRun ? '开始听书' : '保存设置')),
+                          if (widget.firstRun) ...[
+                            const SizedBox(height: 36),
+                            FilledButton(
+                                onPressed: _busy ? null : _save,
+                                style: FilledButton.styleFrom(
+                                    minimumSize: const Size.fromHeight(52)),
+                                child: _busy
+                                    ? const CupertinoActivityIndicator()
+                                    : const Text('开始听书')),
+                          ],
                         ])))));
+  }
+}
+
+class _SeekPreferences extends StatelessWidget {
+  const _SeekPreferences({required this.player});
+  final PlayerController player;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget options(String title, int selected, ValueChanged<int> change) =>
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          ArchiveSectionHeader(title: title),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 4, children: [
+            for (final seconds in PlayerController.seekStepPresets)
+              ChoiceChip(
+                label: Text('$seconds 秒'),
+                selected: seconds == selected,
+                showCheckmark: false,
+                onSelected: (_) => change(seconds),
+              ),
+          ]),
+        ]);
+
+    return ListenableBuilder(
+        listenable: player,
+        builder: (context, _) =>
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              options('每次快退', player.rewindSeconds,
+                  (seconds) => player.setSeekSteps(rewindSec: seconds)),
+              const SizedBox(height: 20),
+              options('每次快进', player.forwardSeconds,
+                  (seconds) => player.setSeekSteps(forwardSec: seconds)),
+            ]));
   }
 }

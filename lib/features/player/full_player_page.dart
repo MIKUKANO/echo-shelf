@@ -58,6 +58,7 @@ class FullPlayerPage extends StatefulWidget {
 
 class _FullPlayerPageState extends State<FullPlayerPage> {
   double? _dragSeconds;
+  int? _dragLoad;
   bool _showDescriptionCard = false;
 
   Future<void> _showSpeedSheet(PlayerController player) async {
@@ -397,7 +398,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
   }
 
   Future<void> _showPlaybackOptionsSheet(PlayerController player) async {
-    const stepPresets = [5, 10, 15, 30, 60];
+    const stepPresets = PlayerController.seekStepPresets;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -684,13 +685,15 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
         }
 
         final inShelf = widget.controller.isInBookshelf(book.id, book.sourceId);
-        final totalSeconds = player.duration.inSeconds > 0
-            ? player.duration.inSeconds.toDouble()
+        final load = player.activeLoad;
+        final drag = _dragLoad == load ? _dragSeconds : null;
+        final totalSeconds = player.duration.inMilliseconds > 0
+            ? player.duration.inMilliseconds / 1000
             : 1.0;
-        final currentSeconds =
-            (_dragSeconds ?? player.position.inSeconds.toDouble())
-                .clamp(0.0, totalSeconds);
-        final displayPosition = Duration(seconds: currentSeconds.round());
+        final currentSeconds = (drag ?? player.position.inMilliseconds / 1000)
+            .clamp(0.0, totalSeconds);
+        final displayPosition =
+            Duration(milliseconds: (currentSeconds * 1000).round());
         final remaining = player.duration > displayPosition
             ? player.duration - displayPosition
             : Duration.zero;
@@ -904,7 +907,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                               children: [
                                 SizedBox(
                                   height: 24,
-                                  child: _dragSeconds != null
+                                  child: drag != null
                                       ? Center(
                                           child: GlassSurface(
                                             borderRadius:
@@ -927,19 +930,34 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                       : null,
                                 ),
                                 Slider(
+                                  key: ValueKey(load),
                                   min: 0,
                                   max: totalSeconds,
                                   value: currentSeconds,
                                   onChanged: canSeek
-                                      ? (value) =>
-                                          setState(() => _dragSeconds = value)
+                                      ? (value) {
+                                          if (!mounted ||
+                                              player.activeLoad != load) {
+                                            return;
+                                          }
+                                          setState(() {
+                                            _dragLoad = load;
+                                            _dragSeconds = value;
+                                          });
+                                        }
                                       : null,
                                   onChangeEnd: canSeek
                                       ? (value) {
+                                          if (!mounted ||
+                                              player.activeLoad != load) {
+                                            return;
+                                          }
                                           HapticFeedback.selectionClick();
                                           setState(() => _dragSeconds = null);
                                           player.seekTo(
-                                            Duration(seconds: value.round()),
+                                            Duration(
+                                                milliseconds:
+                                                    (value * 1000).round()),
                                           );
                                         }
                                       : null,

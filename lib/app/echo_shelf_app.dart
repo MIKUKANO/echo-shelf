@@ -48,7 +48,9 @@ class _EchoShelfAppState extends State<EchoShelfApp> {
           home: !_controller.initialized
               ? const Scaffold(body: Center(child: CircularProgressIndicator()))
               : _controller.needsSetup
-                  ? ListeningSetup(controller: _controller, firstRun: true)
+                  ? ListeningSetup(
+                      controller: _controller,
+                      section: ListeningSection.firstRun)
                   : HomeShell(controller: _controller),
         );
       },

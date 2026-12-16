@@ -8,6 +8,7 @@ import '../../app/app_controller.dart';
 import '../../core/download/download_manager.dart';
 import '../../core/models/cached_chapter.dart';
 import '../../core/models/quality_formatter.dart';
+import '../../core/storage/audio_folders.dart';
 import '../player/full_player_page.dart';
 import 'package:path/path.dart' as p;
 import '../../core/theme/app_typography.dart';
@@ -31,7 +32,11 @@ class _DownloadsPageState extends State<DownloadsPage> {
     final controller = widget.controller;
     try {
       final path = await controller.chooseCacheLocation();
-      if (path == null || !mounted) return;
+      if (!mounted) return;
+      if (path == null) {
+        _message('未更改目录。${AudioFolders.pickerHelp}');
+        return;
+      }
       var move = false;
       if (controller.downloads.allRecords.isNotEmpty) {
         final choice = await showDialog<bool>(

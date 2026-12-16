@@ -20,6 +20,8 @@ enum SleepTimerMode {
 
 /// High-level playback state controller handling queue, resume memory, skip intro/outro, and sleep timer.
 class PlayerController extends ChangeNotifier {
+  static const seekStepPresets = [5, 10, 15, 30, 60];
+
   PlayerController({
     required AudioEngine engine,
     required AudioSourceProvider? Function(String sourceId) providerLookup,
@@ -106,6 +108,8 @@ class PlayerController extends ChangeNotifier {
   bool _handlingCompletion = false;
   bool _disposed = false;
   int _loadToken = 0;
+  int _activeLoad = 0;
+  int get activeLoad => _activeLoad;
   bool _resolving = false;
   bool _loadingEngine = false;
   final void Function(String)? onCacheUnavailable;
@@ -208,6 +212,7 @@ class PlayerController extends ChangeNotifier {
 
     final bookKey = bookKeyFor(book.sourceId, book.id);
     final token = ++_loadToken;
+    _activeLoad = token;
     final priorLoad = _loadingEngine;
     _resolving = true;
     _loadingEngine = false;
@@ -219,6 +224,13 @@ class PlayerController extends ChangeNotifier {
     final hasValidCache = cachedPath != null &&
         cachedPath.isNotEmpty &&
         (AudioFolders.document(cachedPath) || File(cachedPath).existsSync());
+
+    // A missing file or provider must not inherit the previous chapter's end.
+    _handlingCompletion = false;
+    _isPlayingFromCache = hasValidCache;
+    _position = initialPosition;
+    _duration =
+        Duration(milliseconds: chapter.durationMs > 0 ? chapter.durationMs : 0);
 
     if (offlineOnly && !hasValidCache) {
       _resolving = false;
@@ -238,14 +250,8 @@ class PlayerController extends ChangeNotifier {
       return;
     }
 
-    _handlingCompletion = false;
     _isBuffering = true;
-    _isPlayingFromCache = hasValidCache;
     _errorMessage = null;
-    _position = initialPosition;
-    _duration = chapter.durationMs > 0
-        ? Duration(milliseconds: chapter.durationMs)
-        : Duration.zero;
     notifyListeners();
 
     try {
@@ -268,6 +274,7 @@ class PlayerController extends ChangeNotifier {
       await _engine.loadAndPlay(
         streamSource,
         meta: AudioTrackMeta(
+          loadId: token,
           id: '$bookKey::${chapter.id}',
           album: book.title,
           title: chapter.title,
@@ -494,6 +501,8 @@ class PlayerController extends ChangeNotifier {
 
   void _handleEngineSnapshot(AudioEngineSnapshot snapshot) {
     if (_disposed || _resolving || !hasActiveBook) return;
+    if (snapshot.loadId != null && snapshot.loadId != _activeLoad) return;
+    if (_loadingEngine && (snapshot.completed || snapshot.buffering)) return;
     final paused = _isPlaying && !snapshot.playing;
     _isPlaying = snapshot.playing;
     _isBuffering = snapshot.buffering;

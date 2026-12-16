@@ -9,6 +9,8 @@ import 'package:echo_shelf/core/models/chapter.dart';
 import 'package:echo_shelf/core/models/source_manifest.dart';
 import 'package:echo_shelf/core/player/audio_engine.dart';
 import 'package:echo_shelf/core/source/audio_source_provider.dart';
+import 'package:echo_shelf/core/storage/audio_folders.dart';
+import 'package:echo_shelf/core/storage/local_folder_picker.dart';
 import 'package:echo_shelf/core/theme/archive_wave_shelf.dart';
 import 'package:echo_shelf/core/theme/book_cover_card.dart';
 import 'package:echo_shelf/core/theme/glass_surface.dart';
@@ -26,6 +28,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _TestAudioEngine implements AudioEngine {
+  Duration? lastSeek;
   final StreamController<AudioEngineSnapshot> _controller =
       StreamController<AudioEngineSnapshot>.broadcast();
 
@@ -62,7 +65,9 @@ class _TestAudioEngine implements AudioEngine {
   Future<void> pause() async {}
 
   @override
-  Future<void> seek(Duration position) async {}
+  Future<void> seek(Duration position) async {
+    lastSeek = position;
+  }
 
   @override
   Future<void> setSpeed(double speed) async {}
@@ -109,7 +114,208 @@ class _DelayedBook implements AudioSourceProvider {
   Future<List<Audiobook>> search(String query, {int page = 1}) async => [];
 }
 
+class _FolderPicker extends LocalFolderPickerService {
+  String? picked;
+  bool denied = false;
+  @override
+  Future<void> requireAudioAccess() async {
+    if (denied) throw StateError('权限被拒绝');
+  }
+
+  @override
+  Future<String?> pickAudioDirectory({String dialogTitle = ''}) async => picked;
+}
+
+class _TestFolders extends AudioFolders {
+  @override
+  Future<void> check(String tree) async {
+    if (tree.endsWith('denied')) throw StateError('不可写');
+  }
+}
+
 void main() {
+  testWidgets(
+      'settings separate playback, cache and local books on a narrow screen',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final root = Directory.systemTemp.createTempSync('tingyu-settings-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final picker = _FolderPicker();
+    final app = AppController(
+        audioEngine: _TestAudioEngine(),
+        autoSyncOnInit: false,
+        folderPicker: picker,
+        folders: _TestFolders());
+    addTearDown(app.dispose);
+    await app.init();
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData.dark(),
+      builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(1.5)),
+          child: child!),
+      home: Scaffold(body: SettingsPage(controller: app)),
+    ));
+    await tester.pumpAndSettle();
+    Future<void> open(String label) async {
+      final target = find.text(label);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    Future<void> back() async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    await open('播放设置');
+    expect(find.text('自选文件夹'), findsNothing);
+    await tester.tap(find.text('10 秒').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('60 秒').last);
+    await tester.pumpAndSettle();
+    expect(app.player.rewindSeconds, 10);
+    expect(app.player.forwardSeconds, 60);
+    await back();
+    expect(find.text('快退 10 秒 · 快进 60 秒'), findsOneWidget);
+    await open('缓存位置');
+    expect(find.text('每次快进'), findsNothing);
+    expect(find.text('开始听书'), findsNothing);
+    picker.picked = 'content://storage/tree/primary%3ADocuments%2FBooks';
+    await open('自选文件夹');
+    await back();
+    expect(app.customCacheDir, picker.picked);
+    await open('本地有声书');
+    picker.picked = null;
+    await open('添加文件夹');
+    expect(app.localFolders, isEmpty);
+    await app.addLocalFolder(root.path);
+    await tester.pumpAndSettle();
+    expect(app.localFolders, [root.path]);
+    await tester.tap(find.byTooltip('移除目录'));
+    await tester.pumpAndSettle();
+    await open('取消');
+    expect(app.localFolders, [root.path]);
+    await tester.tap(find.byTooltip('移除目录'));
+    await tester.pumpAndSettle();
+    await open('移除');
+    expect(app.localFolders, isEmpty);
+    expect(root.existsSync(), isTrue);
+    await back();
+    final restored = AppController(
+        audioEngine: _TestAudioEngine(),
+        autoSyncOnInit: false,
+        folders: _TestFolders());
+    addTearDown(restored.dispose);
+    await restored.init();
+    expect(restored.player.rewindSeconds, 10);
+    expect(restored.player.forwardSeconds, 60);
+    expect(restored.customCacheDir, app.customCacheDir);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('local books add a selected folder and ignore duplicate imports',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final root = await Directory.systemTemp.createTemp('tingyu-books-');
+    addTearDown(() => root.delete(recursive: true));
+    final file = await File('${root.path}/01.mp3').writeAsBytes([73, 68, 51]);
+    final app = AppController(
+        audioEngine: _TestAudioEngine(),
+        autoSyncOnInit: false,
+        folderPicker: _FolderPicker()..picked = root.path);
+    addTearDown(app.dispose);
+    await app.init();
+    expect(await app.pickAndImportLocalFolder(), 1);
+    expect(await app.pickAndImportLocalFolder(), 0);
+    expect(app.localFolders, [root.path]);
+    await app.removeLocalFolder(root.path);
+    expect(await file.exists(), isTrue);
+  });
+
+  testWidgets(
+      'custom storage commits immediately and keeps the previous grant on cancel or failure',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final picker = _FolderPicker()
+      ..picked = 'content://storage/tree/primary%3ADocuments%2FAudio';
+    final app = AppController(
+        audioEngine: _TestAudioEngine(),
+        autoSyncOnInit: false,
+        enableSetup: true,
+        folders: _TestFolders(),
+        folderPicker: picker);
+    addTearDown(app.dispose);
+    await tester.pumpWidget(EchoShelfApp(controller: app));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自选文件夹'));
+    await tester.pumpAndSettle();
+    final original = picker.picked!;
+    expect(app.customCacheDir, original);
+    expect(app.storageLabel, '手机存储 / 文档 / Audio');
+    for (final option in [null, 'content://storage/tree/denied']) {
+      picker.picked = option;
+      await tester.tap(find.text('自选文件夹'));
+      await tester.pumpAndSettle();
+      expect(app.customCacheDir, original);
+      expect(
+          (await SharedPreferences.getInstance())
+              .getString('echo_custom_cache_dir_v1'),
+          original);
+    }
+    picker.denied = true;
+    await expectLater(
+        app.importLocalFolderPath('/example'),
+        throwsA(
+            isA<StateError>().having((e) => e.message, 'message', '权限被拒绝')));
+    expect(app.localFolders, isEmpty);
+  });
+
+  testWidgets(
+      'releasing a drag after automatic advance never seeks the next chapter',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final engine = _TestAudioEngine();
+    final app = AppController(audioEngine: engine, autoSyncOnInit: false);
+    addTearDown(app.dispose);
+    await app.init();
+    final provider = _DelayedBook();
+    app.registry.registerProvider(provider);
+    await app.playBook(_DelayedBook.book, await provider.getChapters('slow'),
+        startIndex: 1);
+    await tester.pumpWidget(MaterialApp(home: FullPlayerPage(controller: app)));
+    await tester.pumpAndSettle();
+    final slider = find.byType(Slider);
+    final bounds = tester.getRect(slider);
+    final drag =
+        await tester.startGesture(bounds.centerRight - const Offset(32, 0));
+    await drag.moveBy(const Offset(-22, 0));
+    await tester.pump();
+    expect(tester.widget<Slider>(slider).value, greaterThan(70));
+    engine._controller.add(const AudioEngineSnapshot(
+        playing: true,
+        completed: true,
+        duration: Duration(seconds: 100),
+        position: Duration(seconds: 100)));
+    await tester.pumpAndSettle();
+    expect(app.player.currentIndex, 2);
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(engine.lastSeek, isNull);
+    expect(tester.widget<Slider>(slider).value, 0);
+    expect(app.getSavedProgress(_DelayedBook.book)?.positionMs, 0);
+    await tester.tapAt(bounds.center);
+    await tester.pumpAndSettle();
+    expect(engine.lastSeek?.inSeconds, closeTo(50, 1));
+  });
+
   testWidgets(
       'opens player while resolving, hides source IDs and locates current chapter in both orders',
       (tester) async {
@@ -333,23 +539,30 @@ void main() {
     await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
     expect(stack().index, 3);
-    expect(find.text('个人设置'), findsOneWidget);
-
+    expect(find.text('设置'), findsOneWidget);
+    expect(find.text('收听与下载'), findsOneWidget);
+    expect(find.text('偏好设置'), findsOneWidget);
+    expect(find.text('应用'), findsOneWidget);
+    expect(find.text('陶土'), findsNothing);
+    expect(find.textContaining('Wenku8_Flutter'), findsNothing);
+    await tester.tap(find.text('外观与书架'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('陶土'));
     await tester.pumpAndSettle();
     expect(controller.accentSeed, 0xFF9A5B47);
-
-    final settingsScrollable = find.descendant(
-      of: find.byType(SettingsPage),
-      matching: find.byType(Scrollable),
-    );
-    await tester.scrollUntilVisible(
-      find.text('致谢 · Wenku8_Flutter'),
-      120,
-      scrollable: settingsScrollable,
-    );
-
-    await tester.tap(find.text('离线缓存管理'));
+    expect(find.text('每行书籍数量'), findsNothing);
+    await tester.tap(find.text('网格'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('4 列'));
+    await tester.tap(find.text('4 列'));
+    await tester.pumpAndSettle();
+    expect(controller.gridColumns, 4);
+    await tester.tap(find.text('列表'));
+    await tester.pumpAndSettle();
+    expect(find.text('每行书籍数量'), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('离线缓存'));
     await tester.pumpAndSettle();
     expect(find.byType(DownloadsPage), findsOneWidget);
     expect(find.text('缓存保存位置'), findsOneWidget);
@@ -357,21 +570,23 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('播放历史记录'));
+    await tester.tap(find.text('最近收听'));
     await tester.pumpAndSettle();
     expect(find.byType(HistoryPage), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(
-      find.textContaining('mikufoxxx/Wenku8_Flutter'),
-      120,
-      scrollable: settingsScrollable,
-    );
-    expect(
-      find.textContaining('mikufoxxx/Wenku8_Flutter'),
-      findsOneWidget,
-    );
+    await tester.drag(
+        find.descendant(
+            of: find.byType(SettingsPage), matching: find.byType(Scrollable)),
+        const Offset(0, -360));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关于听屿'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Wenku8_Flutter'), findsOneWidget);
+    expect(find.text('开源许可'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
 
     const sampleBook = Audiobook(
       id: 'sample-1',
@@ -522,9 +737,9 @@ void main() {
     );
     await tester.drag(settingsScrollable, const Offset(0, -480));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('检查应用更新'));
+    await tester.ensureVisible(find.text('检查更新'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('检查应用更新'));
+    await tester.tap(find.text('检查更新'));
     await tester.pumpAndSettle();
 
     expect(find.text('发现新版本'), findsOneWidget);

@@ -4,6 +4,7 @@ import '../source/audio_source_provider.dart';
 class AudioTrackMeta {
   const AudioTrackMeta({
     required this.id,
+    this.loadId = 0,
     required this.album,
     required this.title,
     this.artist = '',
@@ -14,6 +15,7 @@ class AudioTrackMeta {
   });
 
   final String id;
+  final int loadId;
   final String album;
   final String title;
   final String artist;
@@ -26,6 +28,7 @@ class AudioTrackMeta {
 /// Snapshot of current playback engine state.
 class AudioEngineSnapshot {
   const AudioEngineSnapshot({
+    this.loadId,
     this.playing = false,
     this.buffering = false,
     this.position = Duration.zero,
@@ -35,6 +38,7 @@ class AudioEngineSnapshot {
     this.errorMessage,
   });
 
+  final int? loadId;
   final bool playing;
   final bool buffering;
   final Duration position;
@@ -53,6 +57,7 @@ class AudioEngineSnapshot {
     String? errorMessage,
   }) {
     return AudioEngineSnapshot(
+      loadId: loadId,
       playing: playing ?? this.playing,
       buffering: buffering ?? this.buffering,
       position: position ?? this.position,

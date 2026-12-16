@@ -6,15 +6,19 @@ import 'package:permission_handler/permission_handler.dart';
 class AudioFolders {
   const AudioFolders();
   static const _channel = MethodChannel('com.echoshelf.echo_shelf/folders');
+  static const downloads = 'content://media/external/downloads';
+  static const pickerHelp = '请在“文档”里新建或选择子文件夹，点“使用此文件夹”并允许。存储根目录和“下载”根目录可能不可选。';
   static bool document(String? path) => path?.startsWith('content://') == true;
   static String label(String? path) {
     if (path == null || path.isEmpty) return '应用专用目录';
+    if (path == downloads) return '下载 / 听屿缓存';
     if (!document(path)) return path;
     final segments = Uri.tryParse(path)?.pathSegments;
     if (segments == null || segments.isEmpty) return '已授权文件夹';
     return segments.last
         .replaceFirst('primary:', '手机存储 / ')
-        .replaceFirst('Download/', '下载 / ');
+        .replaceFirst('Download/', '下载 / ')
+        .replaceFirst('Documents/', '文档 / ');
   }
 
   static Future<int> sdk() async =>

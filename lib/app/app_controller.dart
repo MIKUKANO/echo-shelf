@@ -58,6 +58,10 @@ class AppController extends ChangeNotifier {
       folders: folders,
       documentTree: () => documentTree,
       onStorageFallback: _usePrivateStorage,
+      onTemporaryStorageFallback: () {
+        storageNotice = '未能写入$storageLabel，部分章节已保存在应用专用目录。可稍后点「整理到当前目录」。';
+        notifyListeners();
+      },
       providerLookup: providerFor,
       qualityLookup: (id) {
         final manifest = registry.installedManifestFor(id);
@@ -140,7 +144,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> _usePrivateStorage() async {
     _customCacheDir = null;
-    storageNotice = '原目录不可用，已改用应用专用目录';
+    storageNotice = '原目录不可用，已改用应用专用目录。请重新选择缓存文件夹并允许访问。';
     await _prefs?.saveCustomCacheDir(null);
     notifyListeners();
   }
@@ -154,14 +158,25 @@ class AppController extends ChangeNotifier {
       await folders.check(path);
       return;
     }
+    // Earlier Android versions of the app stored raw paths. Being able to
+    // create a directory does not grant access to write audio files there.
+    if (Platform.isAndroid) throw StateError('请重新选择缓存文件夹并允许访问');
     if (!p.isAbsolute(path)) throw StateError('请选择可写目录');
     final target = await Directory(path).create(recursive: true);
     final probe = await target.createTemp('.tingyu-write-');
     await probe.delete();
   }
 
-  Future<int> organizeDownloads() async => downloads
-      .migrateCacheTo(await _resolveEffectiveCacheRoot(), tree: documentTree);
+  Future<int> organizeDownloads() async {
+    final tree = documentTree;
+    final count = await downloads
+        .migrateCacheTo(await _resolveEffectiveCacheRoot(), tree: tree);
+    if (tree != null && documentTree == tree && storageNotice != null) {
+      storageNotice = null;
+      notifyListeners();
+    }
+    return count;
+  }
 
   UpdateCheckResult _updateState = const UpdateCheckResult();
   String? _ignoredUpdateTag;
@@ -206,7 +221,10 @@ class AppController extends ChangeNotifier {
 
   Future<Directory> _resolveEffectiveCacheRoot() async {
     final custom = _customCacheDir?.trim();
-    if (custom != null && custom.isNotEmpty && !AudioFolders.document(custom)) {
+    if (!Platform.isAndroid &&
+        custom != null &&
+        custom.isNotEmpty &&
+        !AudioFolders.document(custom)) {
       return Directory(custom);
     }
     return _resolveDefaultCacheRoot();
@@ -539,10 +557,18 @@ class AppController extends ChangeNotifier {
   Future<int?> pickAndImportLocalFolder() async {
     final picked = await _folderPicker.pickAudioDirectory();
     if (picked == null) return null;
-    return importLocalFolderPath(picked);
+    return _importReadableFolder(picked);
   }
 
   Future<int> importLocalFolderPath(String folderPath) async {
+    await _folderPicker.requireAudioAccess();
+    return _importReadableFolder(folderPath.trim());
+  }
+
+  Future<int> _importReadableFolder(String folderPath) async {
+    if (!p.isAbsolute(folderPath) || !await Directory(folderPath).exists()) {
+      throw StateError('目录不存在或无法访问，请重新选择音频文件夹');
+    }
     await addLocalFolder(folderPath);
     final scanned = await _localAudioProvider.browseLatest();
     var addedCount = 0;

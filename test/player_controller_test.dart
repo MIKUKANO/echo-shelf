@@ -161,6 +161,42 @@ void main() {
   ];
 
   test(
+      'late position and completion from chapter one cannot advance chapter two',
+      () async {
+    final engine = _FakeAudioEngine();
+    PlaybackProgress? saved;
+    final player = PlayerController(
+        engine: engine,
+        providerLookup: (_) => _StubProvider(),
+        loadProgress: (_) => saved,
+        saveProgress: (_, progress) async => saved = progress,
+        loadBookSettings: (_) =>
+            const BookPlaybackSettings(skipIntroSec: 3, skipOutroSec: 2),
+        saveBookSettings: (_, __) async {});
+    addTearDown(player.dispose);
+    await player.playBook(book, [
+      ...chapters,
+      const AudioChapter(id: 'c3', bookId: 'b1', title: '第三章', index: 2)
+    ]);
+    final oldLoad = engine.lastMeta!.loadId;
+    final nearEnd = AudioEngineSnapshot(
+        loadId: oldLoad,
+        playing: true,
+        position: const Duration(seconds: 119),
+        duration: const Duration(seconds: 120));
+    engine.emitSnapshot(nearEnd);
+    await Future<void>.delayed(Duration.zero);
+    expect(player.currentIndex, 1);
+    expect(engine.lastMeta!.loadId, isNot(oldLoad));
+    engine.emitSnapshot(nearEnd.copyWith(completed: true));
+    await Future<void>.delayed(Duration.zero);
+    expect(player.currentIndex, 1);
+    expect(player.position, const Duration(seconds: 3));
+    expect(saved?.chapterId, 'c2');
+    expect(saved?.positionMs, 3000);
+  });
+
+  test(
       'media controls update chapter metadata and save progress on headset pause',
       () async {
     final engine = _FakeAudioEngine();

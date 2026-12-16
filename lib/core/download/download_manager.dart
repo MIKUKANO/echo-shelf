@@ -140,6 +140,7 @@ class DownloadManager extends ChangeNotifier {
     this.folders = const AudioFolders(),
     this.documentTree,
     this.onStorageFallback,
+    this.onTemporaryStorageFallback,
     this.loadQueue,
     this.saveQueue,
     this.idleTimeout = const Duration(seconds: 35),
@@ -159,6 +160,7 @@ class DownloadManager extends ChangeNotifier {
   final AudioFolders folders;
   final String? Function()? documentTree;
   final Future<void> Function()? onStorageFallback;
+  final VoidCallback? onTemporaryStorageFallback;
   final Set<String> _missing = {};
   final String Function()? loadQueue;
   final Future<void> Function(String)? saveQueue;
@@ -405,8 +407,9 @@ class DownloadManager extends ChangeNotifier {
             TimeoutException() => '连接超时，请重试',
             FileSystemException(osError: OSError(errorCode: 28)) => '手机存储空间不足',
             FileSystemException(osError: OSError(errorCode: 13)) =>
-              '无权写入，请重新选择缓存目录',
+              '无法读写本地音频或临时文件，请检查文件访问权限',
             FileSystemException() => '文件写入失败，请检查目录或可用空间',
+            SourceAuthExpiredException() => err.message,
             PlatformException() => err.message ?? '存储目录不可用',
             http.ClientException() || SocketException() => '网络连接失败，请重试',
             StateError() => err.message,
@@ -515,6 +518,10 @@ class DownloadManager extends ChangeNotifier {
         final response = await _httpClient.send(request).timeout(idleTimeout);
         if (response.statusCode != HttpStatus.ok) {
           await response.stream.listen(null).cancel();
+          if (response.statusCode == 401 || response.statusCode == 403) {
+            throw HttpException(
+                '音源拒绝下载（HTTP ${response.statusCode}），请检查登录状态及章节权限');
+          }
           throw HttpException('下载失败 (HTTP ${response.statusCode})');
         }
         total = response.contentLength ?? 0;
@@ -573,14 +580,21 @@ class DownloadManager extends ChangeNotifier {
       check();
       final input = staged ?? part;
       String? destination;
+      var temporaryFallback = false;
       if (tree != null) {
         try {
           destination = await folders.store(
               tree, input.path, safeName(book.title), name, received);
         } on PlatformException catch (error) {
-          if (error.code != 'access' || onStorageFallback == null) rethrow;
-          // The user may already have switched folders during the copy.
-          if (documentTree?.call() == tree) await onStorageFallback!();
+          // Keep the completed private staging file if the document provider
+          // fails. A transient write error must not revoke the user's choice.
+          if (error.code == 'access' && onStorageFallback != null) {
+            if (documentTree?.call() == tree) await onStorageFallback!();
+          } else if (error.code == 'io' && onTemporaryStorageFallback != null) {
+            temporaryFallback = true;
+          } else {
+            rethrow;
+          }
         }
       }
       final target = destination ??
@@ -602,6 +616,9 @@ class DownloadManager extends ChangeNotifier {
       if (_jobs[key] == job) {
         _jobs.remove(key);
         _tasks.remove(key);
+        if (temporaryFallback && !_disposed && documentTree?.call() == tree) {
+          onTemporaryStorageFallback!();
+        }
       }
     } finally {
       for (final file in [part, if (staged != null) staged]) {

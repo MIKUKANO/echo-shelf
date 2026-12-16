@@ -5,84 +5,111 @@ import '../../app/app_controller.dart';
 import '../../core/download/download_manager.dart';
 import '../../core/theme/app_palette.dart';
 import '../../core/theme/archive_design.dart';
-import '../../core/theme/glass_controls.dart';
+import '../../core/theme/tingyu_mark.dart';
 import '../../core/update/app_version.dart';
 import '../../core/update/update_service.dart';
 import '../downloads/downloads_page.dart';
 import '../history/history_page.dart';
-import 'update_dialog.dart';
+import 'appearance_page.dart';
 import 'listening_setup.dart';
+import 'local_books_page.dart';
+import 'update_dialog.dart';
 
-/// Settings page for appearance, bookshelf layout preferences, storage/history, and updates.
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key, required this.controller});
-
   final AppController controller;
 
-  Future<void> _handleCheckUpdate(BuildContext context) async {
+  Future<void> _checkUpdate(BuildContext context) async {
     final result = await controller.checkForUpdates(userInitiated: true);
     if (!context.mounted) return;
-
     if (result.status == UpdateCheckStatus.updateAvailable &&
         result.release != null) {
       await showUpdateDialog(context, controller, result.release!);
       return;
     }
+    final message = result.status == UpdateCheckStatus.upToDate
+        ? (result.noReleasePublished ? '暂无可用更新' : '已是最新版本')
+        : '检查更新失败，请稍后重试';
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
 
-    if (result.status == UpdateCheckStatus.upToDate) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.noReleasePublished
-                ? '当前运行 v${AppVersion.version}（GitHub Releases 暂未发布正式版）'
-                : '当前已是最新版本 v${AppVersion.version}',
-          ),
+  String _versionLabel(UpdateCheckResult state) => switch (state.status) {
+        UpdateCheckStatus.checking => '检查中',
+        UpdateCheckStatus.updateAvailable => controller.hasUnignoredUpdate
+            ? '新版本 ${state.release?.tagName ?? ''}'
+            : '已忽略此版本',
+        UpdateCheckStatus.error => '重新检查',
+        UpdateCheckStatus.upToDate =>
+          state.noReleasePublished ? '暂无更新' : '已是最新版本',
+        UpdateCheckStatus.idle => AppVersion.version,
+      };
+
+  void _about(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (sheet) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+          child: Column(children: [
+            const TingyuMark(size: 62),
+            const SizedBox(height: 12),
+            Text('听屿', style: Theme.of(sheet).textTheme.titleLarge),
+            const Text('版本 ${AppVersion.version}'),
+            const SizedBox(height: 20),
+            Text('界面设计参考了 mikufoxxx 的开源项目 Wenku8_Flutter。感谢所有开源贡献者。',
+                textAlign: TextAlign.center,
+                style: Theme.of(sheet).textTheme.bodySmall),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: () => showLicensePage(
+                  context: sheet,
+                  applicationName: '听屿',
+                  applicationVersion: AppVersion.version,
+                  applicationIcon: const TingyuMark(size: 42)),
+              child: const Text('开源许可'),
+            ),
+          ]),
         ),
-      );
-      return;
-    }
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('检查更新失败：${result.errorMessage ?? '网络异常'}'),
       ),
     );
   }
 
-  String _updateStatusSubtitle(UpdateCheckResult state) {
-    switch (state.status) {
-      case UpdateCheckStatus.checking:
-        return '正在连接 GitHub Releases 检查最新版本…';
-      case UpdateCheckStatus.updateAvailable:
-        final tag = state.release?.tagName ?? '';
-        return controller.hasUnignoredUpdate
-            ? '发现新版本 $tag · 点击查看更新内容并下载'
-            : '发现版本 $tag（已标记忽略 · 点击仍可查看）';
-      case UpdateCheckStatus.upToDate:
-        return state.noReleasePublished
-            ? '内置版本 v${AppVersion.version} · 仓库暂未发布正式 Release'
-            : '当前已为最新版本 v${AppVersion.version}';
-      case UpdateCheckStatus.error:
-        return '上次检查失败（${state.errorMessage ?? '网络异常'}）· 点击重试';
-      case UpdateCheckStatus.idle:
-        return '点击检查 GitHub Releases 最新版本';
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
+    void open(Widget page) => Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => page));
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final folders = controller.localFolders;
-        final cachedCount = controller.downloads.allRecords.length;
-        final cachedBytes = controller.downloads.totalCacheBytes;
-        final historyCount = controller.history.length;
-        final customDir = controller.customCacheDir;
-        final updateState = controller.updateState;
-
+        final downloads = controller.downloads;
+        final tasks = downloads.activeTasks;
+        final failed =
+            tasks.where((task) => task.status == DownloadStatus.failed).length;
+        final cachedBytes = downloads.totalCacheBytes;
+        final cacheSummary = switch (tasks.length) {
+          0 => cachedBytes == 0 ? null : formatByteSize(cachedBytes),
+          _ when failed > 0 => '$failed 个失败',
+          _ => '${tasks.length} 个下载任务',
+        };
+        final history = controller.history.length;
+        final folders = controller.localFolders.length;
+        final player = controller.player;
+        final update = controller.updateState;
+        final checking = update.status == UpdateCheckStatus.checking;
+        final colors = Theme.of(context).colorScheme;
+        final notice = controller.storageNotice;
+        final mode = switch (controller.themeMode) {
+          ThemeMode.dark => '深色',
+          ThemeMode.light => '浅色',
+          ThemeMode.system => '跟随系统'
+        };
+        final swatch = AppPalette.presets
+            .where((p) => p.seed == controller.accentSeed)
+            .firstOrNull;
         return CustomScrollView(
           slivers: [
             SliverAppBar(
@@ -91,293 +118,180 @@ class SettingsPage extends StatelessWidget {
               toolbarHeight: 56,
               backgroundColor: ArchiveDesign.appBarBackground(context),
               surfaceTintColor: Colors.transparent,
-              title: const ArchiveMasthead(
-                title: '个人设置',
-              ),
+              title: const ArchiveMasthead(title: '设置'),
             ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(24, 20, 24, 186),
-              sliver: SliverList.list(
-                children: [
-                  const ArchiveSectionHeader(
-                    title: '主题模式',
-                  ),
-                  const SizedBox(height: 10),
-                  GlassSegmentedControl<ThemeMode>(
-                    selected: controller.themeMode,
-                    onChanged: controller.setThemeMode,
-                    segments: const [
-                      GlassSegment(
-                        value: ThemeMode.system,
-                        label: '跟随系统',
-                        icon: CupertinoIcons.circle_lefthalf_fill,
-                      ),
-                      GlassSegment(
-                        value: ThemeMode.light,
-                        label: '浅色',
-                        icon: CupertinoIcons.sun_max,
-                      ),
-                      GlassSegment(
-                        value: ThemeMode.dark,
-                        label: '深色',
-                        icon: CupertinoIcons.moon,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  const ArchiveSectionHeader(
-                    title: '选择主色',
-                  ),
-                  const SizedBox(height: 10),
-                  LayoutBuilder(builder: (context, box) {
-                    final width = ((box.maxWidth - 24) / 3).clamp(0.0, 82.0);
-                    return Wrap(spacing: 12, runSpacing: 14, children: [
-                      for (final preset in AppPalette.presets)
-                        Builder(builder: (context) {
-                          final selected = preset.seed == controller.accentSeed;
-                          final tones = ColorScheme.fromSeed(
-                              seedColor: preset.color,
-                              brightness: Theme.of(context).brightness);
-                          return Semantics(
-                              selected: selected,
-                              button: true,
-                              child: InkWell(
-                                  onTap: () =>
-                                      controller.setAccentSeed(preset.seed),
-                                  child: SizedBox(
-                                      width: width,
-                                      child: Column(children: [
-                                        Container(
-                                            height: 46,
-                                            padding: const EdgeInsets.all(4),
-                                            decoration: BoxDecoration(
-                                                borderRadius:
-                                                    BorderRadius.circular(3),
-                                                border: Border.all(
-                                                    color: selected
-                                                        ? colorScheme.primary
-                                                        : ArchiveDesign
-                                                            .borderColor(
-                                                                context),
-                                                    width:
-                                                        selected ? 1.8 : .8)),
-                                            child: Row(children: [
-                                              for (final color in [
-                                                preset.color,
-                                                tones.primaryContainer,
-                                                tones.tertiaryContainer
-                                              ])
-                                                Expanded(
-                                                    child: ColoredBox(
-                                                        color: color,
-                                                        child: const SizedBox
-                                                            .expand())),
-                                            ])),
-                                        const SizedBox(height: 5),
-                                        Text(preset.name,
-                                            style: TextStyle(
-                                                fontSize: 12.5,
-                                                fontWeight: selected
-                                                    ? FontWeight.w600
-                                                    : FontWeight.w400)),
-                                      ]))));
-                        })
-                    ]);
-                  }),
-                  const SizedBox(height: 22),
-                  const ArchiveSectionHeader(
-                    title: '书架样式',
-                  ),
-                  const SizedBox(height: 10),
-                  GlassSegmentedControl<String>(
-                    selected: controller.bookshelfViewMode,
-                    onChanged: controller.setBookshelfViewMode,
-                    segments: const [
-                      GlassSegment(
-                        value: 'wave',
-                        label: '立体',
-                        icon: CupertinoIcons.square_stack_3d_down_right,
-                      ),
-                      GlassSegment(
-                        value: 'grid',
-                        label: '网格',
-                        icon: CupertinoIcons.square_grid_2x2,
-                      ),
-                      GlassSegment(
-                        value: 'list',
-                        label: '列表',
-                        icon: CupertinoIcons.list_bullet,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  GlassSegmentedControl<int>(
-                    selected: controller.gridColumns,
-                    onChanged: controller.setGridColumns,
-                    segments: const [
-                      GlassSegment(value: 2, label: '2 列'),
-                      GlassSegment(value: 3, label: '3 列'),
-                      GlassSegment(value: 4, label: '4 列'),
-                    ],
-                  ),
-                  const SizedBox(height: 22),
-                  const ArchiveSectionHeader(
-                    title: '存储与记录',
-                  ),
-                  const SizedBox(height: 8),
-                  ArchivePanel(
-                    child: Column(
-                      children: [
-                        ListTile(
-                          leading: const Icon(CupertinoIcons.headphones),
-                          title: const Text('存储与后台播放'),
-                          subtitle: Text(
-                              controller.storageNotice ??
-                                  controller.storageLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis),
-                          trailing: const Icon(CupertinoIcons.chevron_right,
-                              size: 18),
-                          onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute<void>(
-                                  builder: (_) =>
-                                      ListeningSetup(controller: controller))),
+            SliverToBoxAdapter(
+              child: SafeArea(
+                top: false,
+                child: Center(
+                    child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 600),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                        20, 8, 20, player.hasActiveBook ? 196 : 112),
+                    child: Column(children: [
+                      _Group('收听与下载', [
+                        _Entry(CupertinoIcons.clock, '最近收听',
+                            value: history == 0 ? null : '$history 条',
+                            onTap: () =>
+                                open(HistoryPage(controller: controller))),
+                        _Entry(CupertinoIcons.arrow_down_circle, '离线缓存',
+                            value: cacheSummary,
+                            highlight: failed > 0,
+                            onTap: () =>
+                                open(DownloadsPage(controller: controller))),
+                        _Entry(CupertinoIcons.folder, '本地有声书',
+                            value: folders == 0 ? '导入' : '$folders 个目录',
+                            onTap: () =>
+                                open(LocalBooksPage(controller: controller))),
+                      ]),
+                      _Group('偏好设置', [
+                        _Entry(CupertinoIcons.headphones, '播放设置',
+                            value:
+                                '快退 ${player.rewindSeconds} 秒 · 快进 ${player.forwardSeconds} 秒',
+                            onTap: () => open(ListeningSetup(
+                                controller: controller,
+                                section: ListeningSection.playback))),
+                        _Entry(CupertinoIcons.tray_arrow_down, '缓存位置',
+                            value: controller.storageLabel,
+                            onTap: () => open(ListeningSetup(
+                                controller: controller,
+                                section: ListeningSection.storage))),
+                        _Entry(CupertinoIcons.paintbrush, '外观与书架',
+                            value: [mode, if (swatch != null) swatch.name]
+                                .join(' · '),
+                            onTap: () =>
+                                open(AppearancePage(controller: controller))),
+                      ]),
+                      if (notice != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
+                          child: Text(notice,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(color: colors.error)),
                         ),
-                        const ArchiveRule(),
-                        ListTile(
-                          leading: const Icon(CupertinoIcons.arrow_down_circle),
-                          title: const Text('离线缓存管理'),
-                          subtitle: Text(
-                            cachedCount == 0
-                                ? (customDir == null
-                                    ? '暂无缓存'
-                                    : '暂无缓存 · ${controller.storageLabel}')
-                                : '已缓存 $cachedCount 章 · ${formatByteSize(cachedBytes)}',
-                          ),
-                          trailing: const Icon(CupertinoIcons.chevron_right,
-                              size: 18),
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) =>
-                                    DownloadsPage(controller: controller),
-                              ),
-                            );
-                          },
-                        ),
-                        const ArchiveRule(),
-                        ListTile(
-                          leading: const Icon(CupertinoIcons.clock),
-                          title: const Text('播放历史记录'),
-                          subtitle: Text(
-                            historyCount == 0
-                                ? '暂无收听记录'
-                                : '共 $historyCount 条最近收听记录',
-                          ),
-                          trailing: const Icon(CupertinoIcons.chevron_right,
-                              size: 18),
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) =>
-                                    HistoryPage(controller: controller),
-                              ),
-                            );
-                          },
-                        ),
-                      ],
-                    ),
+                      _Group('应用', [
+                        _Entry(CupertinoIcons.arrow_2_circlepath, '检查更新',
+                            value: _versionLabel(update),
+                            busy: checking,
+                            highlight: controller.hasUnignoredUpdate,
+                            onTap:
+                                checking ? null : () => _checkUpdate(context)),
+                        _Entry(CupertinoIcons.info_circle, '关于听屿',
+                            onTap: () => _about(context)),
+                      ]),
+                    ]),
                   ),
-                  if (folders.isNotEmpty) ...[
-                    const SizedBox(height: 22),
-                    ArchiveSectionHeader(
-                      title: '本地音频目录 (${folders.length})',
-                    ),
-                    const SizedBox(height: 8),
-                    ArchivePanel(
-                      child: Column(
-                        children: folders
-                            .map(
-                              (folder) => ListTile(
-                                leading: const Icon(CupertinoIcons.folder),
-                                title: Text(
-                                  folder,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                trailing: IconButton(
-                                  tooltip: '移除目录',
-                                  onPressed: () =>
-                                      controller.removeLocalFolder(folder),
-                                  icon: const Icon(CupertinoIcons.xmark,
-                                      size: 18),
-                                ),
-                              ),
-                            )
-                            .toList(),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 22),
-                  const ArchiveSectionHeader(
-                    title: '关于与致谢',
-                  ),
-                  const SizedBox(height: 8),
-                  ArchivePanel(
-                    child: Column(
-                      children: [
-                        const ListTile(
-                          leading: Icon(CupertinoIcons.layers),
-                          title: Text('听屿 · Tingyu'),
-                          subtitle: Text(
-                            'v${AppVersion.version}',
-                          ),
-                        ),
-                        const ArchiveRule(),
-                        ListTile(
-                          leading:
-                              const Icon(CupertinoIcons.arrow_2_circlepath),
-                          title: const Text('检查应用更新'),
-                          subtitle: Text(_updateStatusSubtitle(updateState)),
-                          trailing:
-                              updateState.status == UpdateCheckStatus.checking
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(
-                                      CupertinoIcons.chevron_right,
-                                      size: 18,
-                                    ),
-                          onTap: () => _handleCheckUpdate(context),
-                        ),
-                        const ArchiveRule(),
-                        const ListTile(
-                          leading: Icon(CupertinoIcons.sparkles),
-                          title: Text('致谢 · Wenku8_Flutter'),
-                          subtitle: Text(
-                            'mikufoxxx/Wenku8_Flutter',
-                          ),
-                        ),
-                        const ArchiveRule(),
-                        const ListTile(
-                          leading: Icon(CupertinoIcons.square_stack_3d_up),
-                          title: Text('音源订阅仓库'),
-                          subtitle: Text('MIKUKANO/echo-shelf-sources'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+                )),
               ),
             ),
           ],
         );
       },
+    );
+  }
+}
+
+class _Group extends StatelessWidget {
+  const _Group(this.title, this.entries);
+  final String title;
+  final List<_Entry> entries;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 22),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(
+            padding: const EdgeInsets.fromLTRB(6, 0, 0, 9),
+            child: Semantics(
+                header: true,
+                child: Text(title,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.onSurfaceVariant)))),
+        ArchivePanel(
+          color: ArchiveDesign.panelColor(context),
+          borderColor: ArchiveDesign.borderColor(context).withValues(alpha: .6),
+          child: Column(children: [
+            for (final entry in entries) ...[
+              if (entry != entries.first) const ArchiveRule(indent: 52),
+              entry,
+            ]
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class _Entry extends StatelessWidget {
+  const _Entry(this.icon, this.title,
+      {this.value,
+      this.busy = false,
+      this.highlight = false,
+      required this.onTap});
+  final IconData icon;
+  final String title;
+  final String? value;
+  final bool busy, highlight;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final label = Text(title,
+        style: theme.textTheme.titleMedium
+            ?.copyWith(fontSize: 16, fontWeight: FontWeight.w500));
+    final detail = Text(value ?? '',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.bodySmall?.copyWith(
+            fontSize: 13,
+            color: highlight ? colors.primary : colors.onSurfaceVariant));
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 56),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(children: [
+              Icon(icon, size: 22, color: colors.primary),
+              const SizedBox(width: 14),
+              Expanded(child: LayoutBuilder(builder: (context, box) {
+                if (value == null) return label;
+                final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+                if (box.maxWidth < 216 * scale) {
+                  return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [label, const SizedBox(height: 3), detail]);
+                }
+                return Row(children: [
+                  label,
+                  const SizedBox(width: 10),
+                  Expanded(
+                      child: Align(
+                          alignment: Alignment.centerRight, child: detail)),
+                ]);
+              })),
+              const SizedBox(width: 8),
+              if (busy)
+                const CupertinoActivityIndicator(radius: 8)
+              else
+                Icon(CupertinoIcons.chevron_right,
+                    size: 16, color: colors.outline),
+            ]),
+          ),
+        ),
+      ),
     );
   }
 }

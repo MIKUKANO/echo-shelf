@@ -7,14 +7,16 @@ import 'audio_folders.dart';
 class LocalFolderPickerService {
   const LocalFolderPickerService();
 
+  Future<void> requireAudioAccess() async {
+    if (Platform.isAndroid && !await AudioFolders.readLocalAudio()) {
+      throw StateError('请在应用权限中允许访问本地音频');
+    }
+  }
+
   Future<String?> pickAudioDirectory({
     String dialogTitle = '选择有声书目录',
   }) async {
-    if (Platform.isAndroid) {
-      if (!await AudioFolders.readLocalAudio()) {
-        throw StateError('请在应用权限中允许访问本地音频');
-      }
-    }
+    await requireAudioAccess();
     final selected = await FilePicker.getDirectoryPath(
       dialogTitle: dialogTitle,
     );
