@@ -17,6 +17,7 @@ import '../core/models/playback_state.dart';
 import '../core/models/source_manifest.dart';
 import '../core/player/audio_engine.dart';
 import '../core/player/just_audio_engine.dart';
+import '../core/player/listening_sync.dart';
 import '../core/player/player_controller.dart';
 import '../core/source/audio_source_provider.dart';
 import '../core/source/providers/declarative_api_provider.dart';
@@ -90,6 +91,7 @@ class AppController extends ChangeNotifier {
       cachedFileLookup: downloads.cachedFilePath,
       onCacheUnavailable: downloads.unavailable,
       onHistoryUpdated: _recordPlaybackHistory,
+      listeningSyncFor: _listeningSyncFor,
       onSaveSeekSteps: (rewindSec, forwardSec) async {
         await _prefs?.saveRewindSeconds(rewindSec);
         await _prefs?.saveForwardSeconds(forwardSec);
@@ -100,6 +102,9 @@ class AppController extends ChangeNotifier {
 
   final http.Client _httpClient;
   final AudioEngine _audioEngine;
+  final Map<String, ListeningSync> _syncs = {};
+  static const syncProgressKey = '_syncProgress';
+  static const reportTimeKey = '_reportListeningTime';
   final Future<Directory> Function()? _overrideCacheRootResolver;
   final LocalFolderPickerService _folderPicker;
   final bool autoSyncOnInit;
@@ -392,6 +397,7 @@ class AppController extends ChangeNotifier {
     if (store != null) {
       _registerProviderForManifest(manifest, store);
     }
+    _resetListeningSync(manifest.id);
     notifyListeners();
     await _prefs?.saveInstalledSources(registry.installedSources,
         origins: registry.origins);
@@ -399,6 +405,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> uninstallSource(String sourceId) async {
     registry.uninstallSource(sourceId);
+    _resetListeningSync(sourceId);
     await _credentialStore?.clearCredentials(sourceId);
     notifyListeners();
     await _prefs?.saveInstalledSources(registry.installedSources,
@@ -432,13 +439,42 @@ class AppController extends ChangeNotifier {
     if (manifest.type != 'api_json' || manifest.rules == null) {
       return const {};
     }
-    final tempStore = _InMemoryCredentialStore(candidateCreds);
+    final store = _credentialStore;
+    if (store == null) throw StateError('应用尚未初始化');
     final tempProvider = DeclarativeApiSourceProvider(
       manifest: manifest,
-      credentialStore: tempStore,
+      credentialStore: store,
       httpClient: _httpClient,
     );
-    return tempProvider.checkAuth();
+    return tempProvider.checkAuth(candidate: candidateCreds);
+  }
+
+  Future<Map<String, String>> signInToSource(
+    SourceManifest manifest, {
+    required String account,
+    required String password,
+    required String ticket,
+    required String random,
+  }) async {
+    final provider = providerFor(manifest.id);
+    if (provider is! DeclarativeApiSourceProvider ||
+        provider.manifest.baseUrl != manifest.baseUrl ||
+        provider.manifest.version != manifest.version) {
+      throw StateError('请重新打开已安装音源的配置');
+    }
+    final previous = await readSourceConfig(manifest.id);
+    final session = await provider.signIn(
+        account: account, password: password, ticket: ticket, random: random);
+    final current = await readSourceConfig(manifest.id);
+    if (!identical(providerFor(manifest.id), provider) ||
+        current['cookie'] != previous['cookie']) {
+      throw StateError('音源或账号已切换，请重新登录');
+    }
+    await saveSourceConfig(manifest.id, {
+      if (current.containsKey('_quality')) '_quality': current['_quality']!,
+      'cookie': session.cookie,
+    });
+    return session.profile;
   }
 
   String selectedSourceQuality(SourceManifest manifest) {
@@ -469,11 +505,13 @@ class AppController extends ChangeNotifier {
 
   Future<void> logoutSource(SourceManifest manifest) async {
     final provider = providerFor(manifest.id);
+    _syncs.remove(manifest.id)?.close();
     if (provider is DeclarativeApiSourceProvider) {
       await provider.logout();
     } else {
       await _credentialStore?.clearCredentials(manifest.id);
     }
+    _resetListeningSync(manifest.id);
     notifyListeners();
   }
 
@@ -662,8 +700,87 @@ class AppController extends ChangeNotifier {
   ) async {
     final store = _credentialStore;
     if (store == null) return;
-    await store.writeCredentials(sourceId, values);
+    final old = await store.readCredentials(sourceId);
+    final config = Map<String, String>.from(values);
+    final changedAccount = old['cookie'] != config['cookie'];
+    if (changedAccount || (config['cookie'] ?? '').isEmpty) {
+      config.remove(syncProgressKey);
+    }
+    if (config[syncProgressKey] != 'true') config.remove(reportTimeKey);
+    final reset = changedAccount ||
+        old[syncProgressKey] != config[syncProgressKey] ||
+        old[reportTimeKey] != config[reportTimeKey];
+    if (reset) _syncs.remove(sourceId)?.close();
+    await store.writeCredentials(sourceId, config);
+    if (reset) _resetListeningSync(sourceId);
     notifyListeners();
+  }
+
+  void _resetListeningSync(String sourceId) {
+    _syncs.remove(sourceId)?.close();
+    player.refreshListeningSync(sourceId);
+  }
+
+  ListeningSync? _listeningSyncFor(String id) {
+    final provider = providerFor(id);
+    if (provider is! DeclarativeApiSourceProvider ||
+        !provider.manifest.supportsProgressSync) {
+      return null;
+    }
+    final values = _prefs?.readSourceCredentials(id);
+    if (values == null ||
+        values[syncProgressKey] != 'true' ||
+        (values['cookie'] ?? '').isEmpty) {
+      return null;
+    }
+    return _syncs.putIfAbsent(
+        id,
+        () => ListeningSync(
+              send: provider.writeProgress,
+              reportTime: values[reportTimeKey] == 'true',
+            ));
+  }
+
+  String? lastSyncResult(String id) => _syncs[id]?.lastResult;
+
+  /// Called once the directory is available. Never move an active player or
+  /// let a late network response overwrite a newer local checkpoint.
+  Future<String?> pullListeningProgress(
+      Audiobook book, List<AudioChapter> chapters) async {
+    final id = book.sourceId;
+    final sync = _listeningSyncFor(id);
+    final provider = providerFor(id);
+    bool active() =>
+        player.currentBook?.sourceId == id && player.currentBook?.id == book.id;
+    if (sync == null ||
+        provider is! DeclarativeApiSourceProvider ||
+        chapters.isEmpty ||
+        active()) {
+      return null;
+    }
+    try {
+      final remote = await provider.readProgress(book.id, chapters);
+      if (!identical(_syncs[id], sync) || remote == null || active()) {
+        return null;
+      }
+      final local = getSavedProgress(book);
+      if (local != null &&
+          (local.updatedAt == null ||
+              remote.updatedAt == null ||
+              !remote.updatedAt!.isAfter(local.updatedAt!))) {
+        return null;
+      }
+      final key = PlayerController.bookKeyFor(id, book.id);
+      await _prefs!
+          .savePlaybackProgress(key, remote.copyWith(speed: local?.speed));
+      if (!identical(_syncs[id], sync)) return null;
+      notifyListeners();
+      return '已同步云端进度';
+    } on SourceAuthExpiredException {
+      return '登录已失效，使用本机进度';
+    } catch (_) {
+      return '暂时无法同步，使用本机进度';
+    }
   }
 
   bool isSourceConfigured(SourceManifest manifest) {
@@ -766,30 +883,7 @@ class AppController extends ChangeNotifier {
     downloads.dispose();
     player.removeListener(_forwardChildChanges);
     player.dispose();
+    _syncs.clear();
     super.dispose();
-  }
-}
-
-class _InMemoryCredentialStore implements SourceCredentialStore {
-  _InMemoryCredentialStore(Map<String, String> initial)
-      : _values = Map<String, String>.from(initial);
-
-  final Map<String, String> _values;
-
-  @override
-  Future<void> clearCredentials(String sourceId) async => _values.clear();
-
-  @override
-  Future<Map<String, String>> readCredentials(String sourceId) async =>
-      Map<String, String>.from(_values);
-
-  @override
-  Future<void> writeCredentials(
-    String sourceId,
-    Map<String, String> values,
-  ) async {
-    _values
-      ..clear()
-      ..addAll(values);
   }
 }

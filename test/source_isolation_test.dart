@@ -157,8 +157,17 @@ void main() {
         expect(restored.toJson(), item.toJson());
         final rules = restored.rules;
         if (rules != null) {
-          final raw = (jsonDecode(utf8.decode(bytes))['sources'] as List)
-              .singleWhere((e) => e['id'] == item.id)['rules'];
+          final source = (jsonDecode(utf8.decode(bytes))['sources'] as List)
+              .singleWhere((e) => e['id'] == item.id);
+          final raw = source['rules'];
+          if (source['auth']?['nativeLogin'] != null) {
+            expect(
+                restored.nativeLogin?.toJson(), source['auth']['nativeLogin']);
+          }
+          if (raw['progressSync'] != null) {
+            expect(restored.supportsProgressSync, isTrue);
+            expect(rules.progressSync?.toJson(), raw['progressSync']);
+          }
           expect(rules.categories.length, raw['categories']?.length ?? 0);
           expect(rules.rankings.length, raw['rankings']?.length ?? 0);
         }

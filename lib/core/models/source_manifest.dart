@@ -73,6 +73,53 @@ class SourceWebViewConfig {
   }
 }
 
+/// A native form sends one JSON POST after interactive verification.
+/// The manifest can name fields, never provide executable form code.
+class NativeLoginConfig {
+  NativeLoginConfig._(this.path, this.captchaAppId, this.termsUrl,
+      this.privacyUrl, this.fields);
+
+  final String path, captchaAppId, termsUrl, privacyUrl;
+  final Map<String, String> fields;
+
+  static NativeLoginConfig? parse(Object? raw) {
+    if (raw is! Map || raw['format'] != 'base64_json') return null;
+    final path = raw['path'];
+    final id = raw['captchaAppId'];
+    final names = raw['fields'];
+    if (path is! String ||
+        !RegExp(r'^/[a-zA-Z0-9_/-]+$').hasMatch(path) ||
+        path.startsWith('//') ||
+        id is! String ||
+        !RegExp(r'^\d{6,15}$').hasMatch(id) ||
+        names is! Map ||
+        names.length != 4) {
+      return null;
+    }
+    final fields = <String, String>{};
+    for (final key in ['account', 'password', 'ticket', 'random']) {
+      final value = names[key];
+      if (value is! String ||
+          !RegExp(r'^[a-zA-Z][a-zA-Z0-9_]*$').hasMatch(value) ||
+          fields.containsValue(value)) {
+        return null;
+      }
+      fields[key] = value;
+    }
+    return NativeLoginConfig._(path, id, '${raw['termsUrl'] ?? ''}',
+        '${raw['privacyUrl'] ?? ''}', Map.unmodifiable(fields));
+  }
+
+  Map<String, dynamic> toJson() => {
+        'format': 'base64_json',
+        'path': path,
+        'captchaAppId': captchaAppId,
+        'termsUrl': termsUrl,
+        'privacyUrl': privacyUrl,
+        'fields': fields,
+      };
+}
+
 /// Source-level authentication mode and verification declaration.
 class SourceAuthConfig {
   const SourceAuthConfig({
@@ -85,6 +132,7 @@ class SourceAuthConfig {
     this.expiredStatuses = const [],
     this.methods = const [],
     this.userInfoFields = const {},
+    this.nativeLogin,
     this.webView,
     this.fields = const [],
   });
@@ -98,6 +146,7 @@ class SourceAuthConfig {
   final List<String> expiredStatuses;
   final List<String> methods;
   final Map<String, String> userInfoFields;
+  final NativeLoginConfig? nativeLogin;
   final SourceWebViewConfig? webView;
   final List<SourceAuthField> fields;
 
@@ -112,6 +161,7 @@ class SourceAuthConfig {
 
     return SourceAuthConfig(
       mode: (json['mode'] ?? 'none').toString(),
+      nativeLogin: NativeLoginConfig.parse(json['nativeLogin']),
       loginUrl: (json['loginUrl'] ?? '').toString(),
       loginUserAgent: (json['loginUserAgent'] ?? '').toString(),
       checkEndpoint: (json['checkEndpoint'] ?? '').toString(),
@@ -151,6 +201,7 @@ class SourceAuthConfig {
       'expiredStatuses': expiredStatuses,
       'methods': methods,
       'userInfoFields': userInfoFields,
+      if (nativeLogin != null) 'nativeLogin': nativeLogin!.toJson(),
       if (webView != null) 'webView': webView!.toJson(),
       'fields': fields.map((f) => f.toJson()).toList(),
     };
@@ -490,6 +541,62 @@ class DiscoveryFeed {
       };
 }
 
+/// Parameter names and constant filters for the account's listening records.
+class ProgressSyncConfig {
+  ProgressSyncConfig._(this.path, this.listField, this.match, this.fields);
+
+  final String path, listField;
+  final Map<String, int> match;
+  final Map<String, String> fields;
+
+  static ProgressSyncConfig? parse(Object? raw) {
+    if (raw is! Map) return null;
+    final path = raw['path'], list = raw['listField'];
+    final fields = raw['fields'], match = raw['match'];
+    final name = RegExp(r'^[a-zA-Z][a-zA-Z0-9_]*$');
+    if (path is! String ||
+        !RegExp(r'^/[a-zA-Z0-9_/-]+$').hasMatch(path) ||
+        path.startsWith('//') ||
+        list is! String ||
+        !name.hasMatch(list) ||
+        fields is! Map ||
+        match is! Map ||
+        match.entries.any((e) =>
+            e.key is! String || !name.hasMatch(e.key) || e.value is! int)) {
+      return null;
+    }
+    final mapped = <String, String>{};
+    for (final key in [
+      'bookId',
+      'chapterId',
+      'section',
+      'page',
+      'title',
+      'positionSec',
+      'updatedAt',
+      'listenedSec'
+    ]) {
+      final field = fields[key];
+      if (field is! String ||
+          !name.hasMatch(field) ||
+          match.containsKey(field) ||
+          mapped.containsValue(field)) {
+        return null;
+      }
+      mapped[key] = field;
+    }
+    return ProgressSyncConfig._(
+        path, list, Map.unmodifiable(match), Map.unmodifiable(mapped));
+  }
+
+  Map<String, dynamic> toJson() => {
+        'path': path,
+        'listField': listField,
+        'match': match,
+        'fields': fields,
+      };
+}
+
 /// Declarative JSON parsing rule set attached to a `SourceManifest`.
 class SourceRulesConfig {
   const SourceRulesConfig({
@@ -507,6 +614,7 @@ class SourceRulesConfig {
     this.stream,
     this.collection,
     this.recent,
+    this.progressSync,
   });
 
   final String responseFormat;
@@ -522,6 +630,7 @@ class SourceRulesConfig {
   final SourceRuleAction? stream;
   final SourceRuleAction? collection;
   final SourceRuleAction? recent;
+  final ProgressSyncConfig? progressSync;
 
   factory SourceRulesConfig.fromJson(Map<String, dynamic> json) {
     SourceRuleAction? parseAction(String key) {
@@ -549,6 +658,7 @@ class SourceRulesConfig {
       stream: parseAction('stream'),
       collection: parseAction('collection'),
       recent: parseAction('recent'),
+      progressSync: ProgressSyncConfig.parse(json['progressSync']),
     );
   }
 
@@ -570,6 +680,7 @@ class SourceRulesConfig {
       if (stream != null) 'stream': stream!.toJson(),
       if (collection != null) 'collection': collection!.toJson(),
       if (recent != null) 'recent': recent!.toJson(),
+      if (progressSync != null) 'progressSync': progressSync!.toJson(),
     };
   }
 }
@@ -611,6 +722,63 @@ class SourceManifest {
   final SourceRulesConfig? rules;
 
   bool get supported => type == 'rss' || (type == 'api_json' && rules != null);
+  bool get supportsProgressSync {
+    final base = Uri.tryParse(baseUrl);
+    final recent = rules?.recent;
+    return type == 'api_json' &&
+        base != null &&
+        base.scheme == 'https' &&
+        base.host.isNotEmpty &&
+        base.userInfo.isEmpty &&
+        !base.hasQuery &&
+        !base.hasFragment &&
+        rules?.progressSync != null &&
+        rules!.statusField.isNotEmpty &&
+        rules!.successValues.isNotEmpty &&
+        recent != null &&
+        recent.requiresAuth &&
+        recent.method == 'GET' &&
+        recent.itemsPath.isNotEmpty &&
+        recent.path.startsWith('/') &&
+        !recent.path.startsWith('//') &&
+        ['id', 'lastSection', 'lastPositionSec']
+            .every((k) => (recent.fields[k] ?? '').isNotEmpty);
+  }
+
+  NativeLoginConfig? get nativeLogin {
+    final config = auth.nativeLogin;
+    final base = Uri.tryParse(baseUrl);
+    if (config == null ||
+        type != 'api_json' ||
+        rules == null ||
+        rules!.statusField.isEmpty ||
+        rules!.successValues.isEmpty ||
+        auth.mode != 'web_login' ||
+        auth.cookieHeader.toLowerCase() != 'cookie' ||
+        (auth.userInfoFields['userId'] ?? '').isEmpty ||
+        !auth.checkEndpoint.startsWith('/') ||
+        auth.checkEndpoint.startsWith('//') ||
+        base == null ||
+        base.scheme != 'https' ||
+        base.host.isEmpty ||
+        base.userInfo.isNotEmpty ||
+        base.hasQuery ||
+        base.hasFragment) {
+      return null;
+    }
+    for (final url in [auth.loginUrl, config.termsUrl, config.privacyUrl]) {
+      final uri = Uri.tryParse(url);
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.host.isEmpty ||
+          uri.userInfo.isNotEmpty ||
+          uri.origin != base.origin) {
+        return null;
+      }
+    }
+    return config;
+  }
+
   bool get validId =>
       id != 'local-audio' && RegExp(r'^[a-z0-9][a-z0-9-]*$').hasMatch(id);
 

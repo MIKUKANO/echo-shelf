@@ -9,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import '../../crypto/qmc2_media.dart';
 import '../../models/audiobook.dart';
 import '../../models/chapter.dart';
+import '../../models/listening_record.dart';
+import '../../models/playback_state.dart';
 import '../../models/source_manifest.dart';
 import '../audio_source_provider.dart';
 export '../audio_source_provider.dart' show SourceAuthExpiredException;
@@ -314,23 +316,31 @@ class DeclarativeApiSourceProvider
   }
 
   /// Checks current saved credentials against `auth.checkEndpoint` and extracts `userInfoFields`.
-  Future<Map<String, String>> checkAuth() async {
+  Future<Map<String, String>> checkAuth(
+      {Map<String, String>? candidate}) async {
     final endpoint = _manifest.auth.checkEndpoint.trim();
     if (endpoint.isEmpty) return const {};
 
-    final creds = await _credentialStore.readCredentials(_manifest.id);
+    final creds =
+        candidate ?? await _credentialStore.readCredentials(_manifest.id);
     final json = await _requestAndValidate(
       method: 'GET',
       path: endpoint,
       requiresAuth: true,
       creds: creds,
+      strict: true,
     );
 
     final info = <String, String>{};
     for (final entry in _manifest.auth.userInfoFields.entries) {
-      final val = extractWithFallback(json, entry.value);
-      if (val.isNotEmpty) {
-        info[entry.key] = val;
+      for (final path in entry.value.split('|')) {
+        final value = extractByPath(json, path.trim());
+        if (value is! String && value is! num) continue;
+        final text = value.toString().trim();
+        if (text.isNotEmpty && text != 'null') {
+          info[entry.key] = text;
+          break;
+        }
       }
     }
     if (_manifest.auth.userInfoFields.containsKey('userId') &&
@@ -338,6 +348,45 @@ class DeclarativeApiSourceProvider
       throw const SourceAuthExpiredException('请先完成音源登录');
     }
     return info;
+  }
+
+  /// Never send prior credentials or persist an unverified response.
+  Future<({String cookie, Map<String, String> profile})> signIn({
+    required String account,
+    required String password,
+    required String ticket,
+    required String random,
+  }) async {
+    final config = _manifest.nativeLogin;
+    if (config == null) throw StateError('此音源未配置原生登录');
+    if (account.trim().isEmpty ||
+        password.isEmpty ||
+        ticket.trim().isEmpty ||
+        random.trim().isEmpty) {
+      throw const SourceAuthExpiredException('请填写账号密码并完成安全验证');
+    }
+    final fields = config.fields;
+    final cookies = <String, String>{};
+    await _requestAndValidate(
+      method: 'POST',
+      path: config.path,
+      requiresAuth: false,
+      creds: const {},
+      strict: true,
+      body: {
+        fields['account']!: account.trim(),
+        fields['password']!: base64Encode(utf8.encode(password)),
+        fields['ticket']!: ticket,
+        fields['random']!: random,
+      },
+      receiveCookies: cookies,
+    );
+    if (cookies.isEmpty) {
+      throw const SourceAuthExpiredException('未收到登录信息，请尝试网页登录');
+    }
+    final cookie = cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
+    final profile = await checkAuth(candidate: {'cookie': cookie});
+    return (cookie: cookie, profile: profile);
   }
 
   /// Calls `auth.logoutEndpoint` if configured and clears locally stored credentials.
@@ -357,6 +406,117 @@ class DeclarativeApiSourceProvider
       }
     }
     await _credentialStore.clearCredentials(_manifest.id);
+  }
+
+  Future<PlaybackProgress?> readProgress(
+      String bookId, List<AudioChapter> chapters) async {
+    if (!_manifest.supportsProgressSync || chapters.isEmpty) return null;
+    final recent = _rules.recent!;
+    final config = _rules.progressSync!;
+    final reply = await _requestAndValidate(
+      method: 'GET',
+      path: recent.path,
+      requiresAuth: true,
+      strict: true,
+      creds: await _credentialStore.readCredentials(_manifest.id),
+    );
+    final items = extractByPath(reply, recent.itemsPath);
+    if (items is! List) throw const FormatException('收听记录格式异常');
+    PlaybackProgress? latest;
+    for (final item in items.whereType<Map<String, dynamic>>()) {
+      String read(String key) =>
+          extractWithFallback(item, recent.fields[key] ?? '');
+      if (read('id') != bookId ||
+          config.match.entries
+              .any((e) => item[e.key]?.toString() != e.value.toString())) {
+        continue;
+      }
+      final id = read('chapterId');
+      final section = int.tryParse(read('lastSection'));
+      final hasId = id.isNotEmpty && id != '0' && id != '-1';
+      final chapter = chapters
+          .where((c) =>
+              c.bookId == bookId &&
+              (hasId ? c.id == id : c.index + 1 == section))
+          .firstOrNull;
+      final seconds = double.tryParse(read('lastPositionSec'));
+      if (chapter == null ||
+          seconds == null ||
+          !seconds.isFinite ||
+          (seconds < 0 && seconds != -1) ||
+          seconds > 86400 * 30) {
+        continue;
+      }
+      final ms = seconds < 0 ? 0 : (seconds * 1000).round();
+      final date = _recordDate(read('updatedAt'));
+      if (latest != null &&
+          (date == null ||
+              latest.updatedAt != null && !date.isAfter(latest.updatedAt!))) {
+        continue;
+      }
+      latest = PlaybackProgress(
+        bookId: bookId,
+        chapterId: chapter.id,
+        updatedAt: date,
+        positionMs:
+            chapter.durationMs > 0 ? ms.clamp(0, chapter.durationMs) : ms,
+      );
+    }
+    return latest;
+  }
+
+  static DateTime? _recordDate(String value) {
+    final numeric = int.tryParse(value);
+    final timestamp = numeric == null
+        ? DateTime.tryParse(value.replaceAll('/', '-'))
+        : numeric > 0 && numeric < 10000000000000
+            ? DateTime.fromMillisecondsSinceEpoch(
+                numeric < 100000000000 ? numeric * 1000 : numeric)
+            : null;
+    if (timestamp == null ||
+        timestamp.isAfter(DateTime.now().add(const Duration(minutes: 5)))) {
+      return null;
+    }
+    return timestamp;
+  }
+
+  Future<void> writeProgress(ListeningRecord record) async {
+    if (!_manifest.supportsProgressSync ||
+        record.book.sourceId != manifest.id ||
+        record.chapter.bookId != record.book.id ||
+        record.position.isNegative ||
+        record.listenedSeconds < 0) {
+      throw StateError('音源与收听记录不匹配');
+    }
+    final config = _rules.progressSync!;
+    final keys = config.fields;
+    final size = _rules.chapters?.pageSize ?? 1;
+    Object id(String value) => int.tryParse(value) ?? value;
+    final data = <String, Object>{
+      ...config.match,
+      keys['bookId']!: id(record.book.id),
+      keys['chapterId']!: id(record.chapter.id),
+      keys['title']!: record.book.title,
+      keys['section']!: record.chapter.index + 1,
+      keys['page']!: record.chapter.index ~/ (size > 0 ? size : 1) + 1,
+      keys['positionSec']!: record.position.inSeconds,
+      keys['listenedSec']!: record.listenedSeconds,
+      keys['updatedAt']!:
+          record.updatedAt.toLocal().toString().split('.').first,
+    };
+    // JSON list serialized inside a single string field, as specified by this protocol.
+    await _requestAndValidate(
+      method: 'POST',
+      path: config.path,
+      requiresAuth: true,
+      strict: true,
+      creds: await _credentialStore.readCredentials(_manifest.id),
+      body: {
+        config.listField: jsonEncode({
+          config.listField: [data]
+        })
+      },
+    );
   }
 
   Future<Map<String, dynamic>> _executeAction(
@@ -390,6 +550,9 @@ class DeclarativeApiSourceProvider
     required String path,
     required bool requiresAuth,
     required Map<String, String> creds,
+    Map<String, Object>? body,
+    Map<String, String>? receiveCookies,
+    bool strict = false,
   }) async {
     final authValue = _extractAuthHeaderValue(creds);
     if (requiresAuth && authValue.isEmpty) {
@@ -411,10 +574,21 @@ class DeclarativeApiSourceProvider
       headers[_manifest.auth.cookieHeader] = authValue;
     }
 
-    final response = await (method == 'POST'
-            ? _httpClient.post(uri, headers: headers)
-            : _httpClient.get(uri, headers: headers))
-        .timeout(const Duration(seconds: 20));
+    final request = http.Request(method, uri)
+      ..followRedirects = !strict && !requiresAuth && authValue.isEmpty
+      ..headers.addAll(headers);
+    if (body != null) {
+      if (uri.scheme != 'https' || method != 'POST') {
+        throw const FormatException('账号请求仅支持 HTTPS POST');
+      }
+      request.headers['Content-Type'] = 'application/json; charset=utf-8';
+      request.headers['Origin'] = base.origin;
+      request.bodyBytes = utf8.encode(jsonEncode(body));
+    }
+    final response = await _httpClient
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(Duration(seconds: strict ? 10 : 20));
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception('音源请求失败 (HTTP ${response.statusCode})');
@@ -428,6 +602,9 @@ class DeclarativeApiSourceProvider
     final statusField = _rules.statusField;
     if (statusField.isNotEmpty) {
       final statusRaw = extractByPath(decoded, statusField);
+      if (strict && _rules.successValues.isNotEmpty && statusRaw == null) {
+        throw const FormatException('音源未返回操作结果');
+      }
       if (statusRaw != null) {
         final statusStr = statusRaw.toString();
         final msg = _rules.messageField.isNotEmpty
@@ -449,6 +626,31 @@ class DeclarativeApiSourceProvider
       }
     }
 
+    if (receiveCookies != null) {
+      for (final header
+          in response.headersSplitValues['set-cookie'] ?? const <String>[]) {
+        try {
+          final cookie = Cookie.fromSetCookieValue(header);
+          final domain =
+              cookie.domain?.toLowerCase().replaceFirst(RegExp(r'^\.'), '');
+          if (domain != null &&
+              domain != uri.host &&
+              !uri.host.endsWith('.$domain')) {
+            continue;
+          }
+          if (cookie.value.isEmpty ||
+              (cookie.maxAge ?? 1) <= 0 ||
+              (cookie.maxAge == null &&
+                  cookie.expires?.isBefore(DateTime.now()) == true)) {
+            receiveCookies.remove(cookie.name);
+          } else {
+            receiveCookies[cookie.name] = cookie.value;
+          }
+        } on FormatException {
+          // Invalid optional cookies are not part of the authenticated session.
+        }
+      }
+    }
     return decoded;
   }
 

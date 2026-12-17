@@ -1,0 +1,382 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:echo_shelf/app/app_controller.dart';
+import 'package:echo_shelf/core/models/audiobook.dart';
+import 'package:echo_shelf/core/models/chapter.dart';
+import 'package:echo_shelf/core/models/listening_record.dart';
+import 'package:echo_shelf/core/models/source_manifest.dart';
+import 'package:echo_shelf/core/player/audio_engine.dart';
+import 'package:echo_shelf/core/source/providers/declarative_api_provider.dart';
+import 'package:echo_shelf/features/sources/source_config_sheet.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _Engine extends Fake implements AudioEngine {
+  @override
+  Stream<AudioEngineSnapshot> get stateStream => const Stream.empty();
+  @override
+  void setSkipCallbacks(
+      {Future<void> Function()? onSkipToPrevious,
+      Future<void> Function()? onSkipToNext}) {}
+  @override
+  Future<void> dispose() async {}
+}
+
+const _book = Audiobook(id: '41', sourceId: 'sample', title: '故事集');
+const _chapters = [
+  AudioChapter(id: '10', bookId: '41', title: '一', index: 0, durationMs: 90000),
+  AudioChapter(
+      id: '13', bookId: '41', title: '二', index: 51, durationMs: 110000),
+];
+
+Map<String, dynamic> _spec() => {
+      'id': 'sample',
+      'name': '样例',
+      'type': 'api_json',
+      'version': '2.0.0',
+      'baseUrl': 'https://audio.example.org/api',
+      'auth': {
+        'mode': 'web_login',
+        'checkEndpoint': '/me',
+        'loginUrl': 'https://audio.example.org/login',
+        'userInfoFields': {
+          'userId': 'id|data.id',
+          'nickname': 'name|data.name',
+          'feeType': 'type'
+        },
+        'fields': [
+          {'key': 'cookie', 'label': '会话', 'secret': true, 'required': true}
+        ],
+        'nativeLogin': {
+          'format': 'base64_json',
+          'path': '/login',
+          'captchaAppId': '123456',
+          'termsUrl': 'https://audio.example.org/terms',
+          'privacyUrl': 'https://audio.example.org/privacy',
+          'fields': {
+            'account': 'user',
+            'password': 'pw',
+            'ticket': 'proof',
+            'random': 'nonce'
+          },
+        },
+      },
+      'rules': {
+        'statusField': 'status',
+        'successValues': [0],
+        'chapters': {'path': '/chapters', 'pageSize': 50},
+        'recent': {
+          'path': '/history',
+          'requiresAuth': true,
+          'itemsPath': 'records',
+          'fields': {
+            'id': 'id',
+            'chapterId': 'cid',
+            'lastSection': 'num',
+            'lastPositionSec': 'sec',
+            'updatedAt': 'date'
+          },
+        },
+        'progressSync': {
+          'path': '/save',
+          'listField': 'items',
+          'match': {'type': 4, 'deleted': 0},
+          'fields': {
+            'bookId': 'id',
+            'chapterId': 'cid',
+            'section': 'num',
+            'page': 'page',
+            'positionSec': 'sec',
+            'title': 'name',
+            'listenedSec': 'duration',
+            'updatedAt': 'time'
+          },
+        },
+      }
+    };
+
+http.Response _json(Map<String, dynamic> data,
+        {Map<String, String>? headers}) =>
+    http.Response.bytes(utf8.encode(jsonEncode(data)), 200,
+        headers: headers ?? const {});
+
+Future<AppController> _controller(SourceManifest manifest,
+    Future<http.Response> Function(http.Request) handler) async {
+  SharedPreferences.setMockInitialValues({});
+  final dir = Directory.systemTemp.createTempSync('source_account_');
+  addTearDown(() => dir.deleteSync(recursive: true));
+  final app = AppController(
+      httpClient: MockClient(handler),
+      audioEngine: _Engine(),
+      autoSyncOnInit: false,
+      cacheRootResolver: () async => dir);
+  addTearDown(app.dispose);
+  await app.init();
+  await app.installSource(manifest);
+  return app;
+}
+
+void main() {
+  final manifest = SourceManifest.fromJson(_spec());
+  test(
+      'account and progress declarations round-trip, invalid hosts fail closed',
+      () {
+    final restored =
+        SourceManifest.fromJson(jsonDecode(jsonEncode(manifest.toJson())));
+    expect(restored.nativeLogin?.path, '/login');
+    expect(restored.supportsProgressSync, isTrue);
+    for (final invalid in [
+      {'path': '//other.example/login'},
+      {'captchaAppId': 'bad'},
+      {'privacyUrl': 'https://other.example.org/privacy'},
+    ]) {
+      final source = _spec();
+      (source['auth']['nativeLogin'] as Map).addAll(invalid);
+      expect(SourceManifest.fromJson(source).nativeLogin, isNull);
+    }
+    final insecure = _spec()..['baseUrl'] = 'http://audio.example.org/api';
+    expect(SourceManifest.fromJson(insecure).supportsProgressSync, isFalse);
+    expect(SourceManifest.fromJson(insecure).nativeLogin, isNull);
+  });
+
+  test(
+      'a native login replaces only a verified session and never saves the form',
+      () async {
+    var guest = true;
+    var calls = 0;
+    final app = await _controller(manifest, (request) async {
+      calls++;
+      expect(request.followRedirects, isFalse);
+      expect(request.url.host, 'audio.example.org');
+      if (request.url.path == '/api/login') {
+        expect(request.method, 'POST');
+        expect(request.url.query, isEmpty);
+        expect(request.headers.containsKey('Cookie'), isFalse);
+        expect(jsonDecode(utf8.decode(request.bodyBytes)), {
+          'user': 'reader',
+          'pw': base64Encode(utf8.encode('sample')),
+          'proof': 'interactive',
+          'nonce': 'value',
+        });
+        return _json({
+          'status': 0
+        }, headers: {
+          'set-cookie':
+              'test=demo; Path=/; HttpOnly; Secure, expired=x; Max-Age=0, bad=x; Domain=other.example'
+        });
+      }
+      expect(request.url.path, '/api/me');
+      expect(request.headers['cookie'], 'test=demo');
+      return _json({'status': 0, 'id': guest ? 0 : 72, 'name': '小书童'});
+    });
+    await app.saveSourceConfig(
+        'sample', {'cookie': 'test=previous', '_quality': 'high'});
+    Future<Map<String, String>> signIn() => app.signInToSource(manifest,
+        account: ' reader ',
+        password: 'sample',
+        ticket: 'interactive',
+        random: 'value');
+    await expectLater(signIn(), throwsA(isA<SourceAuthExpiredException>()));
+    expect((await app.readSourceConfig('sample'))['cookie'], 'test=previous');
+    guest = false;
+    expect((await signIn())['nickname'], '小书童');
+    expect(await app.readSourceConfig('sample'),
+        {'cookie': 'test=demo', '_quality': 'high'});
+    expect(calls, 4);
+  });
+
+  test(
+      'missing verification, redirects, business errors and empty cookies cannot sign in',
+      () async {
+    var calls = 0;
+    final app = await _controller(manifest, (request) async {
+      calls++;
+      return switch (calls) {
+        1 => http.Response('', 302,
+            headers: {'location': 'https://other.example.org'}),
+        2 => _json({'status': 1}, headers: {'set-cookie': 'sample=invalid'}),
+        3 => _json({}, headers: {'set-cookie': 'sample=invalid'}),
+        _ => _json({'status': 0}),
+      };
+    });
+    for (int i = 0; i <= 4; i++) {
+      await expectLater(
+          app.signInToSource(manifest,
+              account: 'demo',
+              password: 'demo',
+              ticket: i == 0 ? '' : 'interactive',
+              random: 'nonce'),
+          throwsA(isA<Exception>()));
+      expect(calls, i);
+      expect(await app.readSourceConfig('sample'), isEmpty);
+    }
+  });
+
+  test(
+      'remote progress uses dates, deletion filters, actual section IDs, clamping and opt-in',
+      () async {
+    var calls = 0;
+    var records = <Map<String, dynamic>>[];
+    final app = await _controller(manifest, (request) async {
+      expect(request.headers['cookie'], 'test=demo');
+      expect(request.url.path, '/api/history');
+      calls++;
+      return _json({'status': 0, 'records': records});
+    });
+    const session = {'cookie': 'test=demo'};
+    await app.saveSourceConfig('sample', session);
+    Future<String?> pull() => app.pullListeningProgress(_book, _chapters);
+    expect(await pull(), isNull);
+    expect(calls, 0);
+    await app.saveSourceConfig(
+        'sample', {...session, AppController.syncProgressKey: 'true'});
+    final base = {
+      'id': 41,
+      'type': 4,
+      'deleted': 0,
+      'num': 52,
+      'sec': 5.5,
+      'date': '2025-04-01 14:30:00'
+    };
+    records = [
+      base,
+      {...base, 'type': 2, 'sec': 99},
+      {...base, 'deleted': 1, 'sec': 99},
+      {...base, 'id': 42},
+      {...base, 'cid': 87},
+      {...base, 'sec': 'NaN'}
+    ];
+    expect(await pull(), '已同步云端进度');
+    expect(app.getSavedProgress(_book)?.chapterId, '13');
+    expect(app.getSavedProgress(_book)?.positionMs, 5500);
+    records = [
+      {...base, 'date': '2025-03-01 14:30:00', 'sec': 20},
+      {...base, 'date': '', 'sec': 40}
+    ];
+    expect(await pull(), isNull);
+    expect(app.getSavedProgress(_book)?.positionMs, 5500);
+    records = [
+      {...base, 'date': '2025-05-01 14:30:00', 'cid': 10, 'sec': 950}
+    ];
+    expect(await pull(), '已同步云端进度');
+    expect(app.getSavedProgress(_book)?.positionMs, 90000);
+    await app.saveSourceConfig('sample', {
+      'cookie': 'test=new',
+      AppController.syncProgressKey: 'true',
+      AppController.reportTimeKey: 'true'
+    });
+    expect(await pull(), isNull);
+    expect(calls, 3);
+    expect(await app.readSourceConfig('sample'), {'cookie': 'test=new'});
+  });
+
+  test('changing sessions while a read is pending cancels the merge', () async {
+    final requestStarted = Completer<void>();
+    final reply = Completer<http.Response>();
+    final app = await _controller(manifest, (request) async {
+      requestStarted.complete();
+      return reply.future;
+    });
+    await app.saveSourceConfig('sample', {'cookie': 'test=a'});
+    await app.saveSourceConfig(
+        'sample', {'cookie': 'test=a', AppController.syncProgressKey: 'true'});
+    final pending = app.pullListeningProgress(_book, _chapters);
+    await requestStarted.future;
+    await app.saveSourceConfig('sample', {'cookie': 'test=b'});
+    reply.complete(_json({
+      'status': 0,
+      'records': [
+        {'type': 4, 'deleted': 0, 'id': 41, 'num': 1, 'sec': 25}
+      ]
+    }));
+    expect(await pending, isNull);
+    expect(app.getSavedProgress(_book), isNull);
+  });
+
+  test(
+      'progress uploads a single mapped record with wall-time seconds, no redirect',
+      () async {
+    final app = await _controller(manifest, (request) async {
+      expect(request.method, 'POST');
+      expect(request.url.path, '/api/save');
+      expect(request.followRedirects, isFalse);
+      expect(request.headers['cookie'], 'test=demo');
+      final body = jsonDecode(utf8.decode(request.bodyBytes));
+      expect(jsonDecode(body['items'])['items'].single, {
+        'id': 41,
+        'cid': 13,
+        'num': 52,
+        'page': 2,
+        'type': 4,
+        'deleted': 0,
+        'sec': 83,
+        'duration': 16,
+        'time': '2025-04-01 13:14:15',
+        'name': '故事集'
+      });
+      return _json({'status': 0});
+    });
+    await app.saveSourceConfig('sample', {'cookie': 'test=demo'});
+    final provider = app.providerFor('sample') as DeclarativeApiSourceProvider;
+    await provider.writeProgress(ListeningRecord(
+        book: _book,
+        chapter: _chapters.last,
+        position: const Duration(milliseconds: 83990),
+        listenedSeconds: 16,
+        updatedAt: DateTime(2025, 4, 1, 13, 14, 15)));
+  });
+
+  testWidgets(
+      'default native form, alternative web and automatic profile with opt-in switches',
+      (tester) async {
+    final app = await _controller(
+        manifest,
+        (request) async => _json({
+              'status': 0,
+              'data': {'id': 72, 'name': '小书童'},
+              'type': 1
+            }));
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Builder(
+                builder: (context) => TextButton(
+                    onPressed: () =>
+                        showSourceConfigSheet(context, app, manifest),
+                    child: const Text('配置'))))));
+    Future<void> tap(String label) async {
+      await tester.ensureVisible(find.text(label));
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    await tap('配置');
+    expect(find.text('手机号或邮箱'), findsOneWidget);
+    expect(find.text('密码'), findsOneWidget);
+    await tap('验证并登录');
+    expect(find.text('请先阅读并同意协议'), findsOneWidget);
+    await tap('网页登录');
+    expect(find.text('打开网页登录'), findsOneWidget);
+    expect(find.text('密码'), findsNothing);
+    await tap('取消');
+    await app.saveSourceConfig('sample', {'cookie': 'test=demo'});
+    await tap('配置');
+    expect(find.text('小书童'), findsOneWidget);
+    expect(find.text('VIP 会员'), findsOneWidget);
+    expect(find.text('上报收听时长'), findsNothing);
+    await tap('同步收听进度');
+    await tap('上报收听时长');
+    await tap('保存配置');
+    final values = await app.readSourceConfig('sample');
+    expect(values[AppController.syncProgressKey], 'true');
+    expect(values[AppController.reportTimeKey], 'true');
+    await tap('配置');
+    await tap('退出登录');
+    expect(find.text('手机号或邮箱'), findsOneWidget);
+    expect(await app.readSourceConfig('sample'), isEmpty);
+  });
+}

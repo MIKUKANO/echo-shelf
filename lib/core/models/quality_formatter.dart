@@ -138,7 +138,7 @@ abstract final class QualityDisplayFormatter {
           break;
         case 'vipExpireMs':
           final ms = int.tryParse(val);
-          if (ms != null && ms > 1000000000000) {
+          if (ms != null && ms > 1000000000000 && ms < 8640000000000000) {
             final expireDate =
                 DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
             if (expireDate.isAfter(current)) {

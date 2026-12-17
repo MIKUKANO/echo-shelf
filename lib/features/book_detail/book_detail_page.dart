@@ -34,6 +34,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
   bool _loading = true;
   bool _descending = false;
   String? _error;
+  String? _syncNotice;
 
   @override
   void initState() {
@@ -45,6 +46,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
     setState(() {
       _loading = true;
       _error = null;
+      _syncNotice = null;
     });
 
     try {
@@ -60,6 +62,11 @@ class _BookDetailPageState extends State<BookDetailPage> {
         _chapters = chapters;
         _loading = false;
       });
+      final notice =
+          await widget.controller.pullListeningProgress(detail, chapters);
+      if (mounted && identical(chapters, _chapters) && notice != null) {
+        setState(() => _syncNotice = notice);
+      }
     } catch (err) {
       if (!mounted) return;
       setState(() {
@@ -256,6 +263,11 @@ class _BookDetailPageState extends State<BookDetailPage> {
                             ],
                           ),
                         ),
+                        if (_syncNotice != null)
+                          Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(_syncNotice!,
+                                  style: AppTypography.caption(context))),
                         const SizedBox(height: 12),
                         Wrap(
                           spacing: 8,

@@ -9,465 +9,425 @@ import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
 import '../../core/theme/glass_controls.dart';
 import '../../core/theme/glass_surface.dart';
+import 'native_login_form.dart';
 import 'source_web_login_page.dart';
 
-/// Opens a milky-glass bottom sheet supporting in-app login, clipboard Cookie import,
-/// manual credential editing, and normalized quality tier selection.
 Future<bool> showSourceConfigSheet(
   BuildContext context,
   AppController controller,
   SourceManifest manifest,
 ) async {
-  final existing = await controller.readSourceConfig(manifest.id);
+  final values = await controller.readSourceConfig(manifest.id);
   if (!context.mounted) return false;
-
-  final controllers = <String, TextEditingController>{
-    for (final field in manifest.auth.fields)
-      field.key: TextEditingController(text: existing[field.key] ?? ''),
-  };
-  final obscured = <String, bool>{
-    for (final field in manifest.auth.fields) field.key: field.secret,
-  };
-
-  final playback = manifest.playback;
-  var selectedQuality = controller.selectedSourceQuality(manifest);
-  final formattedQualities = playback == null
-      ? const <FormattedQuality>[]
-      : QualityDisplayFormatter.formatAll(
-          playback.qualities,
-          fallbackFormat: playback.mediaFormat,
-        );
-
-  final supportsWebLogin = manifest.auth.mode == 'web_login' &&
-      manifest.auth.loginUrl.trim().isNotEmpty;
-  var loginMethodTab = 0; // 0: App内登录, 1: 剪贴板导入, 2: 手动凭据
-  Map<String, String>? userInfo;
-  String? authStatusMessage;
-  var checkingAuth = false;
-
-  Future<void> runAuthCheck(
-    BuildContext modalContext,
-    StateSetter setModalState, {
-    Map<String, String>? overrideCreds,
-  }) async {
-    if (manifest.auth.checkEndpoint.isEmpty) return;
-    setModalState(() {
-      checkingAuth = true;
-      authStatusMessage = null;
-    });
-    try {
-      final info = overrideCreds != null
-          ? await controller.verifySourceCredentials(manifest, overrideCreds)
-          : await controller.checkSourceAuth(manifest);
-      if (!modalContext.mounted) return;
-      setModalState(() {
-        userInfo = info;
-        authStatusMessage = info.isEmpty ? '登录态有效' : null;
-        checkingAuth = false;
-      });
-    } catch (err) {
-      if (!modalContext.mounted) return;
-      setModalState(() {
-        userInfo = null;
-        authStatusMessage = '校验未通过：$err';
-        checkingAuth = false;
-      });
-    }
-  }
-
-  Future<void> launchInAppLogin(
-    BuildContext modalContext,
-    StateSetter setModalState, {
-    required bool desktopMode,
-  }) async {
-    final ok = await Navigator.of(modalContext).push<bool>(
-      MaterialPageRoute<bool>(
-        builder: (_) => SourceWebLoginPage(
-          controller: controller,
-          manifest: manifest,
-          desktopMode: desktopMode,
-        ),
-      ),
-    );
-    if (ok == true && modalContext.mounted) {
-      final updated = await controller.readSourceConfig(manifest.id);
-      if (!modalContext.mounted) return;
-      for (final entry in controllers.entries) {
-        entry.value.text = updated[entry.key] ?? '';
-      }
-      await runAuthCheck(modalContext, setModalState);
-    }
-  }
-
-  Future<void> importFromClipboard(
-    BuildContext modalContext,
-    StateSetter setModalState,
-  ) async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final rawText = data?.text ?? '';
-    final extracted = QualityDisplayFormatter.extractCookieFromText(rawText);
-    if (!modalContext.mounted) return;
-
-    if (extracted.isEmpty) {
-      setModalState(() {
-        authStatusMessage = '剪贴板为空或未检测到 Cookie / curl 片段';
-      });
-      return;
-    }
-
-    final cookieController = controllers['cookie'];
-    if (cookieController != null) {
-      cookieController.text = extracted;
-    }
-
-    final candidate = <String, String>{
-      for (final entry in controllers.entries)
-        entry.key: entry.value.text.trim(),
-      'cookie': extracted,
-      if (selectedQuality.isNotEmpty) '_quality': selectedQuality,
-    };
-
-    if (manifest.auth.checkEndpoint.isNotEmpty) {
-      await runAuthCheck(modalContext, setModalState, overrideCreds: candidate);
-      if (userInfo != null || authStatusMessage == '登录态有效') {
-        await controller.saveSourceConfig(manifest.id, candidate);
-      }
-    } else {
-      await controller.saveSourceConfig(manifest.id, candidate);
-      setModalState(() {
-        authStatusMessage = '已从剪贴板导入并保存凭据';
-      });
-    }
-  }
-
   final saved = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (sheetContext) {
-      return StatefulBuilder(
-        builder: (context, setModalState) {
-          final colorScheme = Theme.of(context).colorScheme;
+    builder: (_) => _SourceConfig(controller, manifest, values),
+  );
+  return saved == true;
+}
 
-          final formattedInfo = userInfo == null
-              ? const <({String label, String value})>[]
-              : QualityDisplayFormatter.formatUserInfoEntries(userInfo!);
+class _SourceConfig extends StatefulWidget {
+  const _SourceConfig(this.controller, this.manifest, this.values);
+  final AppController controller;
+  final SourceManifest manifest;
+  final Map<String, String> values;
 
-          return Padding(
-            padding: EdgeInsets.only(
-              top: 40,
-              bottom: MediaQuery.of(context).viewInsets.bottom,
-            ),
-            child: GlassSurface(
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(20),
-              ),
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
-              tintOpacity: 0.96,
-              child: SafeArea(
-                top: false,
-                child: SingleChildScrollView(
+  @override
+  State<_SourceConfig> createState() => _SourceConfigState();
+}
+
+enum _Method { native, web, clipboard, manual }
+
+class _SourceConfigState extends State<_SourceConfig> {
+  AppController get controller => widget.controller;
+  SourceManifest get manifest => widget.manifest;
+  bool get _web =>
+      manifest.auth.mode == 'web_login' && manifest.auth.loginUrl.isNotEmpty;
+  bool get _native => manifest.nativeLogin != null;
+  bool get _hasSession => (_saved['cookie'] ?? '').isNotEmpty;
+  late Map<String, String> _saved = widget.values;
+  late final _fields = {
+    for (final f in manifest.auth.fields)
+      f.key: TextEditingController(text: _saved[f.key] ?? ''),
+  };
+  final _revealed = <String>{};
+  late String _quality = controller.selectedSourceQuality(manifest);
+  late bool _sync = _saved[AppController.syncProgressKey] == 'true';
+  late bool _report = _saved[AppController.reportTimeKey] == 'true';
+  late _Method _method = _native ? _Method.native : _Method.web;
+  bool _busy = false;
+  String? _message;
+  Map<String, String>? _profile;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_hasSession && manifest.auth.checkEndpoint.isNotEmpty) _refresh();
+  }
+
+  @override
+  void dispose() {
+    for (final field in _fields.values) {
+      field.dispose();
+    }
+    super.dispose();
+  }
+
+  void _replaceConfig(Map<String, String> config) {
+    _saved = config;
+    _sync = config[AppController.syncProgressKey] == 'true';
+    _report = _sync && config[AppController.reportTimeKey] == 'true';
+    for (final entry in _fields.entries) {
+      entry.value.text = config[entry.key] ?? '';
+    }
+    _revealed.clear();
+  }
+
+  Future<void> _run(Future<void> Function() task, String error) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
+    try {
+      await task();
+    } catch (_) {
+      if (mounted) _message = error;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _refresh() => _run(() async {
+        _profile = null;
+        _profile = await controller.checkSourceAuth(manifest);
+      }, '暂时无法确认账号，请检查网络或重新登录');
+
+  Future<void> _signIn(
+          String account, String password, String ticket, String random) =>
+      _run(() async {
+        final profile = await controller.signInToSource(manifest,
+            account: account,
+            password: password,
+            ticket: ticket,
+            random: random);
+        final values = await controller.readSourceConfig(manifest.id);
+        if (!mounted) return;
+        _replaceConfig(values);
+        _profile = profile;
+      }, '登录未通过，请核对账号和密码，或使用网页登录');
+
+  Future<void> _openWeb(bool desktop) async {
+    final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => SourceWebLoginPage(
+          controller: controller, manifest: manifest, desktopMode: desktop),
+    ));
+    if (!mounted || ok != true) return;
+    final values = await controller.readSourceConfig(manifest.id);
+    if (!mounted) return;
+    _replaceConfig(values);
+    await _refresh();
+  }
+
+  Future<void> _logout() => _run(() async {
+        await controller.logoutSource(manifest);
+        if (!mounted) return;
+        _replaceConfig({});
+        _method = _native ? _Method.native : _Method.web;
+        _profile = null;
+        _message = '已退出登录';
+      }, '退出失败，请重试');
+
+  Future<void> _save({bool clipboard = false}) => _run(() async {
+        final values = <String, String>{
+          ..._saved,
+          if (!_web || _method == _Method.manual)
+            for (final entry in _fields.entries)
+              entry.key: entry.value.text.trim(),
+          if (_quality.isNotEmpty) '_quality': _quality,
+        };
+        if (clipboard) {
+          final data = await Clipboard.getData(Clipboard.kTextPlain);
+          if (!mounted) return;
+          final cookie =
+              QualityDisplayFormatter.extractCookieFromText(data?.text ?? '');
+          if (cookie.isEmpty) {
+            _message = '剪贴板未检测到登录信息';
+            return;
+          }
+          values['cookie'] = cookie;
+        }
+        if (manifest.auth.checkEndpoint.isNotEmpty &&
+            (values['cookie'] ?? '').isNotEmpty &&
+            values['cookie'] != _saved['cookie']) {
+          _profile = await controller.verifySourceCredentials(manifest, values);
+          if (!mounted) return;
+        }
+        if (_profile != null && manifest.supportsProgressSync) {
+          values[AppController.syncProgressKey] = _sync.toString();
+          values[AppController.reportTimeKey] = (_sync && _report).toString();
+        }
+        await controller.saveSourceConfig(manifest.id, values);
+        if (!mounted) return;
+        if (!clipboard) {
+          Navigator.pop(context, true);
+        } else {
+          final saved = await controller.readSourceConfig(manifest.id);
+          if (!mounted) return;
+          _replaceConfig(saved);
+          _message = '已保存登录信息';
+        }
+      }, '未能保存，请检查配置或重新登录');
+
+  Widget _formField(SourceAuthField field) => Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: TextField(
+          controller: _fields[field.key],
+          enabled: !_busy,
+          obscureText: field.secret && !_revealed.contains(field.key),
+          maxLines: field.secret ? 1 : 3,
+          minLines: 1,
+          decoration: InputDecoration(
+            labelText: field.required ? '${field.label} *' : field.label,
+            hintText: field.placeholder,
+            filled: true,
+            fillColor: ArchiveDesign.panelColor(context),
+            border: const OutlineInputBorder(),
+            suffixIcon: !field.secret
+                ? null
+                : IconButton(
+                    onPressed: () => setState(() {
+                      if (!_revealed.add(field.key)) {
+                        _revealed.remove(field.key);
+                      }
+                    }),
+                    icon: Icon(_revealed.contains(field.key)
+                        ? CupertinoIcons.eye_slash
+                        : CupertinoIcons.eye),
+                  ),
+          ),
+        ),
+      );
+
+  Widget _login() =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const ArchiveSectionHeader(title: '账号登录'),
+        const SizedBox(height: 10),
+        GlassSegmentedControl<_Method>(
+          selected: _method,
+          onChanged: (method) {
+            if (!_busy) {
+              setState(() {
+                _method = method;
+                _message = null;
+              });
+            }
+          },
+          segments: [
+            if (_native)
+              const GlassSegment(value: _Method.native, label: '账号密码'),
+            GlassSegment(
+                value: _Method.web, label: _native ? '网页登录' : 'App 内登录'),
+            if (!_native)
+              const GlassSegment(value: _Method.clipboard, label: '剪贴板导入'),
+            GlassSegment(
+                value: _Method.manual, label: _native ? '其他方式' : '手动凭据'),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (_method == _Method.native)
+          NativeLoginForm(manifest: manifest, busy: _busy, onSubmit: _signIn),
+        if (_method == _Method.web)
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            GlassPillButton(
+                label: _native ? '打开网页登录' : 'App 内直接登录',
+                icon: CupertinoIcons.person_crop_circle,
+                accent: true,
+                onTap: _busy ? null : () => _openWeb(false)),
+            GlassPillButton(
+                label: '桌面扫码视图',
+                icon: CupertinoIcons.qrcode,
+                onTap: _busy ? null : () => _openWeb(true)),
+          ]),
+        if (_method == _Method.clipboard ||
+            _native && _method == _Method.manual)
+          GlassPillButton(
+              label: '从剪贴板导入',
+              icon: CupertinoIcons.doc_on_clipboard,
+              onTap: _busy ? null : () => _save(clipboard: true)),
+        if (_method == _Method.manual)
+          for (final field in manifest.auth.fields) _formField(field),
+      ]);
+
+  Widget _account(Map<String, String> profile) {
+    final items = QualityDisplayFormatter.formatUserInfoEntries(profile);
+    final url = Uri.tryParse(profile['avatarUrl'] ?? '');
+    final avatar = url != null &&
+            url.scheme == 'https' &&
+            url.host.isNotEmpty &&
+            url.userInfo.isEmpty
+        ? NetworkImage(url.toString())
+        : null;
+    return ArchivePanel(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              CircleAvatar(
+                  radius: 24,
+                  foregroundImage: avatar,
+                  onForegroundImageError: avatar == null ? null : (_, __) {},
+                  child: const Icon(CupertinoIcons.person_fill)),
+              const SizedBox(width: 12),
+              Expanded(
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Center(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Text(profile['nickname'] ?? '已登录',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium),
+                    if (profile['userId'] != null)
+                      Text('账号 ID  ${profile['userId']}',
+                          style: AppTypography.caption(context)),
+                  ])),
+              IconButton(
+                  tooltip: '刷新用户信息',
+                  icon: const Icon(CupertinoIcons.refresh),
+                  onPressed: _busy ? null : _refresh),
+            ]),
+            for (final item in items)
+              if (!['昵称', '账号 ID', 'avatarUrl'].contains(item.label))
+                Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Row(children: [
+                      Text(item.label, style: AppTypography.caption(context)),
+                      const SizedBox(width: 12),
+                      Expanded(
+                          child: Text(item.value, textAlign: TextAlign.end)),
+                    ])),
+            if (manifest.supportsProgressSync) ...[
+              const Divider(height: 24),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('同步收听进度'),
+                subtitle: const Text('打开书籍时读取云端记录，播放时同步章节和位置'),
+                value: _sync,
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() {
+                          _sync = value;
+                          if (!value) _report = false;
+                        }),
+              ),
+              if (_sync)
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('上报收听时长'),
+                  subtitle: const Text('随进度提交实际播放秒数，统计结果以音源为准'),
+                  value: _report,
+                  onChanged:
+                      _busy ? null : (value) => setState(() => _report = value),
+                ),
+              if (_sync && controller.lastSyncResult(manifest.id) != null)
+                Text(controller.lastSyncResult(manifest.id)!,
+                    style: AppTypography.caption(context)),
+            ],
+          ],
+        ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final playback = manifest.playback;
+    final qualities = playback == null
+        ? const <FormattedQuality>[]
+        : QualityDisplayFormatter.formatAll(playback.qualities,
+            fallbackFormat: playback.mediaFormat);
+    return Padding(
+      padding: EdgeInsets.only(
+          top: 40, bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: GlassSurface(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
+        tintOpacity: .96,
+        child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Center(
                         child: Container(
-                          width: 36,
-                          height: 4,
-                          margin: const EdgeInsets.only(bottom: 14),
-                          decoration: BoxDecoration(
-                            color: ArchiveDesign.borderColor(context),
-                            borderRadius: const BorderRadius.all(
-                              Radius.circular(2),
-                            ),
-                          ),
-                        ),
-                      ),
-                      ArchiveMasthead(
-                        title: manifest.name,
-                        code: '版本 ${manifest.version}',
-                      ),
-                      if (supportsWebLogin) ...[
-                        const SizedBox(height: 16),
-                        const ArchiveSectionHeader(
-                          title: '账号登录',
-                        ),
-                        const SizedBox(height: 10),
-                        GlassSegmentedControl<int>(
-                          selected: loginMethodTab,
-                          onChanged: (idx) =>
-                              setModalState(() => loginMethodTab = idx),
-                          segments: const [
-                            GlassSegment(value: 0, label: 'App 内登录'),
-                            GlassSegment(value: 1, label: '剪贴板导入'),
-                            GlassSegment(value: 2, label: '手动凭据'),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        if (loginMethodTab == 0)
-                          ArchivePanel(
-                            padding: const EdgeInsets.all(14),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    GlassPillButton(
-                                      label: 'App 内直接登录',
-                                      icon: CupertinoIcons.person_crop_circle,
-                                      accent: true,
-                                      onTap: () => launchInAppLogin(
-                                        context,
-                                        setModalState,
-                                        desktopMode: false,
-                                      ),
-                                    ),
-                                    GlassPillButton(
-                                      label: '桌面扫码视图',
-                                      icon: CupertinoIcons.qrcode,
-                                      onTap: () => launchInAppLogin(
-                                        context,
-                                        setModalState,
-                                        desktopMode: true,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          )
-                        else if (loginMethodTab == 1)
-                          ArchivePanel(
-                            padding: const EdgeInsets.all(14),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    GlassPillButton(
-                                      label: '从剪贴板智能导入',
-                                      icon: CupertinoIcons.doc_on_clipboard,
-                                      accent: true,
-                                      onTap: () => importFromClipboard(
-                                        context,
-                                        setModalState,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                      ],
-                      if (manifest.auth.checkEndpoint.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
+                            width: 36,
+                            height: 4,
+                            margin: const EdgeInsets.only(bottom: 14),
+                            decoration: BoxDecoration(
+                                color: ArchiveDesign.borderColor(context),
+                                borderRadius: BorderRadius.circular(2)))),
+                    ArchiveMasthead(
+                        title: manifest.name, code: '版本 ${manifest.version}'),
+                    const SizedBox(height: 16),
+                    if (_busy) const LinearProgressIndicator(minHeight: 2),
+                    if (_profile != null) _account(_profile!),
+                    if (_web && _profile == null && !(_busy && _hasSession))
+                      _login(),
+                    if (!_web)
+                      for (final field in manifest.auth.fields)
+                        _formField(field),
+                    if (_message != null)
+                      Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(_message!,
+                              style: AppTypography.caption(context))),
+                    if (_hasSession && manifest.auth.checkEndpoint.isNotEmpty)
+                      Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: Wrap(spacing: 8, runSpacing: 8, children: [
+                            if (_profile == null)
+                              GlassPillButton(
+                                  label: '重新检测',
+                                  onTap: _busy ? null : _refresh),
                             GlassPillButton(
-                              label: checkingAuth ? '检测中…' : '检测登录态',
-                              icon: CupertinoIcons.checkmark_shield,
-                              selected: formattedInfo.isNotEmpty,
-                              onTap: checkingAuth
-                                  ? null
-                                  : () => runAuthCheck(context, setModalState),
-                            ),
-                            GlassPillButton(
-                              label: '退出登录',
-                              icon: CupertinoIcons.square_arrow_left,
-                              onTap: () async {
-                                await controller.logoutSource(manifest);
-                                if (!context.mounted) return;
-                                for (final c in controllers.values) {
-                                  c.clear();
-                                }
-                                setModalState(() {
-                                  userInfo = null;
-                                  authStatusMessage = '已清除本地登录凭据';
-                                });
-                              },
-                            ),
-                          ],
-                        ),
-                      ],
-                      if (formattedInfo.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        ArchivePanel(
-                          color: colorScheme.primary.withValues(alpha: 0.08),
-                          borderColor:
-                              colorScheme.primary.withValues(alpha: 0.28),
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '当前账号状态',
-                                style: ArchiveDesign.codeStyle(
-                                  context,
-                                  color: colorScheme.primary,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              for (final item in formattedInfo)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 3),
-                                  child: Row(
-                                    children: [
-                                      SizedBox(
-                                        width: 68,
-                                        child: Text(
-                                          item.label,
-                                          style: AppTypography.caption(context),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        child: Text(
-                                          item.value,
-                                          style: const TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ] else if (authStatusMessage != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          authStatusMessage!,
-                          style: AppTypography.caption(context).copyWith(
-                            color: colorScheme.primary,
-                          ),
-                        ),
-                      ],
-                      if (formattedQualities.isNotEmpty) ...[
-                        const SizedBox(height: 18),
-                        const ArchiveSectionHeader(title: '音质'),
-                        const SizedBox(height: 10),
-                        _QualityTierSelector(
-                          qualities: formattedQualities,
-                          selectedId: selectedQuality,
-                          onSelect: (id) {
-                            setModalState(() => selectedQuality = id);
-                          },
-                        ),
-                      ],
-                      if (!supportsWebLogin || loginMethodTab == 2) ...[
-                        const SizedBox(height: 18),
-                        for (final field in manifest.auth.fields)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: TextField(
-                              controller: controllers[field.key],
-                              obscureText: obscured[field.key] ?? false,
-                              maxLines: field.secret ? 1 : 3,
-                              minLines: 1,
-                              decoration: InputDecoration(
-                                labelText: field.required
-                                    ? '${field.label} *'
-                                    : field.label,
-                                hintText: field.placeholder,
-                                filled: true,
-                                fillColor: ArchiveDesign.panelColor(context),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: const BorderRadius.all(
-                                    Radius.circular(ArchiveDesign.panelRadius),
-                                  ),
-                                  borderSide: BorderSide(
-                                    color: ArchiveDesign.borderColor(context),
-                                    width: 0.8,
-                                  ),
-                                ),
-                                border: const OutlineInputBorder(
-                                  borderRadius: BorderRadius.all(
-                                    Radius.circular(ArchiveDesign.panelRadius),
-                                  ),
-                                ),
-                                suffixIcon: field.secret
-                                    ? IconButton(
-                                        onPressed: () {
-                                          setModalState(() {
-                                            obscured[field.key] =
-                                                !(obscured[field.key] ?? false);
-                                          });
-                                        },
-                                        icon: Icon(
-                                          (obscured[field.key] ?? false)
-                                              ? CupertinoIcons.eye
-                                              : CupertinoIcons.eye_slash,
-                                          size: 18,
-                                        ),
-                                      )
-                                    : null,
-                              ),
-                            ),
-                          ),
-                      ],
-                      const SizedBox(height: 14),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
+                                label: '退出登录',
+                                icon: CupertinoIcons.square_arrow_left,
+                                onTap: _busy ? null : _logout),
+                          ])),
+                    if (qualities.isNotEmpty) ...[
+                      const SizedBox(height: 18),
+                      const ArchiveSectionHeader(title: '音质'),
+                      const SizedBox(height: 10),
+                      _QualityTierSelector(
+                          qualities: qualities,
+                          selectedId: _quality,
+                          onSelect: (id) => setState(() => _quality = id)),
+                    ],
+                    const SizedBox(height: 14),
+                    Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: 8,
+                        runSpacing: 8,
                         children: [
                           GlassPillButton(
-                            label: '取消',
-                            onTap: () => Navigator.of(context).pop(false),
-                          ),
-                          const SizedBox(width: 8),
+                              label: '取消',
+                              onTap: _busy
+                                  ? null
+                                  : () => Navigator.pop(context, false)),
                           GlassPillButton(
-                            label: '保存配置',
-                            icon: CupertinoIcons.checkmark_alt,
-                            accent: true,
-                            onTap: () async {
-                              final values = <String, String>{
-                                for (final entry in controllers.entries)
-                                  entry.key: entry.value.text.trim(),
-                                if (selectedQuality.isNotEmpty)
-                                  '_quality': selectedQuality,
-                              };
-                              if (manifest.auth.checkEndpoint.isNotEmpty &&
-                                  (values['cookie'] ?? '').isNotEmpty &&
-                                  values['cookie'] != existing['cookie']) {
-                                await runAuthCheck(context, setModalState,
-                                    overrideCreds: values);
-                                if (!context.mounted || userInfo == null) {
-                                  return;
-                                }
-                              }
-                              await controller.saveSourceConfig(
-                                manifest.id,
-                                values,
-                              );
-                              if (context.mounted) {
-                                Navigator.of(context).pop(true);
-                              }
-                            },
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-      );
-    },
-  );
-
-  for (final c in controllers.values) {
-    c.dispose();
+                              label: '保存配置',
+                              icon: CupertinoIcons.checkmark_alt,
+                              accent: true,
+                              onTap: _busy ? null : () => _save()),
+                        ]),
+                  ]),
+            )),
+      ),
+    );
   }
-  return saved == true;
 }
 
 class _QualityTierSelector extends StatelessWidget {

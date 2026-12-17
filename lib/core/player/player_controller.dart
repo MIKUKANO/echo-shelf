@@ -10,6 +10,7 @@ import '../models/chapter.dart';
 import '../models/playback_state.dart';
 import '../source/audio_source_provider.dart';
 import 'audio_engine.dart';
+import 'listening_sync.dart';
 
 /// Sleep timer behavior options.
 enum SleepTimerMode {
@@ -35,6 +36,7 @@ class PlayerController extends ChangeNotifier {
     ) saveBookSettings,
     String? Function(String bookKey, String chapterId)? cachedFileLookup,
     this.onCacheUnavailable,
+    this.listeningSyncFor,
     Future<void> Function(
       Audiobook book,
       AudioChapter chapter,
@@ -113,6 +115,16 @@ class PlayerController extends ChangeNotifier {
   bool _resolving = false;
   bool _loadingEngine = false;
   final void Function(String)? onCacheUnavailable;
+  final ListeningSync? Function(String sourceId)? listeningSyncFor;
+  ListeningSync? _sync;
+
+  void refreshListeningSync(String sourceId) {
+    final book = _currentBook;
+    final chapter = currentChapter;
+    if (book == null || chapter == null || book.sourceId != sourceId) return;
+    _sync = offlineOnly ? null : listeningSyncFor?.call(sourceId);
+    _sync?.start(book, chapter, _position);
+  }
 
   Audiobook? get currentBook => _currentBook;
   List<AudioChapter> get chapters => List.unmodifiable(_chapters);
@@ -211,6 +223,8 @@ class PlayerController extends ChangeNotifier {
     if (book == null || chapter == null) return;
 
     final bookKey = bookKeyFor(book.sourceId, book.id);
+    _sync?.finish();
+    _sync = null;
     final token = ++_loadToken;
     _activeLoad = token;
     final priorLoad = _loadingEngine;
@@ -271,6 +285,7 @@ class PlayerController extends ChangeNotifier {
 
       _resolving = false;
       _loadingEngine = true;
+      refreshListeningSync(book.sourceId);
       await _engine.loadAndPlay(
         streamSource,
         meta: AudioTrackMeta(
@@ -330,6 +345,7 @@ class PlayerController extends ChangeNotifier {
       clamped = _duration;
     }
     _position = clamped;
+    _sync?.seek(clamped);
     notifyListeners();
     await _engine.seek(clamped);
     await _persistCurrentProgress(force: true);
@@ -503,6 +519,7 @@ class PlayerController extends ChangeNotifier {
     if (_disposed || _resolving || !hasActiveBook) return;
     if (snapshot.loadId != null && snapshot.loadId != _activeLoad) return;
     if (_loadingEngine && (snapshot.completed || snapshot.buffering)) return;
+    _sync?.observe(snapshot);
     final paused = _isPlaying && !snapshot.playing;
     _isPlaying = snapshot.playing;
     _isBuffering = snapshot.buffering;
@@ -551,6 +568,7 @@ class PlayerController extends ChangeNotifier {
     if (_loopMode == PlaybackLoopMode.repeatOne) {
       _handlingCompletion = false;
       final intro = Duration(seconds: _skipIntroSec);
+      _sync?.seek(intro);
       await _engine.seek(intro);
       await _engine.play();
       _position = intro;
@@ -579,6 +597,7 @@ class PlayerController extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _sync?.finish();
     _sleepTimer?.cancel();
     unawaited(_persistCurrentProgress(force: true));
     unawaited(_engineSub.cancel());
