@@ -53,15 +53,10 @@ class SubscribedRepo {
 
 /// Registry managing subscribed source repositories, catalog manifests, and user-installed sources.
 class SourceRegistry {
-  static const String defaultOfficialRepoUrl =
-      'https://raw.githubusercontent.com/MIKUKANO/echo-shelf-sources/main/index.min.json';
-
-  final List<SubscribedRepo> _repos = [
-    const SubscribedRepo(
-      name: '听屿官方音源仓库',
-      indexUrl: defaultOfficialRepoUrl,
-    ),
-  ];
+  final List<SubscribedRepo> _repos = [];
+  // A repository cannot claim another repository's installed source ID.
+  final Map<String, String> _origins = {};
+  Map<String, String> get origins => Map.unmodifiable(_origins);
 
   final Map<String, SourceRepoIndex> _repoIndexes = {};
   final List<SourceManifest> _installedSources = [];
@@ -84,7 +79,10 @@ class SourceRegistry {
       final index = _repoIndexes[repo.indexUrl];
       if (index == null) continue;
       for (final source in index.sources) {
-        merged[source.id] = source;
+        if (!source.validId) continue;
+        final owner = _origins[source.id];
+        if (owner != null && owner != repo.indexUrl) continue;
+        merged.putIfAbsent(source.id, () => source);
       }
     }
     return merged.values.toList();
@@ -104,7 +102,36 @@ class SourceRegistry {
   bool hasUpdate(SourceManifest candidate) {
     final current = installedManifestFor(candidate.id);
     if (current == null) return false;
-    return current.version != candidate.version;
+    if (!canInstall(candidate)) return false;
+    final old = current.version.split('.').map(int.tryParse).toList();
+    final next = candidate.version.split('.').map(int.tryParse).toList();
+    if (old.contains(null) || next.contains(null)) return false;
+    for (var i = 0; i < old.length || i < next.length; i++) {
+      final a = i < old.length ? old[i]! : 0;
+      final b = i < next.length ? next[i]! : 0;
+      if (a != b) return b > a;
+    }
+    return false;
+  }
+
+  String? _repoOf(SourceManifest candidate) {
+    for (final repo in _repos) {
+      if (repo.enabled &&
+          _repoIndexes[repo.indexUrl]?.sources.contains(candidate) == true) {
+        return repo.indexUrl;
+      }
+    }
+    return null;
+  }
+
+  bool canInstall(SourceManifest candidate) {
+    if (!candidate.validId || !candidate.supported) return false;
+    final current = installedManifestFor(candidate.id);
+    if (current == null) return true;
+    final owner = _origins[candidate.id];
+    return (owner == null || owner == _repoOf(candidate)) &&
+        current.type == candidate.type &&
+        current.baseUrl == candidate.baseUrl;
   }
 
   void replaceRepos(List<SubscribedRepo> repos) {
@@ -119,13 +146,37 @@ class SourceRegistry {
       ..addAll(indexes);
   }
 
-  void replaceInstalledSources(List<SourceManifest> sources) {
+  void replaceInstalledSources(List<SourceManifest> sources,
+      {Map<String, String> origins = const {}}) {
+    _origins.clear();
+    for (final source in sources) {
+      final saved = origins[source.id];
+      if (saved != null) {
+        _origins[source.id] = saved;
+        continue;
+      }
+      // Older installs stored the manifest and downloaded indexes separately.
+      final matches = _repos.where((repo) =>
+          _repoIndexes[repo.indexUrl]?.sources.any((m) =>
+              m.id == source.id &&
+              m.type == source.type &&
+              m.baseUrl == source.baseUrl) ==
+          true);
+      if (matches.length == 1) _origins[source.id] = matches.single.indexUrl;
+    }
     _installedSources
       ..clear()
-      ..addAll(sources);
+      ..addAll(sources.where((source) => source.validId));
   }
 
   void installSource(SourceManifest manifest) {
+    if (!canInstall(manifest) ||
+        (isInstalled(manifest.id) && !hasUpdate(manifest))) {
+      throw StateError('音源不可用，或与已安装版本不兼容');
+    }
+    final owner = _repoOf(manifest);
+    if (owner != null) _origins[manifest.id] = owner;
+    _providers.remove(manifest.id);
     final idx = _installedSources.indexWhere((s) => s.id == manifest.id);
     if (idx >= 0) {
       _installedSources[idx] = manifest;
@@ -135,11 +186,13 @@ class SourceRegistry {
   }
 
   void uninstallSource(String sourceId) {
+    _origins.remove(sourceId);
     _installedSources.removeWhere((s) => s.id == sourceId);
     _providers.remove(sourceId);
   }
 
   void updateRepoIndex(String indexUrl, SourceRepoIndex index) {
+    if (!_repos.any((r) => r.indexUrl == indexUrl)) return;
     _repoIndexes[indexUrl] = index;
     final idx = _repos.indexWhere((r) => r.indexUrl == indexUrl);
     if (idx >= 0) {

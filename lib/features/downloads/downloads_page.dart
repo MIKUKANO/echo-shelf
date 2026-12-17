@@ -8,12 +8,11 @@ import '../../app/app_controller.dart';
 import '../../core/download/download_manager.dart';
 import '../../core/models/cached_chapter.dart';
 import '../../core/models/quality_formatter.dart';
-import '../../core/storage/audio_folders.dart';
+import '../settings/listening_setup.dart';
 import '../player/full_player_page.dart';
 import 'package:path/path.dart' as p;
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
-import '../../core/theme/glass_controls.dart';
 
 /// Offline chapter cache, custom cache location, migration, and export management page.
 class DownloadsPage extends StatefulWidget {
@@ -28,62 +27,10 @@ class DownloadsPage extends StatefulWidget {
 class _DownloadsPageState extends State<DownloadsPage> {
   static const _exports = MethodChannel('com.echoshelf.echo_shelf/downloads');
   String? _exportProgress;
-  Future<void> _showChangeCacheDirDialog() async {
-    final controller = widget.controller;
-    try {
-      final path = await controller.chooseCacheLocation();
-      if (!mounted) return;
-      if (path == null) {
-        _message('未更改目录。${AudioFolders.pickerHelp}');
-        return;
-      }
-      var move = false;
-      if (controller.downloads.allRecords.isNotEmpty) {
-        final choice = await showDialog<bool>(
-            context: context,
-            builder: (ctx) =>
-                AlertDialog(title: const Text('一起迁移已有缓存？'), actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(ctx, false),
-                      child: const Text('仅新下载')),
-                  FilledButton(
-                      onPressed: () => Navigator.pop(ctx, true),
-                      child: const Text('迁移缓存')),
-                ]));
-        if (choice == null || !mounted) return;
-        move = choice;
-      }
-      final count =
-          await controller.setCustomCacheDir(path, migrateExisting: move);
-      _message(move ? '已迁移 $count 个文件' : '缓存目录已更新');
-    } catch (e) {
-      _message(e is StateError
-          ? e.message
-          : e is PlatformException
-              ? e.message ?? '无法访问文件夹'
-              : '无法写入，请换一个文件夹');
-    }
-  }
 
   void _message(String text) {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-    }
-  }
-
-  Future<void> _restoreDefaultCacheDir() async {
-    try {
-      final moved = await widget.controller.setCustomCacheDir(
-        null,
-        migrateExisting: widget.controller.downloads.allRecords.isNotEmpty,
-      );
-
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已恢复默认缓存目录（迁移 $moved 个文件）')),
-      );
-    } catch (e) {
-      _message(e is StateError ? e.message : '恢复缓存目录失败');
     }
   }
 
@@ -235,7 +182,6 @@ class _DownloadsPageState extends State<DownloadsPage> {
         final downloads = widget.controller.downloads;
         final tasks = downloads.activeTasks;
         final records = downloads.allRecords;
-        final isCustomDir = widget.controller.customCacheDir != null;
 
         final grouped = <String, List<CachedChapterRecord>>{};
         for (final rec in records) {
@@ -264,44 +210,30 @@ class _DownloadsPageState extends State<DownloadsPage> {
                         title: Text(_exportProgress!),
                         leading: const CupertinoActivityIndicator()),
                   ArchivePanel(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('缓存保存位置',
-                            style: AppTypography.sectionTitle(context)),
-                        const SizedBox(height: 6),
-                        SelectableText(
-                          widget.controller.storageNotice ??
-                              widget.controller.storageLabel,
-                          style: ArchiveDesign.codeStyle(context).copyWith(
-                            fontSize: 11.5,
-                            letterSpacing: 0.2,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            GlassPillButton(
-                              label: '更改目录',
-                              icon: CupertinoIcons.folder_badge_plus,
-                              onTap: _showChangeCacheDirDialog,
-                            ),
-                            if (records.isNotEmpty)
-                              GlassPillButton(
-                                  label: '整理到当前目录', onTap: _organize),
-                            if (isCustomDir)
-                              GlassPillButton(
-                                label: '恢复默认',
-                                onTap: _restoreDefaultCacheDir,
-                              ),
-                          ],
-                        ),
-                      ],
+                      child: Column(children: [
+                    ListTile(
+                      leading: const Icon(CupertinoIcons.folder),
+                      title: const Text('缓存位置'),
+                      subtitle: Text(widget.controller.storageNotice ??
+                          widget.controller.storageLabel),
+                      trailing:
+                          const Icon(CupertinoIcons.chevron_right, size: 17),
+                      onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                              builder: (_) => ListeningSetup(
+                                  controller: widget.controller,
+                                  section: ListeningSection.storage))),
                     ),
-                  ),
+                    if (records.isNotEmpty) ...[
+                      const ArchiveRule(indent: 16),
+                      ListTile(
+                          leading:
+                              const Icon(CupertinoIcons.arrow_right_arrow_left),
+                          title: const Text('整理到当前目录'),
+                          onTap: _organize),
+                    ],
+                  ])),
                   const SizedBox(height: 12),
                   ArchivePanel(
                     padding: const EdgeInsets.all(16),

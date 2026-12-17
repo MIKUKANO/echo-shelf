@@ -18,36 +18,37 @@ class _Fixture implements SourceCredentialStore {
 
 void main() {
   test('only the official mobile page and QQ sign-in pages can open QQ', () {
+    final base = Uri.parse('https://audio.example.org');
     final qq = Uri.parse('mqqapi://openmobile/oauth');
     for (final page in [
-      'https://m.lrts.me/login',
+      'https://audio.example.org/login',
       'https://graph.qq.com/oauth2.0/authorize',
       'https://xui.ptlogin2.qq.com/'
     ]) {
-      expect(LoginNavigation.canOpenQQ(Uri.parse(page), qq), isTrue);
+      expect(LoginNavigation.canOpenQQ(Uri.parse(page), qq, base), isTrue);
     }
     for (final page in [
-      'http://m.lrts.me',
-      'https://m.lrts.me.example.org',
+      'http://audio.example.org',
+      'https://audio.example.org.example.org',
       'https://fakegraph.qq.com',
       'https://example.org'
     ]) {
-      expect(LoginNavigation.canOpenQQ(Uri.parse(page), qq), isFalse);
+      expect(LoginNavigation.canOpenQQ(Uri.parse(page), qq, base), isFalse);
     }
     expect(
-        LoginNavigation.canOpenQQ(
-            Uri.parse('https://m.lrts.me/login'), Uri.parse('intent://other')),
+        LoginNavigation.canOpenQQ(Uri.parse('https://audio.example.org/login'),
+            Uri.parse('intent://other'), base),
         isFalse);
   });
 
   test('guest replies cannot be saved as completed sign-ins', () async {
     const manifest = SourceManifest(
-        id: 'lrts',
-        name: '懒人听书',
+        id: 'demo-api',
+        name: '样例音源',
         version: '1',
         lang: 'zh',
         type: 'api_json',
-        baseUrl: 'https://m.lrts.me/ajax',
+        baseUrl: 'https://audio.example.org/ajax',
         description: '',
         rules: SourceRulesConfig(),
         auth: SourceAuthConfig(

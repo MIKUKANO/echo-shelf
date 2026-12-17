@@ -136,7 +136,7 @@ class SettingsPage extends StatelessWidget {
                             onTap: () =>
                                 open(HistoryPage(controller: controller))),
                         _Entry(CupertinoIcons.arrow_down_circle, '离线缓存',
-                            value: cacheSummary,
+                            value: cacheSummary ?? controller.storageLabel,
                             highlight: failed > 0,
                             onTap: () =>
                                 open(DownloadsPage(controller: controller))),
@@ -152,12 +152,7 @@ class SettingsPage extends StatelessWidget {
                             onTap: () => open(ListeningSetup(
                                 controller: controller,
                                 section: ListeningSection.playback))),
-                        _Entry(CupertinoIcons.tray_arrow_down, '缓存位置',
-                            value: controller.storageLabel,
-                            onTap: () => open(ListeningSetup(
-                                controller: controller,
-                                section: ListeningSection.storage))),
-                        _Entry(CupertinoIcons.paintbrush, '外观与书架',
+                        _Entry(CupertinoIcons.paintbrush, '主题外观',
                             value: [mode, if (swatch != null) swatch.name]
                                 .join(' · '),
                             onTap: () =>

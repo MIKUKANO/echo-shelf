@@ -252,6 +252,7 @@ class SourcePlaybackConfig {
     this.streamTtlSeconds = 0,
     this.maxConcurrency = 1,
     this.streamRequiresCookie = false,
+    this.strictAudio = false,
     this.fallbackHosts = const [],
     this.defaultQuality = '',
     this.qualities = const [],
@@ -266,6 +267,7 @@ class SourcePlaybackConfig {
   final int streamTtlSeconds;
   final int maxConcurrency;
   final bool streamRequiresCookie;
+  final bool strictAudio;
   final List<String> fallbackHosts;
   final String defaultQuality;
   final List<SourceQualityOption> qualities;
@@ -279,7 +281,8 @@ class SourcePlaybackConfig {
         if (option.id == value || option.paramValue == value) return option;
       }
     }
-    return qualities.where((q) => q.isDefault).firstOrNull ?? qualities.firstOrNull;
+    return qualities.where((q) => q.isDefault).firstOrNull ??
+        qualities.firstOrNull;
   }
 
   factory SourcePlaybackConfig.fromJson(Map<String, dynamic> json) {
@@ -296,6 +299,7 @@ class SourcePlaybackConfig {
       streamTtlSeconds: (json['streamTtlSeconds'] as num?)?.toInt() ?? 0,
       maxConcurrency: (json['maxConcurrency'] as num?)?.toInt() ?? 1,
       streamRequiresCookie: json['streamRequiresCookie'] == true,
+      strictAudio: json['strictAudio'] == true,
       fallbackHosts: rawHosts is List
           ? rawHosts.map((e) => e.toString()).toList()
           : const [],
@@ -324,6 +328,7 @@ class SourcePlaybackConfig {
       if (streamTtlSeconds > 0) 'streamTtlSeconds': streamTtlSeconds,
       'maxConcurrency': maxConcurrency,
       'streamRequiresCookie': streamRequiresCookie,
+      if (strictAudio) 'strictAudio': true,
       'fallbackHosts': fallbackHosts,
       'defaultQuality': defaultQuality,
       'qualities': qualities.map((q) => q.toJson()).toList(),
@@ -396,6 +401,95 @@ class SourceRuleAction {
   }
 }
 
+/// A named category or chart. A category may reuse the source's search rule.
+class DiscoveryFeed {
+  const DiscoveryFeed({
+    required this.id,
+    required this.title,
+    this.action,
+    this.query = '',
+    this.periods = const {},
+    this.defaultPeriod = '',
+  });
+
+  final String id, title, query, defaultPeriod;
+  final SourceRuleAction? action;
+  final Map<String, String> periods;
+
+  String get initialPeriod => periods.containsKey(defaultPeriod)
+      ? defaultPeriod
+      : periods.keys.firstOrNull ?? '';
+
+  static List<DiscoveryFeed> parse(Object? input, {required bool chart}) {
+    if (input is! List) return const [];
+    final feeds = <DiscoveryFeed>[];
+    final ids = <String>{};
+    for (final row in input.whereType<Map<String, dynamic>>()) {
+      final id = row['id'], title = row['title'];
+      if (id is! String ||
+          title is! String ||
+          id.trim().isEmpty ||
+          title.trim().isEmpty ||
+          ids.contains(id.trim())) {
+        continue;
+      }
+      final query = row['query'];
+      if (!chart && query is String && query.trim().isNotEmpty) {
+        feeds.add(DiscoveryFeed(
+            id: id.trim(), title: title.trim(), query: query.trim()));
+        ids.add(id.trim());
+        continue;
+      }
+      final raw = row['action'];
+      if (raw is! Map<String, dynamic> ||
+          raw['path'] is! String ||
+          (raw['pageSize'] != null && raw['pageSize'] is! num) ||
+          (raw['maxPageSize'] != null && raw['maxPageSize'] is! num)) {
+        continue;
+      }
+      final action = SourceRuleAction.fromJson(raw);
+      final path = action.path;
+      if (!path.startsWith('/') ||
+          path.startsWith('//') ||
+          path.contains(r'\') ||
+          !const ['GET', 'POST'].contains(action.method)) {
+        continue;
+      }
+      final periods = <String, String>{};
+      if (path.contains('{period}')) {
+        final options = row['periods'];
+        if (!chart || options is! Map) continue;
+        for (final entry in options.entries) {
+          final label = entry.value;
+          if (entry.key.toString().trim().isNotEmpty &&
+              label is String &&
+              label.trim().isNotEmpty) {
+            periods[entry.key.toString()] = label.trim();
+          }
+        }
+        if (periods.isEmpty) continue;
+      }
+      ids.add(id.trim());
+      feeds.add(DiscoveryFeed(
+          id: id.trim(),
+          title: title.trim(),
+          action: action,
+          periods: periods,
+          defaultPeriod: row['defaultPeriod']?.toString() ?? ''));
+    }
+    return feeds;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        if (query.isNotEmpty) 'query': query,
+        if (action != null) 'action': action!.toJson(),
+        if (periods.isNotEmpty) 'periods': periods,
+        if (defaultPeriod.isNotEmpty) 'defaultPeriod': defaultPeriod,
+      };
+}
+
 /// Declarative JSON parsing rule set attached to a `SourceManifest`.
 class SourceRulesConfig {
   const SourceRulesConfig({
@@ -404,6 +498,9 @@ class SourceRulesConfig {
     this.successValues = const [],
     this.messageField = '',
     this.latest,
+    this.showLatest = true,
+    this.categories = const [],
+    this.rankings = const [],
     this.search,
     this.detail,
     this.chapters,
@@ -417,6 +514,8 @@ class SourceRulesConfig {
   final List<String> successValues;
   final String messageField;
   final SourceRuleAction? latest;
+  final bool showLatest;
+  final List<DiscoveryFeed> categories, rankings;
   final SourceRuleAction? search;
   final SourceRuleAction? detail;
   final SourceRuleAction? chapters;
@@ -441,6 +540,9 @@ class SourceRulesConfig {
           : const [],
       messageField: (json['messageField'] ?? '').toString(),
       latest: parseAction('latest'),
+      showLatest: json['showLatest'] != false,
+      categories: DiscoveryFeed.parse(json['categories'], chart: false),
+      rankings: DiscoveryFeed.parse(json['rankings'], chart: true),
       search: parseAction('search'),
       detail: parseAction('detail'),
       chapters: parseAction('chapters'),
@@ -457,6 +559,11 @@ class SourceRulesConfig {
       'successValues': successValues,
       'messageField': messageField,
       if (latest != null) 'latest': latest!.toJson(),
+      if (!showLatest) 'showLatest': false,
+      if (categories.isNotEmpty)
+        'categories': categories.map((f) => f.toJson()).toList(),
+      if (rankings.isNotEmpty)
+        'rankings': rankings.map((f) => f.toJson()).toList(),
       if (search != null) 'search': search!.toJson(),
       if (detail != null) 'detail': detail!.toJson(),
       if (chapters != null) 'chapters': chapters!.toJson(),
@@ -502,6 +609,10 @@ class SourceManifest {
   final SourcePlaybackConfig? playback;
   final Map<String, String> endpoints;
   final SourceRulesConfig? rules;
+
+  bool get supported => type == 'rss' || (type == 'api_json' && rules != null);
+  bool get validId =>
+      id != 'local-audio' && RegExp(r'^[a-z0-9][a-z0-9-]*$').hasMatch(id);
 
   factory SourceManifest.fromJson(Map<String, dynamic> json) {
     final rawHeaders = json['headers'];

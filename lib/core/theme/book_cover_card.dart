@@ -158,7 +158,19 @@ class _FallbackCover extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final title = book.title.trim();
-    final glyph = title.isEmpty ? '书' : title.substring(0, 1).toUpperCase();
+    final glyph = title.isEmpty ? '书' : title.characters.first.toUpperCase();
+    const inks = [
+      Color(0xff285774),
+      Color(0xff79472c),
+      Color(0xff4b4877),
+      Color(0xff236152),
+      Color(0xff7a4057),
+      Color(0xff545831),
+    ];
+    final seed = title.codeUnits.fold(0, (h, c) => (h * 31 + c) & 0xffff);
+    final tone = inks[seed % inks.length];
+    final dark = colorScheme.brightness == Brightness.dark;
+    final ink = dark ? Color.lerp(tone, Colors.white, .78)! : tone;
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -166,8 +178,8 @@ class _FallbackCover extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            colorScheme.primary.withValues(alpha: 0.22),
-            colorScheme.primary.withValues(alpha: 0.07),
+            Color.lerp(colorScheme.surface, tone, dark ? .32 : .08)!,
+            Color.lerp(colorScheme.surface, tone, dark ? .68 : .30)!,
           ],
         ),
       ),
@@ -182,7 +194,7 @@ class _FallbackCover extends StatelessWidget {
                 style: TextStyle(
                   fontSize: (constraints.maxHeight * 0.42).clamp(14.0, 22.0),
                   fontWeight: FontWeight.w700,
-                  color: colorScheme.primary,
+                  color: ink,
                 ),
               ),
             );
@@ -196,7 +208,7 @@ class _FallbackCover extends StatelessWidget {
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       border: Border.all(
-                        color: colorScheme.primary.withValues(alpha: 0.18),
+                        color: ink.withValues(alpha: 0.25),
                         width: 0.8,
                       ),
                     ),
@@ -218,7 +230,7 @@ class _FallbackCover extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 28,
                               fontWeight: FontWeight.w700,
-                              color: colorScheme.primary,
+                              color: ink,
                             ),
                           ),
                           const SizedBox(height: 6),

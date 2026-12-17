@@ -358,7 +358,7 @@ void main() {
       () async {
     final dir = await Directory.systemTemp.createTemp('tingyu-tiers-');
     addTearDown(() => dir.delete(recursive: true));
-    const item = Audiobook(id: 'one', sourceId: 'lrts', title: '书');
+    const item = Audiobook(id: 'one', sourceId: 'demo-api', title: '书');
     const track = AudioChapter(
         id: 'a',
         bookId: 'one',
@@ -401,7 +401,7 @@ void main() {
     for (final pair
         in {'standard': '.m4a', 'high': '.ogg', 'super': '.flac'}.entries) {
       quality = pair.key;
-      expect(n.cachedFilePath('lrts::one', 'a'), endsWith(pair.value));
+      expect(n.cachedFilePath('demo-api::one', 'a'), endsWith(pair.value));
       await n.enqueueChapter(item, track);
     }
     expect(count, 3);
@@ -409,10 +409,10 @@ void main() {
     final dest = await n.exportChapterToDirectory(record, dir,
         filenameTemplate: '{section:04d}_{title}.{ext}');
     expect(dest, endsWith('0009_第九章.flac'));
-    await n.deleteChapterCache('lrts::one', 'a', qualityId: 'high');
-    expect(n.isCached('lrts::one', 'a'), isTrue);
+    await n.deleteChapterCache('demo-api::one', 'a', qualityId: 'high');
+    expect(n.isCached('demo-api::one', 'a'), isTrue);
     quality = 'high';
-    expect(n.isCached('lrts::one', 'a'), isFalse);
+    expect(n.isCached('demo-api::one', 'a'), isFalse);
     expect(n.allRecords.length, 2);
   });
 

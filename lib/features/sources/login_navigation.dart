@@ -1,11 +1,14 @@
-/// Only the official site and the QQ authorization page may request a QQ handoff.
+/// External app handoffs are limited to known schemes and HTTPS origins.
 abstract final class LoginNavigation {
-  static bool isLrtsPage(Uri? page) =>
+  static bool sameSite(Uri? page, Uri base) =>
       page != null &&
+      base.scheme == 'https' &&
+      base.host.isNotEmpty &&
       page.scheme == 'https' &&
-      page.host == 'm.lrts.me' &&
-      page.port == 443 &&
-      page.userInfo.isEmpty;
+      page.host.isNotEmpty &&
+      page.userInfo.isEmpty &&
+      base.userInfo.isEmpty &&
+      page.origin == base.origin;
 
   static const qqSchemes = {
     'mqqapi',
@@ -15,7 +18,7 @@ abstract final class LoginNavigation {
     'tim'
   };
 
-  static bool canOpenQQ(Uri? page, Uri target) {
+  static bool canOpenQQ(Uri? page, Uri target, Uri base) {
     if (page == null ||
         page.scheme != 'https' ||
         page.port != 443 ||
@@ -25,7 +28,7 @@ abstract final class LoginNavigation {
         target.userInfo.isNotEmpty) {
       return false;
     }
-    return isLrtsPage(page) ||
+    return sameSite(page, base) ||
         page.host == 'openmobile.qq.com' ||
         page.host == 'graph.qq.com' ||
         page.host.endsWith('.graph.qq.com') ||

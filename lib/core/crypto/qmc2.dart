@@ -21,7 +21,7 @@ class Qmc2Key {
 
   final Uint8List bytes;
 
-  /// Parses an `ekey` returned by TME-backed APIs such as 懒人听书.
+  /// Parses an `ekey` returned by TME-backed APIs.
   static Qmc2Key fromEkey(String ekey) {
     final normalized = _normalizeEkey(ekey);
     Uint8List raw;

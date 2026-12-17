@@ -11,20 +11,11 @@ import '../../models/audiobook.dart';
 import '../../models/chapter.dart';
 import '../../models/source_manifest.dart';
 import '../audio_source_provider.dart';
-import 'lrts_ranking.dart';
-
-/// Thrown when a source requires login or its saved session has expired.
-class SourceAuthExpiredException implements Exception {
-  const SourceAuthExpiredException(this.message);
-
-  final String message;
-
-  @override
-  String toString() => message;
-}
+export '../audio_source_provider.dart' show SourceAuthExpiredException;
 
 /// Protocol-driven generic JSON API source provider aligned with Declarative Source Spec v1.1.
-class DeclarativeApiSourceProvider implements AudioSourceProvider {
+class DeclarativeApiSourceProvider
+    implements AudioSourceProvider, DiscoveryProvider {
   DeclarativeApiSourceProvider({
     required SourceManifest manifest,
     required SourceCredentialStore credentialStore,
@@ -50,25 +41,41 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
   SourceRulesConfig get _rules => _manifest.rules ?? const SourceRulesConfig();
 
   @override
+  bool get hasLatest =>
+      _rules.latest?.path.isNotEmpty == true &&
+      (_rules.showLatest || _rules.rankings.isEmpty);
+  @override
+  bool get hasSearch => _rules.search?.path.isNotEmpty == true;
+  @override
+  List<DiscoveryFeed> get categories =>
+      _rules.categories.where((f) => f.query.isEmpty || hasSearch).toList();
+  @override
+  List<DiscoveryFeed> get rankings => _rules.rankings;
+
+  @override
+  Future<List<Audiobook>> browseFeed(DiscoveryFeed feed,
+      {String? period, int page = 1}) async {
+    if (feed.query.isNotEmpty) return search(feed.query, page: page);
+    final action = feed.action;
+    if (action == null) throw StateError('音源未配置此栏目');
+    final range = period ?? feed.initialPeriod;
+    if (feed.periods.isNotEmpty && !feed.periods.containsKey(range)) {
+      throw ArgumentError.value(range, 'period');
+    }
+    final json = await _executeAction(action, params: {
+      'id': Uri.encodeQueryComponent(feed.id),
+      'period': Uri.encodeQueryComponent(range),
+      'page': '$page',
+    });
+    return _parseBookList(json, action);
+  }
+
+  @override
   Future<List<Audiobook>> browseLatest({int page = 1}) async {
     final action = _rules.latest;
     if (action == null || action.path.isEmpty) return const [];
     final json = await _executeAction(action, params: {'page': '$page'});
     return _parseBookList(json, action);
-  }
-
-  Future<List<Audiobook>> browseRanking(LrtsRanking rank, int period) async {
-    final rule = _rules.latest;
-    if (rule == null || !LrtsRanking.supports(_manifest)) {
-      throw StateError('该音源不支持榜单');
-    }
-    final json = await _requestAndValidate(
-      method: 'GET',
-      path: rank.path(_manifest, period),
-      requiresAuth: false,
-      creds: const {},
-    ).timeout(const Duration(seconds: 15));
-    return _parseBookList(json, rule);
   }
 
   @override
@@ -163,7 +170,9 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
       if (totalExpected > 0 && allChapters.length >= totalExpected) {
         break;
       }
-      if (rawItems.length < pageSize) {
+      if ((!action.path.contains('{page}') &&
+              !action.path.contains('{offset}')) ||
+          rawItems.length < pageSize) {
         break;
       }
     }
@@ -181,6 +190,7 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
       Future<void>? abortTrigger}) async {
     final action = _rules.stream;
     if (action == null || action.path.isEmpty) {
+      _validateMediaUrl(chapter.streamUrl);
       return AudioStreamSource(
           url: chapter.streamUrl, headers: chapter.headers);
     }
@@ -237,6 +247,7 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
       throw StateError('未获取到可用音频播放地址（可能需开通对应资源权益）');
     }
 
+    _validateMediaUrl(streamUrl);
     final urlExtension = _extensionOfUrl(streamUrl);
     final urlLooksEncrypted = decryption?.encryptedExtensions
             .map((e) => e.toLowerCase().replaceFirst('.', ''))
@@ -261,6 +272,9 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
       if (playback != null) ...playback.streamHeaders,
     };
     if (playback?.streamRequiresCookie == true) {
+      if (Uri.parse(streamUrl).origin != Uri.parse(_manifest.baseUrl).origin) {
+        throw const FormatException('禁止向其他站点发送登录信息');
+      }
       final cookie = _extractAuthHeaderValue(creds);
       if (cookie.isNotEmpty) {
         streamHeaders[_manifest.auth.cookieHeader] = cookie;
@@ -319,9 +333,9 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
         info[entry.key] = val;
       }
     }
-    if (_manifest.id == 'lrts' &&
-        (int.tryParse(info['userId'] ?? '') ?? 0) <= 0) {
-      throw const SourceAuthExpiredException('请先完成懒人听书登录');
+    if (_manifest.auth.userInfoFields.containsKey('userId') &&
+        (info['userId'] == null || (int.tryParse(info['userId']!) ?? 1) <= 0)) {
+      throw const SourceAuthExpiredException('请先完成音源登录');
     }
     return info;
   }
@@ -350,13 +364,19 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
     required Map<String, String> params,
     Map<String, String>? creds,
   }) async {
-    var path = action.path;
+    final size = action.pageSize
+        .clamp(1, action.maxPageSize > 0 ? action.maxPageSize : 50);
+    final page = int.tryParse(params['page'] ?? '') ?? 1;
+    var path = action.path
+        .replaceAll('{pageSize}', '$size')
+        .replaceAll('{offset}', '${(page - 1) * size}');
     params.forEach((key, value) {
       path = path.replaceAll('{$key}', value);
     });
 
-    final loadedCreds =
-        creds ?? await _credentialStore.readCredentials(_manifest.id);
+    final loadedCreds = action.requiresAuth
+        ? creds ?? await _credentialStore.readCredentials(_manifest.id)
+        : const <String, String>{};
     return _requestAndValidate(
       method: action.method,
       path: path,
@@ -377,6 +397,12 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
     }
 
     final uri = _resolveUri(path);
+    final base = Uri.parse(_manifest.baseUrl);
+    if (!['http', 'https'].contains(uri.scheme) ||
+        uri.origin != base.origin ||
+        uri.userInfo.isNotEmpty) {
+      throw const FormatException('音源接口必须与服务地址同源');
+    }
     final headers = <String, String>{
       'Accept': 'application/json, text/plain, */*',
       ..._manifest.headers,
@@ -424,6 +450,16 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
     }
 
     return decoded;
+  }
+
+  static void _validateMediaUrl(String value) {
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        !['http', 'https'].contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      throw const FormatException('音源没有返回有效的网络音频地址');
+    }
   }
 
   Uri _resolveUri(String rawPath) {
@@ -592,6 +628,25 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
     }
 
     final id = readStr('id', 'id');
+    int durationSeconds(String key) {
+      if (fields.containsKey('${key}Ms')) {
+        return readInt('${key}Ms', key) ~/ 1000;
+      }
+      return readInt('${key}Sec', key);
+    }
+
+    final authors = extractByPath(item, fields['authors'] ?? '');
+    final names = <String>[];
+    if (authors is List) {
+      for (final person in authors) {
+        final name = [
+          for (final part in ['authorFirst', 'authorLast'])
+            extractWithFallback(person, fields[part] ?? '')
+        ].where((part) => part.isNotEmpty).join(' ');
+        if (name.isNotEmpty) names.add(name);
+      }
+    }
+    final chapters = extractByPath(item, fields['chapterItems'] ?? '');
     final tagsExpr = fields['tags'] ?? 'tags';
     final tags = extractStringList(item, tagsExpr);
 
@@ -599,14 +654,16 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
       id: id.isEmpty ? fallbackId : id,
       sourceId: _manifest.id,
       title: readStr('title', 'title'),
-      author: readStr('author', 'author'),
+      author: names.isEmpty ? readStr('author', 'author') : names.join(' / '),
       narrator: readStr('narrator', 'narrator'),
       coverUrl: readStr('coverUrl', 'coverUrl'),
       description: _stripHtml(readStr('description', 'description')),
       tags: tags,
-      totalChapters: readInt('totalChapters', 'totalChapters'),
-      defaultSkipIntroSec: readInt('openingDurationSec', 'openingDuration'),
-      defaultSkipOutroSec: readInt('endingDurationSec', 'endingDuration'),
+      totalChapters: chapters is List
+          ? chapters.length
+          : readInt('totalChapters', 'totalChapters'),
+      defaultSkipIntroSec: durationSeconds('openingDuration'),
+      defaultSkipOutroSec: durationSeconds('endingDuration'),
     );
   }
 
@@ -636,6 +693,7 @@ class DeclarativeApiSourceProvider implements AudioSourceProvider {
       index: (sectionNum != null && sectionNum > 0)
           ? sectionNum - 1
           : fallbackIndex,
+      streamUrl: readStr('streamUrl', 'streamUrl'),
       durationMs: (durationSec * 1000).round(),
       requiresAuth: payFlag > 0,
     );

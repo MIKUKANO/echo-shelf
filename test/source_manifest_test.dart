@@ -8,16 +8,16 @@ void main() {
     const rawJson = '''
 {
   "schemaVersion": 1,
-  "repoName": "EchoShelf 官方音源仓库",
-  "repoUrl": "https://github.com/MIKUKANO/echo-shelf-sources",
+  "repoName": "EchoShelf 示例音源仓库",
+  "repoUrl": "https://example.org/repo",
   "sources": [
     {
-      "id": "librivox",
-      "name": "LibriVox 公开有声书",
+      "id": "public-books",
+      "name": "示例 公开有声书",
       "version": "1.0.0",
       "lang": "en",
       "type": "api_json",
-      "baseUrl": "https://librivox.org/api/feed/audiobooks",
+      "baseUrl": "https://books.example.org/audio",
       "description": "Public domain audiobooks",
       "author": "EchoShelf",
       "nsfw": false,
@@ -95,7 +95,7 @@ void main() {
     final index = SourceRepoIndex.fromJson(decoded);
 
     expect(index.schemaVersion, 1);
-    expect(index.repoName, 'EchoShelf 官方音源仓库');
+    expect(index.repoName, 'EchoShelf 示例音源仓库');
     expect(index.sources, hasLength(2));
 
     final sample = index.sources[1];

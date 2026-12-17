@@ -553,11 +553,10 @@ class DownloadManager extends ChangeNotifier {
       }
       final detected = detectAudioExtension(header);
       final prefix = String.fromCharCodes(header).trimLeft().toLowerCase();
-      if ((book.sourceId == 'lrts' && received < 16) ||
+      final strict = provider.manifest.playback?.strictAudio == true;
+      if ((strict && received < 16) ||
           detected.isEmpty &&
-              (book.sourceId == 'lrts' ||
-                  prefix.startsWith('<') ||
-                  prefix.startsWith('{'))) {
+              (strict || prefix.startsWith('<') || prefix.startsWith('{'))) {
         throw const FormatException('未识别到标准音频，请检查音质和登录状态');
       }
       final ext = detected.isNotEmpty

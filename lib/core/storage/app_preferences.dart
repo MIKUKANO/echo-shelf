@@ -99,12 +99,7 @@ class AppPreferences {
   List<SubscribedRepo> loadSubscribedRepos() {
     final raw = _prefs.getString(_reposKey);
     if (raw == null || raw.isEmpty) {
-      return [
-        const SubscribedRepo(
-          name: '听屿官方音源仓库',
-          indexUrl: SourceRegistry.defaultOfficialRepoUrl,
-        ),
-      ];
+      return [];
     }
     try {
       final list = jsonDecode(raw);
@@ -297,23 +292,38 @@ class AppPreferences {
     await _prefs.setString(_historyKey, encoded);
   }
 
+  final installedOrigins = <String, String>{};
+
   List<SourceManifest> loadInstalledSources() {
+    installedOrigins.clear();
     final raw = _prefs.getString(_installedSourcesKey);
     if (raw == null || raw.isEmpty) return [];
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! List) return [];
-      return decoded
-          .whereType<Map<String, dynamic>>()
-          .map(SourceManifest.fromJson)
-          .toList();
+      return decoded.whereType<Map<String, dynamic>>().map((row) {
+        final source = SourceManifest.fromJson(row);
+        final origin = row['_installedFrom'];
+        if (origin is String && origin.isNotEmpty) {
+          installedOrigins[source.id] = origin;
+        }
+        return source;
+      }).toList();
     } catch (_) {
       return [];
     }
   }
 
-  Future<void> saveInstalledSources(List<SourceManifest> sources) async {
-    final encoded = jsonEncode(sources.map((s) => s.toJson()).toList());
+  Future<void> saveInstalledSources(List<SourceManifest> sources,
+      {Map<String, String> origins = const {}}) async {
+    final encoded = jsonEncode([
+      for (final source in sources)
+        {
+          ...source.toJson(),
+          if (origins.containsKey(source.id))
+            '_installedFrom': origins[source.id],
+        }
+    ]);
     await _prefs.setString(_installedSourcesKey, encoded);
   }
 

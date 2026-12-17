@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:echo_shelf/core/models/source_manifest.dart';
 
 import 'package:echo_shelf/core/source/audio_source_provider.dart';
 import 'package:echo_shelf/core/source/providers/rss_podcast_provider.dart';
@@ -66,10 +67,17 @@ void main() {
     });
 
     final store = _MemoryCredStore({
-      'podcast-rss': {'feedUrl': 'https://example.com/feed.xml'},
+      'feed-demo': {'feedUrl': 'https://example.com/feed.xml'},
     });
 
     final provider = RssPodcastSourceProvider(
+      manifest: const SourceManifest(
+          id: 'feed-demo',
+          name: '播客',
+          lang: 'zh',
+          type: 'rss',
+          version: '1',
+          description: ''),
       credentialStore: store,
       httpClient: mockClient,
     );

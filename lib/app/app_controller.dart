@@ -20,7 +20,6 @@ import '../core/player/just_audio_engine.dart';
 import '../core/player/player_controller.dart';
 import '../core/source/audio_source_provider.dart';
 import '../core/source/providers/declarative_api_provider.dart';
-import '../core/source/providers/librivox_provider.dart';
 import '../core/source/providers/local_audio_provider.dart';
 import '../core/source/providers/rss_podcast_provider.dart';
 import '../core/source/source_registry.dart';
@@ -320,7 +319,12 @@ class AppController extends ChangeNotifier {
 
     registry.replaceRepos(prefs.loadSubscribedRepos());
     registry.replaceIndexes(prefs.loadRepoIndexes());
-    registry.replaceInstalledSources(prefs.loadInstalledSources());
+    final installed = prefs.loadInstalledSources();
+    registry.replaceInstalledSources(installed,
+        origins: prefs.installedOrigins);
+    if (registry.origins.length > prefs.installedOrigins.length) {
+      await prefs.saveInstalledSources(installed, origins: registry.origins);
+    }
 
     _rebuildInstalledProviders(credStore);
     await downloads.init();
@@ -328,7 +332,9 @@ class AppController extends ChangeNotifier {
     _initialized = true;
     notifyListeners();
 
-    if (autoSyncOnInit && registry.repoIndexes.isEmpty) {
+    if (autoSyncOnInit &&
+        registry.repos.isNotEmpty &&
+        registry.repoIndexes.isEmpty) {
       await refreshRepos();
     }
     if (_autoCheckUpdatesOnInit) {
@@ -358,16 +364,6 @@ class AppController extends ChangeNotifier {
       return;
     }
 
-    if (manifest.id == 'librivox') {
-      registry.registerProvider(
-        LibriVoxSourceProvider(
-          manifest: manifest,
-          httpClient: _httpClient,
-        ),
-      );
-      return;
-    }
-
     if (manifest.type == 'rss') {
       registry.registerProvider(
         RssPodcastSourceProvider(
@@ -388,19 +384,25 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> installSource(SourceManifest manifest) async {
+    if (!registry.isInstalled(manifest.id) && registry.canInstall(manifest)) {
+      await _credentialStore?.clearCredentials(manifest.id);
+    }
     registry.installSource(manifest);
     final store = _credentialStore;
     if (store != null) {
       _registerProviderForManifest(manifest, store);
     }
     notifyListeners();
-    await _prefs?.saveInstalledSources(registry.installedSources);
+    await _prefs?.saveInstalledSources(registry.installedSources,
+        origins: registry.origins);
   }
 
   Future<void> uninstallSource(String sourceId) async {
     registry.uninstallSource(sourceId);
+    await _credentialStore?.clearCredentials(sourceId);
     notifyListeners();
-    await _prefs?.saveInstalledSources(registry.installedSources);
+    await _prefs?.saveInstalledSources(registry.installedSources,
+        origins: registry.origins);
   }
 
   Future<Map<String, String>> checkSourceAuth(SourceManifest manifest) async {
@@ -598,7 +600,16 @@ class AppController extends ChangeNotifier {
   Future<void> addRepo(String indexUrl) async {
     final trimmed = indexUrl.trim();
     if (trimmed.isEmpty) return;
-    registry.addRepo(SubscribedRepo(name: '订阅源仓库', indexUrl: trimmed));
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null ||
+        !['https', 'http'].contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      _syncError = '请输入完整的仓库索引地址';
+      notifyListeners();
+      return;
+    }
+    registry.addRepo(SubscribedRepo(name: uri.host, indexUrl: trimmed));
     notifyListeners();
     await _prefs?.saveSubscribedRepos(registry.repos);
     await refreshRepos();
@@ -618,11 +629,17 @@ class AppController extends ChangeNotifier {
     notifyListeners();
 
     try {
+      final failures = <String>[];
       for (final repo in List<SubscribedRepo>.from(registry.repos)) {
         if (!repo.enabled) continue;
-        final index = await _repoClient.fetchIndex(repo.indexUrl);
-        registry.updateRepoIndex(repo.indexUrl, index);
+        try {
+          final index = await _repoClient.fetchIndex(repo.indexUrl);
+          registry.updateRepoIndex(repo.indexUrl, index);
+        } catch (error) {
+          failures.add('${repo.name}（$error）');
+        }
       }
+      if (failures.isNotEmpty) _syncError = failures.join('、');
       await _prefs?.saveSubscribedRepos(registry.repos);
       await _prefs?.saveRepoIndexes(registry.repoIndexes);
     } catch (err) {

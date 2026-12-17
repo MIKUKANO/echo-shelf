@@ -1,55 +1,60 @@
-<img src="docs/tingyu.svg" width="88" alt="听屿">
+<p align="center"><img src="docs/tingyu.svg" width="88" alt="听屿"></p>
+<h1 align="center">听屿 · Tingyu</h1>
+<p align="center">把本地有声书和订阅节目放在同一个书架上。</p>
+<p align="center">
+  <a href="https://github.com/MIKUKANO/echo-shelf/releases/latest">下载 Android 版</a> ·
+  <a href="docs/SOURCE_SPEC.md">音源协议</a> ·
+  <a href="docs/releases">版本记录</a>
+</p>
 
-# 听屿 · Tingyu
+## 开始听书
 
+听屿是用 Flutter 开发的 Android 听书播放器。从 v0.8.5 开始，首次安装时仓库和远程音源列表均为空。使用本地文件无需订阅或登录。
 
-一款面向有声书与播客的模块化 **Flutter** 客户端，采用克制排版与独立订阅式音源架构。
+| 想做什么 | 操作 |
+| --- | --- |
+| 听手机里的书 | 在「书架」导入本地有声书，选择包含音频的目录 |
+| 添加网络内容 | 打开「音源 → 添加仓库」，粘贴自己信任的 JSON 索引地址，点「添加并同步」，再安装需要的音源 |
+| 找书 | 在「发现」切换音源、搜索或浏览分类和榜单。栏目随音源提供的内容变化 |
+| 调整收听方式 | 在播放器选择倍速、跳过片头片尾，在「我的 → 播放设置」调整快进快退时长 |
+| 离线收听 | 在书籍详情选择章节缓存，在「我的 → 离线缓存 → 缓存位置」选择目录 |
+| 更新应用 | 在「我的 → 检查更新」下载适合当前设备的安装包，按系统提示安装 |
 
-## 核心设计
+### 升级与数据
 
-- **本体与音源解耦**：
-  - 本体仓库（本仓库）：`https://github.com/MIKUKANO/echo-shelf`
-  - 官方音源订阅仓库：`https://github.com/MIKUKANO/echo-shelf-sources`
-  - 默认订阅地址：`https://raw.githubusercontent.com/MIKUKANO/echo-shelf-sources/main/index.min.json`
-- **模块化代码结构**：
-  - `lib/core/theme/`：纸感/护眼双色板、排版尺度、磨砂玻璃 Dock 与书籍封面卡片
-  - `lib/core/models/`：书籍、章节、播放进度与源清单模型
-  - `lib/core/storage/`：本地偏好、书架与源配置持久化
-  - `lib/core/source/`：`AudioSourceProvider` 统一音源接口、仓库索引拉取、通用声明式 JSON 解析器及内置本地音频扫描
-  - `lib/features/`：书架（`bookshelf`）、发现（`discover`）、书籍详情（`book_detail`）、音源订阅（`sources`）、播放器（`player`）、设置（`settings`）
-- **源级独立鉴权**：支持声明式配置字段（`auth.mode` 与 `auth.fields`），凭证仅保存在本机。
+- **应用和音源分别更新。** 升级到 v0.8.5 后，原有订阅、书架和缓存会保留。若缺少分类、榜单，或提示旧音源不兼容，请进入「音源」刷新仓库，再点对应音源的「更新」。
+- 移除仓库会停止从该地址接收更新，已安装音源可以继续使用。卸载音源会清除应用为其保存的配置和登录信息，保留书架和离线缓存。
+- 自定义目录请在系统选择器内选一个可写子目录。切换位置后，已有文件可在离线缓存页选择「整理到当前目录」。
+- 正式版覆盖更新需要相同包名和签名。体验版与正式版分别存储数据。
 
-## 开发路线
+## 本体与音源如何分工
 
-1. **Step 1（已完成）**：双仓库初始化、模块化工程骨架、源协议规范、GitHub Actions 自动构建 Android APK。
-2. **Step 2（已完成）**：真实订阅仓库网络拉取、源配置弹窗、LibriVox / RSS / 本地音频目录解析、书架与书籍详情页。
-3. **Step 3（已完成）**：基于 `just_audio` + `audio_service` 实现后台播放、锁屏控制、沉浸式全屏播放器、倍速、跳过片头片尾与断点记忆。
-4. **Step 4（已完成）**：离线章节缓存与下载队列、播放历史记录、Android 原生文件夹选择与权限引导。
-5. **Step 5（已完成）**：对齐 v1.1/v1.2 声明式音源规范（通用 JSON 解析器、WebView 网页登录、多音质选择、QMC2 加密流本机解密），分离内置本地音频库，默认零预装音源按需安装。
-6. **Step 6（已完成）**：深度应用档案与牛奶玻璃视觉设计，重构全屏播放器、播放选项与自定义缓存目录。
-7. **Step 7（已完成）**：方案 A 原创视觉与物理动效全面重构（弹簧可拖拽 `GlassDock`、3D 档案波浪书架 `ArchiveWaveShelf`、液态高光玻璃与果冻按压控件），并内置 GitHub Releases 检查更新。
-8. **Step 8（v0.7.1）**：升级 App 内锁定直登与多方式凭据登录（防外部浏览器跳出 + 桌面扫码视图 + 剪贴板智能提取），统一音质为「低 / 中 / 高」与纯净标准格式展示，并修复底栏渐隐、顶栏叠字、波浪书架竖排书脊及大字体兼容显示问题。
-9. **v0.8.0 · 听屿**：更新名称、应用图标、发现页和立体书架。支持在应用内下载并校验对应架构的安装包，再交给 Android 确认安装。
+| 本体负责 | 音源清单负责 |
+| --- | --- |
+| 本地导入、书架、进度、系统媒体控制与下载队列 | 服务地址、栏目、榜单周期与字段映射 |
+| JSON 规则解析、RSS 解析、仓库同步与配置存储 | 需要登录的操作、音质选择和章节地址 |
+| 显示当前音源支持的功能 | 为当前服务提供实际可用的功能 |
 
-## GitHub Actions 自动构建
+本仓库不分发音源索引，也无需克隆其他仓库就能构建。新增站点、调整分类或修订接口字段，请优先修改独立维护的清单。只有通用能力不足时才扩展[音源协议](docs/SOURCE_SPEC.md)，同时补充兼容性测试。
 
-推送至 `main` 后，GitHub Actions 自动分析、测试、构建并验签。版本号和构建号都高于最新正式版时，自动创建对应标签并发布 GitHub Release，附三个 APK 和更新清单。相同版本的提交只更新 Actions 构建产物。新版本未提高构建号时会阻止发布。
+## 本地开发
 
-发版时同步修改 `pubspec.yaml` 和 `lib/core/update/app_version.dart`，例如从 `0.8.0+10` 更新到 `0.8.1+11`。可在 `docs/releases/v0.8.1.md` 写更新说明。也支持在主分支手动运行工作流，或推送匹配版本号的标签。
+使用 Flutter stable、Android SDK 和 JDK 21。Windows 下建议将工程放在纯英文路径，避免 Android Gradle 插件拒绝构建。
 
-正式构建使用 JDK 21、固定的 PKCS12 发布密钥和别名 `tingyu`。Actions 读取 `TINGYU_KEYSTORE_BASE64` 和 `TINGYU_STORE_PASSWORD`，本地构建读取 `TINGYU_STORE_FILE` 和 `TINGYU_STORE_PASSWORD`。请独立备份密钥和口令，保持包名与发布证书不变。更新时同步递增 pubspec 和 AppVersion 的版本号与构建号。CI 核对三个 APK 的证书并随正式版本发布 `tingyu-update.json`。
-
-旧版使用了不同的调试证书。首次迁移前请保存本地数据，签名不一致时需要卸载旧版。后续请安装同一架构的正式包。
-
-## 懒人听书加密音质联调
-
-用真实账号 Cookie 可直接验证「接口 → ekey → 本机解密 → 标准音频」整条链路：
-
-```bash
-dart run tool/lrts_verify.dart --cookie "<m.lrts.me 的完整 Cookie>" --book <bookId> --quality 3
+```sh
+flutter pub get
+flutter analyze --no-fatal-infos
+flutter test
+flutter run
 ```
 
-脚本会调用 `getListenPath`、按音源声明解密，输出 `.ogg` / `.flac` / `.m4a` 标准音频（存在 `ffprobe` 时自动校验）。`--section` 可指定章节序号，`--out` 可指定输出目录。
+需要检查一个外部仓库与本体的兼容性时，将索引保存到本地，执行下方离线测试。路径相对于应用项目根目录。
+
+```sh
+flutter test --dart-define=SOURCE_INDEX=../catalog/index.min.json test/source_isolation_test.dart
+```
+
+[Android 工作流](.github/workflows/android-ci.yml)负责检查、测试、构建和验签。发版时同步递增 `pubspec.yaml` 与 `lib/core/update/app_version.dart` 的版本号和构建号，并在 `docs/releases/` 添加更新说明。相同版本的主分支提交只生成构建产物。
 
 ## 致谢
 

@@ -83,10 +83,11 @@ class _TestAudioEngine implements AudioEngine {
 
 class _DelayedBook implements AudioSourceProvider {
   final first = Completer<AudioStreamSource>();
-  static const book = Audiobook(id: 'slow', sourceId: 'lrts', title: '海边的故事');
+  static const book =
+      Audiobook(id: 'slow', sourceId: 'demo-api', title: '海边的故事');
   @override
   SourceManifest get manifest => const SourceManifest(
-      id: 'lrts',
+      id: 'demo-api',
       name: '听书',
       version: '1',
       lang: 'zh',
@@ -134,6 +135,146 @@ class _TestFolders extends AudioFolders {
 }
 
 void main() {
+  test('one broken subscription does not interrupt others or erase their cache',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final dir = Directory.systemTemp.createTempSync('tingyu-repo-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    var fail = false;
+    final controller = AppController(
+        autoSyncOnInit: false,
+        audioEngine: _TestAudioEngine(),
+        cacheRootResolver: () async => dir,
+        httpClient: MockClient((request) async {
+          if (fail || request.url.host == 'bad.example') {
+            return http.Response('unavailable', 503);
+          }
+          return http.Response(
+              jsonEncode({
+                'schemaVersion': 1,
+                'sources': [
+                  {
+                    'id': 'demo',
+                    'name': 'Demo',
+                    'version': '1.0.0',
+                    'type': 'rss'
+                  }
+                ]
+              }),
+              200);
+        }));
+    addTearDown(controller.dispose);
+    await controller.init();
+    await controller.addRepo('https://bad.example/index.json');
+    await controller.addRepo('https://ok.example/index.json');
+    expect(controller.syncError, isNotNull);
+    final item = controller.catalogSources.single;
+    await controller.installSource(item);
+    await controller
+        .saveSourceConfig(item.id, {'feedUrl': 'https://example.org/feed.xml'});
+    fail = true;
+    await controller.refreshRepos();
+    expect(controller.catalogSources.single, same(item));
+    await controller.removeRepo('https://ok.example/index.json');
+    expect(controller.providerFor(item.id), isNotNull);
+    await controller.uninstallSource(item.id);
+    expect(await controller.readSourceConfig(item.id), isEmpty);
+    expect(controller.providerFor(item.id), isNull);
+  });
+
+  testWidgets(
+      'discovery restores chart period and ignores a late category response',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final dir = Directory.systemTemp.createTempSync('tingyu-discover-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final slow = Completer<http.Response>();
+    final urls = <Uri>[];
+    http.Response book(String title) => http.Response.bytes(
+        utf8.encode(jsonEncode({
+          'list': [
+            {'id': title, 'title': title}
+          ]
+        })),
+        200);
+    final controller = AppController(
+      audioEngine: _TestAudioEngine(),
+      cacheRootResolver: () async => dir,
+      autoSyncOnInit: false,
+      httpClient: MockClient((request) async {
+        final url = request.url;
+        urls.add(url);
+        if (url.path == '/slow') return slow.future;
+        return book(
+            url.queryParameters['q'] ?? '第${url.queryParameters['p']}期');
+      }),
+    );
+    addTearDown(controller.dispose);
+    await controller.init();
+    await controller.installSource(SourceManifest.fromJson({
+      'id': 'books',
+      'name': '听书馆',
+      'version': '1.1.0',
+      'type': 'api_json',
+      'baseUrl': 'https://example.org',
+      'rules': {
+        'search': {'path': '/search?q={query}', 'itemsPath': 'list'},
+        'categories': [
+          {
+            'id': 'stories',
+            'title': '故事',
+            'action': {'path': '/slow', 'itemsPath': 'list'}
+          },
+          {'id': 'history', 'title': '历史', 'query': '中国史'},
+        ],
+        'rankings': [
+          for (final title in ['飙升榜', '完结榜'])
+            {
+              'id': title,
+              'title': title,
+              'periods': {'1': '周榜', '2': '月榜'},
+              'action': {
+                'path': '/list?id={id}&p={period}',
+                'itemsPath': 'list'
+              }
+            },
+        ]
+      }
+    }));
+    await tester.pumpWidget(EchoShelfApp(controller: controller));
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label).first);
+      await tester.pumpAndSettle();
+    }
+
+    expect(urls.single.queryParameters['id'], '飙升榜');
+    await tap('月榜');
+    await tap('完结榜');
+    expect(urls.last.queryParameters, {'id': '完结榜', 'p': '2'});
+    await tester.tap(find.text('故事'));
+    await tester.pump();
+    expect(urls.last.path, '/slow');
+    await tap('历史');
+    slow.complete(book('过期书目'));
+    await tester.pumpAndSettle();
+    expect(find.text('中国史'), findsWidgets);
+    expect(find.text('过期书目'), findsNothing);
+    await tap('退出分类');
+    expect(find.text('第2期'), findsWidgets);
+    await tester.tap(find.byTooltip('搜索'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '读书');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.text('搜索结果'), findsOneWidget);
+    expect(urls.last.queryParameters['q'], '读书');
+    await tester.tap(find.byTooltip('关闭搜索'));
+    await tester.pumpAndSettle();
+    expect(urls.last.queryParameters, {'id': '完结榜', 'p': '2'});
+    expect(find.text('第2期'), findsWidgets);
+  });
+
   testWidgets(
       'settings separate playback, cache and local books on a narrow screen',
       (tester) async {
@@ -185,6 +326,7 @@ void main() {
     expect(app.player.forwardSeconds, 60);
     await back();
     expect(find.text('快退 10 秒 · 快进 60 秒'), findsOneWidget);
+    await open('离线缓存');
     await open('缓存位置');
     expect(find.text('每次快进'), findsNothing);
     expect(find.text('开始听书'), findsNothing);
@@ -192,6 +334,7 @@ void main() {
     await open('自选文件夹');
     await back();
     expect(app.customCacheDir, picker.picked);
+    await back();
     await open('本地有声书');
     picker.picked = null;
     await open('添加文件夹');
@@ -333,13 +476,13 @@ void main() {
     await tester.pumpWidget(MaterialApp(
         home: BookDetailPage(book: _DelayedBook.book, controller: app)));
     await tester.pumpAndSettle();
-    expect(find.text('LRTS'), findsNothing);
+    expect(find.text('DEMO-API'), findsNothing);
     await tester.tap(find.text('海岸故事 1'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(FullPlayerPage), findsOneWidget);
     expect(find.text('正在加载音频…'), findsOneWidget);
-    expect(find.text('lrts'), findsNothing);
+    expect(find.text('demo-api'), findsNothing);
     expect(provider.first.isCompleted, isFalse);
     provider.first.complete(
         const AudioStreamSource(url: 'https://example.com/first.mp3'));
@@ -467,17 +610,20 @@ void main() {
       return http.Response.bytes(
         utf8.encode(jsonEncode({
           'schemaVersion': 1,
-          'repoName': '听屿官方音源仓库',
-          'repoUrl': 'https://github.com/MIKUKANO/echo-shelf-sources',
+          'repoName': '听屿示例音源仓库',
+          'repoUrl': 'https://example.org/repo',
           'sources': [
             {
-              'id': 'librivox',
-              'name': 'LibriVox 公开有声书',
+              'id': 'public-books',
+              'name': '示例 公开有声书',
               'version': '1.0.0',
               'lang': 'en',
               'type': 'api_json',
-              'baseUrl': 'https://librivox.org/api/feed/audiobooks',
+              'baseUrl': 'https://books.example.org/audio',
               'description': '公版有声书',
+              'rules': {
+                'latest': {'path': '/books', 'itemsPath': 'books'}
+              },
               'auth': {'mode': 'none', 'fields': []},
             },
           ],
@@ -514,7 +660,16 @@ void main() {
     expect(find.text('音源管理'), findsOneWidget);
     expect(find.text('本地音频库'), findsNothing);
 
-    await controller.refreshRepos();
+    expect(controller.registry.repos, isEmpty);
+    expect(find.text('添加仓库'), findsOneWidget);
+    await tester.tap(find.text('添加仓库'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byType(TextField), 'https://example.org/index.json');
+    await tester.tap(find.text('添加并同步'));
+    await tester.pumpAndSettle();
+    expect(controller.registry.repos.single.indexUrl,
+        'https://example.org/index.json');
     await tester.pumpAndSettle();
 
     final sourcesScrollable = find.descendant(
@@ -524,7 +679,7 @@ void main() {
     await tester.drag(sourcesScrollable.last, const Offset(0, -240));
     await tester.pumpAndSettle();
 
-    expect(find.text('LibriVox 公开有声书'), findsOneWidget);
+    expect(find.text('示例 公开有声书'), findsOneWidget);
 
     await tester.tap(find.text('安装'));
     await tester.pumpAndSettle();
@@ -533,7 +688,7 @@ void main() {
     // Installed source now appears on Discover page.
     await tester.tap(find.text('发现'));
     await tester.pumpAndSettle();
-    expect(find.text('LibriVox 公开有声书'), findsOneWidget);
+    expect(find.text('示例 公开有声书'), findsOneWidget);
 
     // Verify Settings, Downloads, History, and attribution.
     await tester.tap(find.text('我的'));
@@ -545,28 +700,19 @@ void main() {
     expect(find.text('应用'), findsOneWidget);
     expect(find.text('陶土'), findsNothing);
     expect(find.textContaining('Wenku8_Flutter'), findsNothing);
-    await tester.tap(find.text('外观与书架'));
+    await tester.tap(find.text('主题外观'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('陶土'));
     await tester.pumpAndSettle();
     expect(controller.accentSeed, 0xFF9A5B47);
-    expect(find.text('每行书籍数量'), findsNothing);
-    await tester.tap(find.text('网格'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('4 列'));
-    await tester.tap(find.text('4 列'));
-    await tester.pumpAndSettle();
-    expect(controller.gridColumns, 4);
-    await tester.tap(find.text('列表'));
-    await tester.pumpAndSettle();
-    expect(find.text('每行书籍数量'), findsNothing);
+    expect(find.text('书架样式'), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.tap(find.text('离线缓存'));
     await tester.pumpAndSettle();
     expect(find.byType(DownloadsPage), findsOneWidget);
-    expect(find.text('缓存保存位置'), findsOneWidget);
-    expect(find.text('更改目录'), findsOneWidget);
+    expect(find.text('缓存位置'), findsOneWidget);
+    expect(find.text('更改目录'), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
 
@@ -590,7 +736,7 @@ void main() {
 
     const sampleBook = Audiobook(
       id: 'sample-1',
-      sourceId: 'librivox',
+      sourceId: 'public-books',
       title: '测试书目',
       author: '朗读者',
     );
@@ -717,9 +863,12 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    await controller.setBookshelfViewMode('grid');
+    await tester.tap(find.byTooltip('切换视图（当前：档案波浪）'));
     await tester.pumpAndSettle();
     expect(find.byType(ArchiveWaveShelf), findsNothing);
+    await tester.tap(find.text('3 列'));
+    await tester.pumpAndSettle();
+    expect(controller.gridColumns, 4);
 
     // Drag horizontally across the floating GlassDock to switch tab.
     await tester.drag(find.byType(GlassDock), const Offset(100, 0));
@@ -770,16 +919,17 @@ void main() {
     await controller.init();
 
     const manifest = SourceManifest(
-      id: 'lrts',
-      name: '懒人听书',
+      id: 'demo-api',
+      name: '样例音源',
       version: '1.2.0',
       lang: 'zh',
       type: 'api_json',
-      baseUrl: 'https://m.lrts.me/ajax',
+      baseUrl: 'https://audio.example.org/ajax',
       description: '测试音源描述',
+      rules: SourceRulesConfig(),
       auth: SourceAuthConfig(
         mode: 'web_login',
-        loginUrl: 'https://m.lrts.me/login',
+        loginUrl: 'https://audio.example.org/login',
         checkEndpoint: '/getUserInfo',
         methods: ['qq', 'phone_sms', 'password'],
         fields: [
@@ -854,9 +1004,9 @@ void main() {
     expect(find.text('App 内登录'), findsOneWidget);
     expect(find.text('剪贴板导入'), findsOneWidget);
     expect(find.text('手动凭据'), findsOneWidget);
-    expect(find.text('QQ 登录'), findsOneWidget);
-    expect(find.text('短信登录'), findsOneWidget);
-    expect(find.text('账号密码'), findsOneWidget);
+    expect(find.text('QQ 登录'), findsNothing);
+    expect(find.text('短信登录'), findsNothing);
+    expect(find.text('账号密码'), findsNothing);
     expect(find.text('App 内直接登录'), findsOneWidget);
     expect(find.text('桌面扫码视图'), findsOneWidget);
 
@@ -957,12 +1107,16 @@ void main() {
     addTearDown(controller.dispose);
     await controller.init();
     await controller.installSource(const SourceManifest(
-        id: 'librivox',
+        id: 'public-books',
         name: '有声书',
         version: '1',
         lang: 'zh',
         type: 'api_json',
         baseUrl: 'https://example.com',
+        rules: SourceRulesConfig(
+            latest: SourceRuleAction(path: '/list', itemsPath: 'books'),
+            search: SourceRuleAction(
+                path: '/find?title=%5E{query}', itemsPath: 'books')),
         description: ''));
     await tester.pumpWidget(EchoShelfApp(controller: controller));
     await tester.pumpAndSettle();
@@ -1014,37 +1168,68 @@ void main() {
     addTearDown(controller.dispose);
     await controller.init();
     await controller.installSource(const SourceManifest(
-      id: 'lrts',
-      name: '懒人听书',
+      id: 'demo-api',
+      name: '样例音源',
       version: '1.2.0',
       lang: 'zh',
       type: 'api_json',
-      baseUrl: 'https://m.lrts.me/ajax',
+      baseUrl: 'https://audio.example.org/ajax',
       description: '',
-      endpoints: {
-        'latest': '/getBookRank?rankId=75&rangeType=0',
-        'rankNew': '/getBookRank?rankId=738',
-        'rankHotSearch': '/getBookRank?rankId=77'
-      },
       rules: SourceRulesConfig(
-          latest: SourceRuleAction(path: '/getBookRank', itemsPath: 'list')),
+          showLatest: false,
+          latest: SourceRuleAction(path: '/fallback', itemsPath: 'list'),
+          rankings: [
+            DiscoveryFeed(
+                id: 'hot',
+                title: '热播榜',
+                defaultPeriod: '3',
+                periods: {'1': '周榜', '2': '月榜', '3': '总榜'},
+                action: SourceRuleAction(
+                    path: '/chart?type={id}&span={period}', itemsPath: 'list')),
+            DiscoveryFeed(
+                id: 'new',
+                title: '新书榜',
+                action: SourceRuleAction(
+                    path: '/chart?type={id}', itemsPath: 'list')),
+            DiscoveryFeed(
+                id: 'search',
+                title: '热搜榜',
+                defaultPeriod: '3',
+                periods: {'1': '周榜', '2': '月榜', '3': '总榜'},
+                action: SourceRuleAction(
+                    path: '/chart?type={id}&span={period}', itemsPath: 'list')),
+            DiscoveryFeed(
+                id: 'fresh',
+                title: '新书热播',
+                defaultPeriod: '3',
+                periods: {'1': '周榜', '2': '月榜', '3': '总榜'},
+                action: SourceRuleAction(
+                    path: '/chart?type={id}&span={period}', itemsPath: 'list')),
+          ]),
     ));
     await tester.pumpWidget(EchoShelfApp(controller: controller));
     await tester.pumpAndSettle();
-    expect(queries.single['rangeType'], '3');
+    expect(queries.single['span'], '3');
     for (final title in ['热搜榜', '月榜', '新书榜', '新书热播', '周榜']) {
       await tester.tap(find.text(title));
       await tester.pumpAndSettle();
-      if (title == '热搜榜') expect(queries.last['rankId'], '77');
-      if (title == '月榜') expect(queries.last['rangeType'], '2');
+      if (title == '热搜榜') expect(queries.last['type'], 'search');
+      if (title == '月榜') expect(queries.last['span'], '2');
       if (title == '新书榜') {
-        expect(queries.last['rankId'], '738');
-        expect(queries.last['rangeType'], '3');
+        expect(queries.last['type'], 'new');
+        expect(queries.last['span'], isNull);
         expect(find.text('周榜'), findsNothing);
       }
     }
-    expect(queries.last['filterType'], '1');
-    expect(queries.last['rangeType'], '1');
+    expect(queries.last['type'], 'fresh');
+    expect(queries.last['span'], '1');
+    expect(find.text('01'), findsOneWidget);
+    expect(find.text('书目1'), findsWidgets);
+    expect(find.byType(ArchiveWaveShelf), findsNothing);
+    await tester.tap(find.byTooltip('筛选'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('立体书架'));
+    await tester.pumpAndSettle();
     expect(
         tester
             .widget<ArchiveWaveShelf>(find.byType(ArchiveWaveShelf))

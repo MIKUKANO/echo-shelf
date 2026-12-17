@@ -2,7 +2,6 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/app_controller.dart';
-import '../../core/source/source_registry.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
 import '../../core/theme/glass_controls.dart';
@@ -19,18 +18,40 @@ class SourcesPage extends StatefulWidget {
 }
 
 class _SourcesPageState extends State<SourcesPage> {
+  Future<void> _uninstall(String id, String name) async {
+    final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+              title: Text('卸载$name？'),
+              content: const Text('将清除这个音源在听屿保存的登录信息和偏好。书架和离线缓存会保留。'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('取消')),
+                FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('卸载')),
+              ],
+            ));
+    if (confirmed == true && mounted) {
+      await widget.controller.uninstallSource(id);
+    }
+  }
+
   Future<void> _showAddRepoDialog() async {
-    final textController = TextEditingController();
+    var url = '';
     final addedUrl = await showDialog<String>(
       context: context,
       builder: (context) {
         return AlertDialog(
-          title: const Text('添加源仓库订阅'),
+          title: const Text('添加音源仓库'),
           content: TextField(
-            controller: textController,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            onChanged: (value) => url = value,
             decoration: const InputDecoration(
-              labelText: '仓库索引地址 (index.min.json)',
-              hintText: 'https://raw.githubusercontent.com/.../index.min.json',
+              labelText: '仓库索引地址',
+              hintText: 'https://example.org/index.min.json',
               border: OutlineInputBorder(),
             ),
             autofocus: true,
@@ -41,17 +62,15 @@ class _SourcesPageState extends State<SourcesPage> {
               child: const Text('取消'),
             ),
             FilledButton(
-              onPressed: () =>
-                  Navigator.of(context).pop(textController.text.trim()),
+              onPressed: () => Navigator.of(context).pop(url.trim()),
               child: const Text('添加并同步'),
             ),
           ],
         );
       },
     );
-    textController.dispose();
 
-    if (addedUrl != null && addedUrl.isNotEmpty) {
+    if (mounted && addedUrl != null && addedUrl.isNotEmpty) {
       await widget.controller.addRepo(addedUrl);
     }
   }
@@ -170,7 +189,9 @@ class _SourcesPageState extends State<SourcesPage> {
                               overflow: TextOverflow.ellipsis,
                             ),
                             subtitle: Text(
-                              '版本 ${source.version}',
+                              source.supported
+                                  ? '版本 ${source.version}'
+                                  : '请刷新仓库并更新音源',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -188,8 +209,8 @@ class _SourcesPageState extends State<SourcesPage> {
                                   ),
                                 IconButton(
                                   tooltip: '卸载音源',
-                                  onPressed: () => widget.controller
-                                      .uninstallSource(source.id),
+                                  onPressed: () =>
+                                      _uninstall(source.id, source.name),
                                   icon: const Icon(
                                     CupertinoIcons.trash,
                                     size: 19,
@@ -205,10 +226,20 @@ class _SourcesPageState extends State<SourcesPage> {
                       title: '已订阅源仓库',
                     ),
                     const SizedBox(height: 8),
+                    if (repos.isEmpty)
+                      ArchivePanel(
+                        padding: const EdgeInsets.all(18),
+                        child: Column(children: [
+                          const Text('添加你信任的仓库地址，再选择要安装的音源。'),
+                          const SizedBox(height: 14),
+                          GlassPillButton(
+                              label: '添加仓库',
+                              icon: CupertinoIcons.plus,
+                              onTap: _showAddRepoDialog),
+                        ]),
+                      ),
                     ...repos.map((repo) {
                       final count = indexes[repo.indexUrl]?.sources.length;
-                      final isDefault = repo.indexUrl ==
-                          SourceRegistry.defaultOfficialRepoUrl;
                       return ArchivePanel(
                         margin: const EdgeInsets.only(bottom: 10),
                         child: ListTile(
@@ -228,84 +259,86 @@ class _SourcesPageState extends State<SourcesPage> {
                             overflow: TextOverflow.ellipsis,
                             style: AppTypography.caption(context),
                           ),
-                          trailing: isDefault
-                              ? Icon(
-                                  CupertinoIcons.checkmark_seal,
-                                  color: colorScheme.primary,
-                                  size: 20,
-                                )
-                              : IconButton(
-                                  tooltip: '移除仓库',
-                                  onPressed: () => widget.controller
-                                      .removeRepo(repo.indexUrl),
-                                  icon: const Icon(
-                                    CupertinoIcons.trash,
-                                    size: 19,
-                                  ),
-                                ),
+                          trailing: IconButton(
+                            tooltip: '移除仓库',
+                            onPressed: () =>
+                                widget.controller.removeRepo(repo.indexUrl),
+                            icon: const Icon(
+                              CupertinoIcons.trash,
+                              size: 19,
+                            ),
+                          ),
                         ),
                       );
                     }),
                     const SizedBox(height: 16),
-                    ArchiveSectionHeader(
-                      title: '可用音源 (${catalog.length})',
-                    ),
-                    const SizedBox(height: 8),
-                    if (catalog.isEmpty)
-                      ArchivePanel(
-                        padding: const EdgeInsets.all(18),
-                        child: Column(
-                          children: [
-                            GlassPillButton(
-                              label: '立即同步仓库',
-                              icon: CupertinoIcons.arrow_2_circlepath,
-                              onTap: syncing
-                                  ? null
-                                  : widget.controller.refreshRepos,
-                            ),
-                          ],
-                        ),
-                      )
-                    else
-                      ...catalog.map((candidate) {
-                        final isInstalled = registry.isInstalled(candidate.id);
-                        final hasUpdate = registry.hasUpdate(candidate);
-
-                        return ArchivePanel(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          child: ListTile(
-                            contentPadding:
-                                const EdgeInsets.only(left: 10, right: 6),
-                            horizontalTitleGap: 10,
-                            leading: _SourceAvatar(iconUrl: candidate.iconUrl),
-                            title: Text(
-                              candidate.name,
-                            ),
-                            subtitle: Text(
-                              '版本 ${candidate.version}',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            trailing: !isInstalled
-                                ? GlassPillButton(
-                                    label: '安装',
-                                    onTap: () => widget.controller
-                                        .installSource(candidate),
-                                  )
-                                : hasUpdate
-                                    ? GlassPillButton(
-                                        label: '更新',
-                                        accent: true,
-                                        onTap: () => widget.controller
-                                            .installSource(candidate),
-                                      )
-                                    : Text(
-                                        '已安装',
-                                        style: AppTypography.caption(context),
-                                      ),
+                    if (repos.isNotEmpty) ...[
+                      ArchiveSectionHeader(
+                        title: '可用音源 (${catalog.length})',
+                      ),
+                      const SizedBox(height: 8),
+                      if (catalog.isEmpty)
+                        ArchivePanel(
+                          padding: const EdgeInsets.all(18),
+                          child: Column(
+                            children: [
+                              GlassPillButton(
+                                label: '立即同步仓库',
+                                icon: CupertinoIcons.arrow_2_circlepath,
+                                onTap: syncing
+                                    ? null
+                                    : widget.controller.refreshRepos,
+                              ),
+                            ],
                           ),
-                        );
-                      }),
+                        )
+                      else
+                        ...catalog.map((candidate) {
+                          final isInstalled =
+                              registry.isInstalled(candidate.id);
+                          final hasUpdate = registry.hasUpdate(candidate);
+
+                          return ArchivePanel(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            child: ListTile(
+                              contentPadding:
+                                  const EdgeInsets.only(left: 10, right: 6),
+                              horizontalTitleGap: 10,
+                              leading:
+                                  _SourceAvatar(iconUrl: candidate.iconUrl),
+                              title: Text(
+                                candidate.name,
+                              ),
+                              subtitle: Text(
+                                '版本 ${candidate.version}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: !registry.canInstall(candidate)
+                                  ? Text(candidate.supported ? '地址变更' : '暂不支持',
+                                      style: AppTypography.caption(context))
+                                  : !isInstalled
+                                      ? GlassPillButton(
+                                          label: '安装',
+                                          onTap: () => widget.controller
+                                              .installSource(candidate),
+                                        )
+                                      : hasUpdate
+                                          ? GlassPillButton(
+                                              label: '更新',
+                                              accent: true,
+                                              onTap: () => widget.controller
+                                                  .installSource(candidate),
+                                            )
+                                          : Text(
+                                              '已安装',
+                                              style: AppTypography.caption(
+                                                  context),
+                                            ),
+                            ),
+                          );
+                        }),
+                    ],
                   ],
                 ),
               ),

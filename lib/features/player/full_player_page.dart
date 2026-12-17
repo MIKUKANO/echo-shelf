@@ -18,6 +18,7 @@ import '../../core/theme/book_cover_card.dart';
 import '../../core/theme/glass_controls.dart';
 import '../../core/theme/glass_surface.dart';
 import '../sources/source_config_sheet.dart';
+import '../settings/listening_setup.dart';
 
 /// Immersive full-screen audiobook player with ambient cover blur, archive metadata flip,
 /// customizable playback options, and milky-glass tool dock.
@@ -398,8 +399,6 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
   }
 
   Future<void> _showPlaybackOptionsSheet(PlayerController player) async {
-    const stepPresets = PlayerController.seekStepPresets;
-
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -502,38 +501,19 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                       ],
                     ),
                     const SizedBox(height: 16),
-                    Text(
-                      '快退步长：${player.rewindSeconds} 秒',
-                      style: AppTypography.caption(context),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: stepPresets.map((sec) {
-                        return GlassPillButton(
-                          label: '-$sec秒',
-                          selected: player.rewindSeconds == sec,
-                          onTap: () => player.setSeekSteps(rewindSec: sec),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      '快进步长：${player.forwardSeconds} 秒',
-                      style: AppTypography.caption(context),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: stepPresets.map((sec) {
-                        return GlassPillButton(
-                          label: '+$sec秒',
-                          selected: player.forwardSeconds == sec,
-                          onTap: () => player.setSeekSteps(forwardSec: sec),
-                        );
-                      }).toList(),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(CupertinoIcons.slider_horizontal_3),
+                      title: const Text('播放设置'),
+                      subtitle: Text(
+                          '快退 ${player.rewindSeconds} 秒 · 快进 ${player.forwardSeconds} 秒'),
+                      trailing:
+                          const Icon(CupertinoIcons.chevron_right, size: 16),
+                      onTap: () => Navigator.of(sheetContext).push(
+                          MaterialPageRoute<void>(
+                              builder: (_) => ListeningSetup(
+                                  controller: widget.controller,
+                                  section: ListeningSection.playback))),
                     ),
                     if (!player.offlineOnly &&
                         book != null &&

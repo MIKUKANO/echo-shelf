@@ -36,3 +36,23 @@ abstract class AudioSourceProvider {
 
   Future<AudioStreamSource> resolveStream(AudioChapter chapter);
 }
+
+/// Thrown when a source requires login or its saved session has expired.
+class SourceAuthExpiredException implements Exception {
+  const SourceAuthExpiredException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Optional catalog capabilities, independent of the transport and source ID.
+abstract interface class DiscoveryProvider implements AudioSourceProvider {
+  bool get hasLatest;
+  bool get hasSearch;
+  List<DiscoveryFeed> get categories;
+  List<DiscoveryFeed> get rankings;
+  Future<List<Audiobook>> browseFeed(DiscoveryFeed feed,
+      {String? period, int page = 1});
+}

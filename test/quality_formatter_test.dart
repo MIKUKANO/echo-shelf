@@ -88,19 +88,19 @@ void main() {
       );
       expect(
         QualityDisplayFormatter.extractCookieFromText(
-          'Host: m.lrts.me\nCookie: uid=2; tk=xyz\nAccept: */*',
+          'Host: audio.example.org\nCookie: uid=2; tk=xyz\nAccept: */*',
         ),
         'uid=2; tk=xyz',
       );
       expect(
         QualityDisplayFormatter.extractCookieFromText(
-          "curl 'https://m.lrts.me/ajax/getUserInfo' -H 'Cookie: a=1; b=2'",
+          "curl 'https://audio.example.org/ajax/getUserInfo' -H 'Cookie: a=1; b=2'",
         ),
         'a=1; b=2',
       );
       expect(
         QualityDisplayFormatter.extractCookieFromText(
-          'curl https://m.lrts.me -b "c=3; d=4"',
+          'curl https://audio.example.org -b "c=3; d=4"',
         ),
         'c=3; d=4',
       );

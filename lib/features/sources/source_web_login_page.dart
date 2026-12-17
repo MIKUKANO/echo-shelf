@@ -19,13 +19,11 @@ class SourceWebLoginPage extends StatefulWidget {
     required this.controller,
     required this.manifest,
     this.desktopMode = false,
-    this.method,
   });
 
   final AppController controller;
   final SourceManifest manifest;
   final bool desktopMode;
-  final String? method;
 
   @override
   State<SourceWebLoginPage> createState() => _SourceWebLoginPageState();
@@ -46,13 +44,11 @@ class _SourceWebLoginPageState extends State<SourceWebLoginPage>
   bool _launching = false;
   bool _paused = false;
   late bool _desktopMode = widget.desktopMode;
-  late String? _method = widget.method;
   Uri? _page;
   int _generation = 0;
   String? _lastChecked;
   DateTime? _checkedAt;
   String? _statusBanner;
-  bool get _lrts => widget.manifest.id == 'lrts';
   SourceAuthConfig get _auth => widget.manifest.auth;
 
   @override
@@ -117,15 +113,10 @@ class _SourceWebLoginPageState extends State<SourceWebLoginPage>
     _page = null;
     _lastChecked = null;
     final declared = _auth.loginUserAgent.trim();
-    // Use the Android WebView UA on Android, including older iPhone manifests.
-    await _webController.setUserAgent(_desktopMode
-        ? _desktopUa
-        : (_lrts || declared.isEmpty ? null : declared));
+    await _webController.setUserAgent(
+        _desktopMode ? _desktopUa : (declared.isEmpty ? null : declared));
     final login = Uri.parse(_auth.loginUrl);
-    if (_lrts &&
-        (!LoginNavigation.isLrtsPage(login) ||
-            Uri.tryParse(widget.manifest.baseUrl)?.origin != login.origin ||
-            _auth.checkEndpoint != '/getUserInfo')) {
+    if (!LoginNavigation.sameSite(login, Uri.parse(widget.manifest.baseUrl))) {
       throw StateError('登录地址不匹配');
     }
     if (mounted) await _webController.loadRequest(login);
@@ -136,31 +127,8 @@ class _SourceWebLoginPageState extends State<SourceWebLoginPage>
     final page = Uri.tryParse(url);
     _page = page;
     setState(() => _loading = false);
-    if (_lrts && LoginNavigation.isLrtsPage(page) && page?.path == '/login') {
-      final label = switch (_method) {
-        'qq' => 'QQ',
-        'phone_sms' => '短信验证码',
-        _ => '',
-      };
-      _method = null;
-      // Select only the requested public login control. The site handles
-      // consent, password fields, SMS and all subsequent user interaction.
-      if (label.isNotEmpty) {
-        try {
-          await _webController.runJavaScript('''
-            (() => {
-              if (location.origin !== "https://m.lrts.me" || location.pathname !== "/login") return;
-              const button = Array.from(document.querySelectorAll(".login-third__item"))
-                .find(el => el.textContent.trim() === "$label" && el.getClientRects().length);
-              if (button) button.click();
-            })();
-          ''');
-        } catch (_) {
-          // The official login form remains available if its markup changes.
-        }
-      }
-    }
-    if (LoginNavigation.isLrtsPage(page) && page?.path != '/login') {
+    if (LoginNavigation.sameSite(page, Uri.parse(widget.manifest.baseUrl)) &&
+        page?.path != Uri.parse(_auth.loginUrl).path) {
       _lastChecked = null;
     }
     await _check();
@@ -169,7 +137,7 @@ class _SourceWebLoginPageState extends State<SourceWebLoginPage>
   Future<NavigationDecision> _navigate(NavigationRequest request) async {
     final uri = Uri.tryParse(request.url);
     if (uri == null) return NavigationDecision.prevent;
-    if (uri.scheme == 'https' || (!_lrts && uri.scheme == 'http')) {
+    if (uri.scheme == 'https') {
       if (request.isMainFrame &&
           (_auth.webView?.interceptRedirectHosts ?? const [])
               .any((host) => uri.host == host || uri.host.endsWith('.$host'))) {
@@ -179,12 +147,15 @@ class _SourceWebLoginPageState extends State<SourceWebLoginPage>
       }
       return NavigationDecision.navigate;
     }
-    if (_lrts &&
+    if (_auth.methods.contains('qq') &&
+        (_auth.webView?.allowExternalSchemes ?? const [])
+            .any((s) => s.split(':').first == uri.scheme) &&
         !_desktopMode &&
         !_launching &&
         !_paused &&
         mounted &&
-        LoginNavigation.canOpenQQ(_page, uri)) {
+        LoginNavigation.canOpenQQ(
+            _page, uri, Uri.parse(widget.manifest.baseUrl))) {
       _launching = true;
       _handoff = true;
       var opened = false;

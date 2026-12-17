@@ -13,7 +13,7 @@ class AppearancePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('外观与书架')),
+      appBar: AppBar(title: const Text('主题外观')),
       body: SafeArea(
         child: Center(
             child: ConstrainedBox(
@@ -63,41 +63,6 @@ class AppearancePage extends StatelessWidget {
                     ]);
                   }),
                 )),
-                const SizedBox(height: 26),
-                const ArchiveSectionHeader(title: '书架样式'),
-                const SizedBox(height: 12),
-                GlassSegmentedControl<String>(
-                  selected: controller.bookshelfViewMode,
-                  onChanged: controller.setBookshelfViewMode,
-                  segments: const [
-                    GlassSegment(
-                        value: 'wave',
-                        label: '立体',
-                        icon: CupertinoIcons.square_stack_3d_down_right),
-                    GlassSegment(
-                        value: 'grid',
-                        label: '网格',
-                        icon: CupertinoIcons.square_grid_2x2),
-                    GlassSegment(
-                        value: 'list',
-                        label: '列表',
-                        icon: CupertinoIcons.list_bullet),
-                  ],
-                ),
-                if (controller.bookshelfViewMode == 'grid') ...[
-                  const SizedBox(height: 24),
-                  const ArchiveSectionHeader(title: '每行书籍数量'),
-                  const SizedBox(height: 10),
-                  GlassSegmentedControl<int>(
-                    selected: controller.gridColumns,
-                    onChanged: controller.setGridColumns,
-                    segments: const [
-                      GlassSegment(value: 2, label: '2 列'),
-                      GlassSegment(value: 3, label: '3 列'),
-                      GlassSegment(value: 4, label: '4 列'),
-                    ],
-                  ),
-                ],
               ],
             ),
           ),

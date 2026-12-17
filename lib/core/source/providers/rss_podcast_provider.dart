@@ -12,29 +12,10 @@ import '../audio_source_provider.dart';
 class RssPodcastSourceProvider implements AudioSourceProvider {
   RssPodcastSourceProvider({
     required SourceCredentialStore credentialStore,
-    SourceManifest? manifest,
+    required SourceManifest manifest,
     http.Client? httpClient,
   })  : _credentialStore = credentialStore,
-        _manifest = manifest ??
-            const SourceManifest(
-              id: 'podcast-rss',
-              name: 'RSS 播客订阅',
-              version: '1.0.0',
-              lang: 'zh',
-              type: 'rss',
-              description: '通用标准 RSS / Podcast 2.0 音频订阅源，支持导入任意公开或个人订阅 Feed。',
-              auth: SourceAuthConfig(
-                mode: 'none',
-                fields: [
-                  SourceAuthField(
-                    key: 'feedUrl',
-                    label: 'RSS 订阅地址',
-                    required: true,
-                    placeholder: 'https://example.com/feed.xml',
-                  ),
-                ],
-              ),
-            ),
+        _manifest = manifest,
         _httpClient = httpClient ?? http.Client();
 
   final SourceCredentialStore _credentialStore;
@@ -122,7 +103,9 @@ class RssPodcastSourceProvider implements AudioSourceProvider {
 
     final response = await _httpClient.get(
       uri,
-      headers: const {'Accept': 'application/rss+xml, application/xml, text/xml'},
+      headers: const {
+        'Accept': 'application/rss+xml, application/xml, text/xml'
+      },
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception('RSS 订阅请求失败 (HTTP ${response.statusCode})');
@@ -189,8 +172,9 @@ class RssPodcastSourceProvider implements AudioSourceProvider {
   }
 
   String? _directChildText(XmlElement parent, String localName) {
-    final el =
-        parent.childElements.where((e) => e.name.local == localName).firstOrNull;
+    final el = parent.childElements
+        .where((e) => e.name.local == localName)
+        .firstOrNull;
     if (el == null) return null;
     final text = el.innerText.trim();
     return text.isEmpty ? null : text;
@@ -225,7 +209,8 @@ class RssPodcastSourceProvider implements AudioSourceProvider {
       return plainSeconds.clamp(0, 864000) * 1000;
     }
 
-    final parts = trimmed.split(':').map((p) => int.tryParse(p.trim())).toList();
+    final parts =
+        trimmed.split(':').map((p) => int.tryParse(p.trim())).toList();
     if (parts.any((p) => p == null)) return 0;
 
     if (parts.length == 2) {

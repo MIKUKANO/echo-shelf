@@ -100,7 +100,7 @@ SourceManifest _buildSampleDeclarativeManifest({bool enableDecryption = true}) {
       'successValues': [0, '0'],
       'messageField': 'msg',
       'latest': {
-        'path': '/getBookRank?page={page}',
+        'path': '/charts?page={page}',
         'requiresAuth': false,
         'itemsPath': 'list',
         'fields': {
@@ -174,6 +174,113 @@ SourceManifest _buildSampleDeclarativeManifest({bool enableDecryption = true}) {
 
 void main() {
   test(
+      'public actions omit stored login data and foreign API origins are refused',
+      () async {
+    var calls = 0;
+    final provider = DeclarativeApiSourceProvider(
+        manifest: const SourceManifest(
+            id: 'demo',
+            name: '示例',
+            lang: 'zh',
+            version: '1',
+            type: 'api_json',
+            description: '',
+            baseUrl: 'https://api.example.org',
+            rules: SourceRulesConfig(
+                latest: SourceRuleAction(path: '/list', itemsPath: 'list'),
+                detail: SourceRuleAction(
+                    path: 'https://other.example.org/books',
+                    requiresAuth: true))),
+        credentialStore: _MemoryCredStore({
+          'demo': {'cookie': 'fixture'}
+        }),
+        httpClient: MockClient((request) async {
+          calls++;
+          expect(request.headers.containsKey('Cookie'), isFalse);
+          return http.Response('{"list":[]}', 200);
+        }));
+    expect(await provider.browseLatest(), isEmpty);
+    await expectLater(provider.getDetail('1'), throwsFormatException);
+    expect(calls, 1);
+  });
+
+  test('discovery rules survive import and map custom chart fields and periods',
+      () async {
+    final manifest = SourceManifest.fromJson({
+      'id': 'demo',
+      'name': '示例',
+      'type': 'api_json',
+      'baseUrl': 'https://example.org',
+      'rules': {
+        'categories': [
+          {'id': 'history', 'title': '历史', 'query': '中国史'},
+          {'id': 'history', 'title': '重复', 'query': '历史'},
+          {
+            'id': 'novel',
+            'title': '小说',
+            'action': {'path': '/genre?id={id}', 'itemsPath': 'data.list'}
+          },
+        ],
+        'rankings': [
+          {
+            'id': '新&热',
+            'title': '飙升榜',
+            'periods': {'week': '周榜', 'all+time': '总榜'},
+            'defaultPeriod': 'all+time',
+            'action': {
+              'path': '/charts?id={id}&range={period}&p={page}&size={pageSize}',
+              'itemsPath': 'data.list',
+              'fields': {'title': 'name'},
+              'pageSize': 100,
+              'maxPageSize': 30
+            }
+          },
+          {
+            'id': 'bad',
+            'title': '缺少周期',
+            'action': {'path': '/books?q={period}'}
+          },
+          {
+            'id': 'other',
+            'title': '外站',
+            'action': {'path': '//other.example.com/feed'}
+          },
+          {
+            'id': 'broken',
+            'title': '错误格式',
+            'action': {'path': '/list', 'pageSize': 'abc'}
+          },
+        ],
+      }
+    });
+    final restored =
+        SourceManifest.fromJson(jsonDecode(jsonEncode(manifest.toJson())));
+    expect(restored.rules!.categories.map((f) => f.id), ['history', 'novel']);
+    final requests = <http.Request>[];
+    final provider = DeclarativeApiSourceProvider(
+      manifest: restored,
+      credentialStore: _MemoryCredStore({
+        'demo': {'cookie': 'test'}
+      }),
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        return http.Response(
+            '{"data":{"list":[{"id":42,"name":"Story"}]}}', 200);
+      }),
+    );
+    expect(provider.categories.single.id, 'novel');
+    final chart = provider.rankings.single;
+    expect(chart.title, '飙升榜');
+    expect((await provider.browseFeed(chart, page: 2)).single.title, 'Story');
+    expect(requests.single.url.queryParameters,
+        {'id': '新&热', 'range': 'all+time', 'p': '2', 'size': '30'});
+    expect(requests.single.headers.containsKey('Cookie'), isFalse);
+    await expectLater(
+        provider.browseFeed(chart, period: 'month'), throwsArgumentError);
+    expect(requests, hasLength(1));
+  });
+
+  test(
       'DeclarativeApiSourceProvider handles latest, detail, pagination, stream, and auth',
       () async {
     final tempRoot =
@@ -216,7 +323,7 @@ void main() {
         expect(request.headers['User-Agent'], 'MobileTestUA');
       }
 
-      if (path.endsWith('/getBookRank')) {
+      if (path.endsWith('/charts')) {
         return http.Response.bytes(
           utf8.encode(jsonEncode({
             'status': 0,
