@@ -33,9 +33,9 @@ class DiscoveryBooks extends StatelessWidget {
               final book = books[index];
               return BookCoverListTile(
                   book: book,
-                  coverAction: coverAction(book, true),
+                  trailing: coverAction(book, true),
                   onTap: () => onOpen(book),
-                  trailing: RankNumber(index + 1));
+                  leading: RankNumber(index + 1));
             }
             return Padding(
                 padding: const EdgeInsets.only(bottom: 20),
@@ -68,10 +68,10 @@ class RankNumber extends StatelessWidget {
     return Text(rank.toString().padLeft(2, '0'),
         semanticsLabel: '第 $rank 名',
         style: TextStyle(
-            fontSize: rank <= 3 ? 22 : 17,
-            fontWeight: FontWeight.w700,
-            fontStyle: FontStyle.italic,
-            color: rank <= 3 ? colors.primary : colors.outline));
+            fontSize: 14,
+            fontFeatures: const [FontFeature.tabularFigures()],
+            fontWeight: rank <= 3 ? FontWeight.w600 : FontWeight.w400,
+            color: rank <= 3 ? colors.onSurface : colors.onSurfaceVariant));
   }
 }
 

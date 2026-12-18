@@ -11,10 +11,12 @@ class DiscoveryShortcuts extends StatelessWidget {
       required this.rankings,
       required this.onCategory,
       required this.onRanking,
+      required this.onFilter,
       required this.selected});
   final List<DiscoveryFeed> categories, rankings, accountFeeds;
   final ValueChanged<DiscoveryFeed> onCategory, onRanking;
   final DiscoveryFeed? selected;
+  final VoidCallback onFilter;
 
   Future<void> _choose(
       BuildContext context, String label, List<DiscoveryFeed> feeds) async {
@@ -78,7 +80,7 @@ class DiscoveryShortcuts extends StatelessWidget {
     }
 
     return LayoutBuilder(builder: (context, box) {
-      final reserve = MediaQuery.textScalerOf(context).scale(68) + 24;
+      final reserve = MediaQuery.textScalerOf(context).scale(64) + 62;
       return Row(children: [
         const Expanded(child: ArchiveIndexLine('01', '书目')),
         const SizedBox(width: 6),
@@ -101,17 +103,18 @@ class DiscoveryShortcuts extends StatelessWidget {
                     link('个人', () => _choose(context, '音源书房', accountFeeds),
                         icon: CupertinoIcons.person,
                         active: accountFeeds.contains(selected)),
-                  if (categories.length <= 2 && accountFeeds.isEmpty)
-                    for (final feed in categories)
-                      link(feed.title, () => onCategory(feed),
-                          active: selected == feed),
                 ]))),
+        IconButton(
+            tooltip: '筛选',
+            onPressed: onFilter,
+            icon: const Icon(CupertinoIcons.line_horizontal_3_decrease,
+                size: 19)),
       ]);
     });
   }
 }
 
-class DiscoveryTabs extends StatefulWidget {
+class DiscoveryTabs extends StatelessWidget {
   const DiscoveryTabs(
       {super.key,
       required this.rankings,
@@ -128,118 +131,94 @@ class DiscoveryTabs extends StatefulWidget {
   final ValueChanged<String> onPeriod;
 
   @override
-  State<DiscoveryTabs> createState() => _DiscoveryTabsState();
-}
-
-class _DiscoveryTabsState extends State<DiscoveryTabs> {
-  final _current = GlobalKey();
-
-  @override
-  void initState() {
-    super.initState();
-    _revealTab();
-  }
-
-  @override
-  void didUpdateWidget(DiscoveryTabs oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.active != widget.active) _revealTab();
-  }
-
-  void _revealTab() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final tab = _current.currentContext;
-      if (tab == null) return;
-      Scrollable.of(tab).position.ensureVisible(tab.findRenderObject()!,
-          alignment: .5, duration: const Duration(milliseconds: 200));
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final active = widget.active;
-    final items = <DiscoveryFeed?>[
-      if (widget.showLatest) null,
-      ...widget.rankings
-    ];
-    final period = widget.period;
+    final items = <DiscoveryFeed?>[if (showLatest) null, ...rankings];
     final periods = active?.periods ?? const <String, String>{};
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(children: [
-            for (final feed in items)
-              Builder(builder: (ctx) {
-                final selected = active == feed;
-                return Semantics(
-                    key: selected ? _current : null,
-                    selected: selected,
-                    button: true,
-                    child: InkWell(
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: () => widget.onSelect(feed),
-                        child: Padding(
-                            padding: const EdgeInsets.only(right: 22),
-                            child: ConstrainedBox(
-                                constraints:
-                                    const BoxConstraints(minHeight: 40),
-                                child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Text(feed?.title ?? '精选',
-                                          style: TextStyle(
-                                              fontSize: selected ? 18 : 16,
-                                              fontWeight: selected
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w500,
-                                              color: selected
-                                                  ? colors.onSurface
-                                                  : colors.onSurfaceVariant)),
-                                      const SizedBox(height: 4),
-                                      Container(
-                                          width: 22,
-                                          height: 3,
-                                          decoration: BoxDecoration(
-                                              borderRadius:
-                                                  BorderRadius.circular(3),
-                                              color:
-                                                  selected && items.length > 1
-                                                      ? colors.primary
-                                                      : Colors.transparent)),
-                                    ])))));
-              }),
-          ])),
-      if (periods.length > 1)
-        SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(children: [
-              for (final option in periods.entries)
-                Semantics(
-                    selected: option.key == period,
-                    button: true,
-                    child: InkWell(
-                        onTap: () => widget.onPeriod(option.key),
-                        borderRadius: BorderRadius.circular(20),
-                        child: Padding(
-                            padding: const EdgeInsets.fromLTRB(0, 4, 8, 6),
+    final title = PopupMenuButton<int>(
+        enabled: items.length > 1,
+        tooltip: '切换榜单',
+        position: PopupMenuPosition.under,
+        onSelected: (index) => onSelect(items[index]),
+        itemBuilder: (_) => [
+              for (final (index, feed) in items.indexed)
+                PopupMenuItem(
+                    value: index,
+                    child: Row(children: [
+                      Expanded(child: Text(feed?.title ?? '精选')),
+                      if (feed == active)
+                        const Icon(CupertinoIcons.checkmark, size: 16)
+                    ])),
+            ],
+        child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(
+                  child: Text(active?.title ?? '精选',
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                      style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 20,
+                          color: colors.onSurface))),
+              if (items.length > 1) ...[
+                const SizedBox(width: 7),
+                Icon(CupertinoIcons.chevron_down,
+                    size: 14, color: colors.onSurfaceVariant)
+              ]
+            ])));
+    if (periods.length < 2) {
+      return Align(alignment: Alignment.centerLeft, child: title);
+    }
+    final ranges = SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: [
+          for (final entry in periods.entries)
+            Semantics(
+                button: true,
+                selected: entry.key == period,
+                child: InkWell(
+                    onTap: () => onPeriod(entry.key),
+                    borderRadius: BorderRadius.circular(9),
+                    child: ConstrainedBox(
+                        constraints:
+                            const BoxConstraints(minWidth: 47, minHeight: 44),
+                        child: Center(
                             child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 6),
-                              decoration: BoxDecoration(
-                                  color: option.key == period
-                                      ? colors.primary
-                                      : colors.surfaceContainer,
-                                  borderRadius: BorderRadius.circular(20)),
-                              child: Text(option.value,
-                                  style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: option.key == period
-                                          ? colors.onPrimary
-                                          : colors.onSurfaceVariant)),
-                            )))),
-            ])),
-    ]);
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
+                                    color: entry.key == period
+                                        ? colors.onSurface
+                                            .withValues(alpha: .09)
+                                        : null,
+                                    borderRadius: BorderRadius.circular(8)),
+                                child: Text(entry.value,
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        color: entry.key == period
+                                            ? colors.onSurface
+                                            : colors.onSurfaceVariant,
+                                        fontWeight: entry.key == period
+                                            ? FontWeight.w700
+                                            : FontWeight.w400)))))))
+        ]));
+    return LayoutBuilder(builder: (context, box) {
+      final large = MediaQuery.textScalerOf(context).scale(13) > 16;
+      if (large ||
+          periods.length > 3 ||
+          (active?.title.characters.length ?? 0) > 5) {
+        return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [title, ranges]);
+      }
+      return Row(children: [
+        Expanded(child: title),
+        const SizedBox(width: 8),
+        ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: box.maxWidth * .56),
+            child: ranges)
+      ]);
+    });
   }
 }

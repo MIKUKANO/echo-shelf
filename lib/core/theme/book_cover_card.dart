@@ -339,34 +339,42 @@ class BookCoverListTile extends StatelessWidget {
     super.key,
     required this.book,
     required this.onTap,
-    this.coverAction,
+    this.leading,
     this.trailing,
   });
 
   final Audiobook book;
   final VoidCallback onTap;
-  final Widget? coverAction;
+  final Widget? leading;
   final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: JellyTapSurface(
-        onTap: onTap,
-        child: ArchivePanel(
-          padding: const EdgeInsets.all(12),
+    final subtitle = [
+      if (book.narrator.isNotEmpty)
+        '播讲 · ${book.narrator}'
+      else if (book.author.isNotEmpty)
+        book.author,
+      if (book.totalChapters > 0) '${book.totalChapters} 集',
+    ].join('   ·   ');
+    return JellyTapSurface(
+      onTap: onTap,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+            border: Border(
+                bottom: BorderSide(
+                    width: .65,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .outlineVariant
+                        .withValues(alpha: .55)))),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14),
           child: Row(
             children: [
+              if (leading != null) ...[leading!, const SizedBox(width: 10)],
               SizedBox(
-                width: 56,
-                height: 76,
-                child: Stack(fit: StackFit.expand, children: [
-                  BookCoverImage(book: book),
-                  if (coverAction != null)
-                    Positioned(bottom: 0, right: 0, child: coverAction!),
-                ]),
-              ),
+                  width: 56, height: 76, child: BookCoverImage(book: book)),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -381,16 +389,13 @@ class BookCoverListTile extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      [
-                        if (book.author.isNotEmpty) book.author,
-                        if (book.totalChapters > 0) '${book.totalChapters} 章节',
-                      ].join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTypography.caption(context),
-                    ),
+                    if (subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 5),
+                      Text(subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.caption(context))
+                    ],
                     if (book.description.isNotEmpty) ...[
                       const SizedBox(height: 4),
                       Text(

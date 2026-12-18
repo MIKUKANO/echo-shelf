@@ -13,10 +13,11 @@ class BookPlayButton extends StatefulWidget {
       {super.key,
       required this.controller,
       required this.book,
+      this.inList = false,
       this.compact = false});
   final AppController controller;
   final Audiobook book;
-  final bool compact;
+  final bool inList, compact;
   @override
   State<BookPlayButton> createState() => _BookPlayButtonState();
 }
@@ -118,7 +119,9 @@ class _BookPlayButtonState extends State<BookPlayButton> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final size = widget.compact ? 24.0 : 34.0;
+    final list = widget.inList;
+    final size = widget.compact ? 19.0 : 23.0;
+    final ink = list ? colors.onSurface : Colors.white;
     return Tooltip(
         message: '播放 · ${widget.book.title}',
         child: Semantics(
@@ -127,29 +130,34 @@ class _BookPlayButtonState extends State<BookPlayButton> {
                 behavior: HitTestBehavior.opaque,
                 onTap: _play,
                 child: SizedBox.square(
-                    dimension: widget.compact ? 38 : 48,
-                    child: Center(
-                        child: DecoratedBox(
-                      decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: colors.primary,
-                          border: Border.all(color: colors.surface, width: 1.7),
-                          boxShadow: [
-                            BoxShadow(
-                                color: Colors.black.withValues(alpha: .18),
-                                blurRadius: 6,
-                                offset: const Offset(0, 2))
-                          ]),
-                      child: SizedBox.square(
-                          dimension: size,
-                          child: Center(
-                              child: _busy
-                                  ? CupertinoActivityIndicator(
-                                      color: colors.onPrimary,
-                                      radius: size * .22)
-                                  : Icon(CupertinoIcons.play_fill,
-                                      size: size * .47,
-                                      color: colors.onPrimary))),
-                    ))))));
+                    dimension: list ? 48 : (widget.compact ? 36 : 42),
+                    child: Align(
+                        alignment:
+                            list ? Alignment.center : Alignment.bottomRight,
+                        child: Padding(
+                            padding: list
+                                ? EdgeInsets.zero
+                                : EdgeInsets.all(widget.compact ? 5 : 7),
+                            child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: list
+                                        ? Colors.transparent
+                                        : const Color(0xb5222529),
+                                    border: list
+                                        ? null
+                                        : Border.all(
+                                            color: Colors.white
+                                                .withValues(alpha: .65),
+                                            width: .8)),
+                                child: SizedBox.square(
+                                    dimension: list ? 32 : size,
+                                    child: Center(
+                                        child: _busy
+                                            ? CupertinoActivityIndicator(
+                                                color: ink, radius: 6)
+                                            : Icon(list ? CupertinoIcons.play_circle : CupertinoIcons.play_fill,
+                                                size: list ? 28 : size * .48,
+                                                color: ink))))))))));
   }
 }

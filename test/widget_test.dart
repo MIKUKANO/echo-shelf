@@ -139,6 +139,72 @@ class _TestFolders extends AudioFolders {
 }
 
 void main() {
+  testWidgets(
+      'source configuration respects insets and drags down without saving',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.padding = const FakeViewPadding(top: 48, bottom: 18);
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final root = Directory.systemTemp.createTempSync('tingyu-modal-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final app = AppController(
+        audioEngine: _TestAudioEngine(),
+        cacheRootResolver: () async => root,
+        autoSyncOnInit: false);
+    addTearDown(app.dispose);
+    await app.init();
+    final source = SourceManifest.fromJson({
+      'id': 'sheet',
+      'name': '示例音源',
+      'version': '1',
+      'type': 'api_json',
+      'baseUrl': 'https://example.org',
+      'auth': {
+        'fields': [
+          for (var i = 0; i < 8; i++) {'key': 'f$i', 'label': '选项$i'}
+        ]
+      },
+      'rules': {
+        'latest': {'path': '/list', 'itemsPath': 'books'}
+      }
+    });
+    await app.installSource(source);
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Builder(
+                builder: (ctx) => TextButton(
+                    onPressed: () => showSourceConfigSheet(ctx, app, source),
+                    child: const Text('打开配置'))))));
+    Future<void> open() async {
+      await tester.tap(find.text('打开配置'));
+      await tester.pumpAndSettle();
+    }
+
+    final grip = find.byKey(const ValueKey('source-config-grip'));
+    final close = find.byTooltip('关闭音源配置');
+    await open();
+    expect(tester.getTopLeft(grip).dy, greaterThan(150));
+    await tester.enterText(find.byType(TextField).first, '未保存');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 272);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(close).dy, greaterThan(48));
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(await app.readSourceConfig(source.id), isEmpty);
+    await open();
+    await tester.dragFrom(tester.getCenter(grip), const Offset(0, 410));
+    await tester.pumpAndSettle();
+    expect(grip, findsNothing);
+    await open();
+    await tester.drag(find.byType(TextField).first, const Offset(0, 285));
+    await tester.pumpAndSettle();
+    expect(close, findsNothing);
+  });
+
   testWidgets('cached detail plays before a stalled network request finishes',
       (tester) async {
     final root = Directory.systemTemp.createTempSync('tingyu-slow-');
@@ -323,7 +389,15 @@ void main() {
     expect(find.text('听已缓存的书'), findsOneWidget);
     await tester.tap(find.text('书架').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('播放 · 缓存藏书').hitTestable().first);
+    const playLabel = '播放 · 缓存藏书';
+    expect(
+        find.descendant(
+            of: find.byType(ArchiveWaveShelf),
+            matching: find.byTooltip(playLabel)),
+        findsNothing);
+    await tester.ensureVisible(find.byTooltip(playLabel).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(playLabel).hitTestable().first);
     await tester.pumpAndSettle();
     expect(find.byType(FullPlayerPage), findsOneWidget);
     expect(find.byType(BookDetailPage, skipOffstage: false), findsNothing);
@@ -453,11 +527,18 @@ void main() {
 
     expect(urls.single.queryParameters['id'], '飙升榜');
     await tap('月榜');
+    await tester.tap(find.byTooltip('切换榜单'));
+    await tester.pumpAndSettle();
     await tap('完结榜');
     expect(urls.last.queryParameters, {'id': '完结榜', 'p': '2'});
+    await tap('分类');
     await tester.tap(find.text('故事'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(urls.last.path, '/slow');
+    await tester.tap(find.text('分类'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     await tap('历史');
     slow.complete(book('过期书目'));
     await tester.pumpAndSettle();
@@ -1054,6 +1135,13 @@ void main() {
     await tester.drag(find.byType(ArchiveWaveShelf), const Offset(0, -320));
     await tester.pumpAndSettle();
     expect(find.text('全部书籍'), findsOneWidget);
+    await tester.tap(find.text('全部书籍'));
+    await tester.pumpAndSettle();
+    // With a short list the viewport reaches its end before the header can align.
+    final firstRow = find.byType(BookCoverListTile).first;
+    expect(firstRow.hitTestable(), findsOneWidget);
+    expect(Scrollable.of(tester.element(firstRow)).position.extentAfter,
+        lessThan(1));
     final rows =
         tester.widgetList<BookCoverListTile>(find.byType(BookCoverListTile));
     expect(rows.map((row) => row.book.id), shelf.books.map((book) => book.id));
@@ -1414,6 +1502,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(queries.single['span'], '3');
     for (final title in ['热搜榜', '月榜', '新书榜', '新书热播', '周榜']) {
+      if (!['周榜', '月榜'].contains(title)) {
+        await tester.tap(find.byTooltip('切换榜单'));
+        await tester.pumpAndSettle();
+      }
       await tester.tap(find.text(title));
       await tester.pumpAndSettle();
       if (title == '热搜榜') expect(queries.last['type'], 'search');
@@ -1453,6 +1545,9 @@ void main() {
     await tester.drag(find.byType(ArchiveWaveShelf), const Offset(0, -460));
     await tester.pumpAndSettle();
     expect(find.text('全部书籍'), findsOneWidget);
+    await tester.tap(find.text('全部书籍'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('全部书籍')).dy, lessThan(100));
     expect(
         tester
             .widgetList<BookCoverListTile>(find.byType(BookCoverListTile))

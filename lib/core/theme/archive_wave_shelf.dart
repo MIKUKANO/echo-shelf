@@ -15,12 +15,10 @@ class ArchiveWaveShelf extends StatefulWidget {
       required this.books,
       required this.onOpen,
       this.hasRankBar = false,
-      this.coverAction,
       this.progressLabel,
       this.sourceLabel});
   final List<Audiobook> books;
   final bool hasRankBar;
-  final Widget Function(Audiobook)? coverAction;
   final ValueChanged<Audiobook> onOpen;
   final String? Function(Audiobook)? progressLabel, sourceLabel;
   @override
@@ -171,105 +169,84 @@ class _ArchiveWaveShelfState extends State<ArchiveWaveShelf>
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           const SizedBox(height: 5),
-                          Stack(children: [
-                            Semantics(
-                                label: book.title,
-                                value: '${index + 1} / ${books.length}',
-                                increasedValue: multiple
-                                    ? '${(index + 1) % books.length + 1} / ${books.length}'
-                                    : null,
-                                decreasedValue: multiple
-                                    ? '${(index - 1) % books.length + 1} / ${books.length}'
-                                    : null,
-                                onIncrease: multiple ? () => _step(1) : null,
-                                onDecrease: multiple ? () => _step(-1) : null,
-                                onTap: () => widget.onOpen(book),
-                                child: ExcludeSemantics(
-                                    child: GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onHorizontalDragStart: multiple
-                                      ? (_) {
-                                          _target = null;
-                                          _position.stop();
-                                        }
-                                      : null,
-                                  onHorizontalDragUpdate: multiple
-                                      ? (d) {
-                                          _position.value -=
-                                              d.delta.dx / g.pitch;
-                                        }
-                                      : null,
-                                  onHorizontalDragEnd: multiple
-                                      ? (d) => _snap((_position.value -
-                                              (d.velocity.pixelsPerSecond.dx *
-                                                      .09 /
-                                                      g.pitch)
-                                                  .clamp(-5.0, 5.0))
-                                          .round())
-                                      : null,
-                                  onHorizontalDragCancel:
-                                      multiple ? () => _snap(_lane) : null,
-                                  onTapUp: (d) {
-                                    for (final lane
-                                        in slots.keys.toList().reversed) {
-                                      if (!g.outline.contains(
-                                          d.localPosition - slots[lane]!)) {
-                                        continue;
+                          Semantics(
+                              label: book.title,
+                              value: '${index + 1} / ${books.length}',
+                              increasedValue: multiple
+                                  ? '${(index + 1) % books.length + 1} / ${books.length}'
+                                  : null,
+                              decreasedValue: multiple
+                                  ? '${(index - 1) % books.length + 1} / ${books.length}'
+                                  : null,
+                              onIncrease: multiple ? () => _step(1) : null,
+                              onDecrease: multiple ? () => _step(-1) : null,
+                              onTap: () => widget.onOpen(book),
+                              child: ExcludeSemantics(
+                                  child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onHorizontalDragStart: multiple
+                                    ? (_) {
+                                        _target = null;
+                                        _position.stop();
                                       }
-                                      if (lane == _lane) {
-                                        widget.onOpen(book);
-                                      } else {
-                                        _snap(lane);
+                                    : null,
+                                onHorizontalDragUpdate: multiple
+                                    ? (d) {
+                                        _position.value -= d.delta.dx / g.pitch;
                                       }
-                                      break;
+                                    : null,
+                                onHorizontalDragEnd: multiple
+                                    ? (d) => _snap((_position.value -
+                                            (d.velocity.pixelsPerSecond.dx *
+                                                    .09 /
+                                                    g.pitch)
+                                                .clamp(-5.0, 5.0))
+                                        .round())
+                                    : null,
+                                onHorizontalDragCancel:
+                                    multiple ? () => _snap(_lane) : null,
+                                onTapUp: (d) {
+                                  for (final lane
+                                      in slots.keys.toList().reversed) {
+                                    if (!g.outline.contains(
+                                        d.localPosition - slots[lane]!)) {
+                                      continue;
                                     }
-                                  },
-                                  child: SizedBox(
-                                      height: g.rowHeight,
-                                      child: ClipRect(
-                                          child: Stack(
-                                              clipBehavior: Clip.none,
-                                              children: [
-                                            for (final entry in slots.entries)
-                                              Positioned(
-                                                  key: ValueKey(entry.key),
-                                                  left: entry.value.dx,
-                                                  top: entry.value.dy,
-                                                  width: g.spine + g.depth.dx,
-                                                  height: g.height,
-                                                  child: RepaintBoundary(
-                                                      child: _Volume(
-                                                          displayCover:
-                                                              (entry.key -
-                                                                          focus)
-                                                                      .abs() <
-                                                                  1.6,
-                                                          book: books[
-                                                              entry.key %
-                                                                  books.length],
-                                                          number: entry.key %
-                                                                  books.length +
-                                                              1,
-                                                          g: g))),
-                                          ]))),
-                                ))),
-                            if (widget.coverAction != null &&
-                                slots.containsKey(_lane))
-                              Positioned(
-                                  left: (slots[_lane]!.dx +
-                                          g.spine +
-                                          g.depth.dx -
-                                          43)
-                                      .clamp(
-                                          0.0,
-                                          (g.width - 48)
-                                              .clamp(0.0, double.infinity)),
-                                  top: slots[_lane]!.dy +
-                                      g.height +
-                                      g.depth.dy -
-                                      33,
-                                  child: widget.coverAction!(book)),
-                          ]),
+                                    if (lane == _lane) {
+                                      widget.onOpen(book);
+                                    } else {
+                                      _snap(lane);
+                                    }
+                                    break;
+                                  }
+                                },
+                                child: SizedBox(
+                                    height: g.rowHeight,
+                                    child: ClipRect(
+                                        child: Stack(
+                                            clipBehavior: Clip.none,
+                                            children: [
+                                          for (final entry in slots.entries)
+                                            Positioned(
+                                                key: ValueKey(entry.key),
+                                                left: entry.value.dx,
+                                                top: entry.value.dy,
+                                                width: g.spine + g.depth.dx,
+                                                height: g.height,
+                                                child: RepaintBoundary(
+                                                    child: _Volume(
+                                                        displayCover:
+                                                            (entry.key - focus)
+                                                                    .abs() <
+                                                                1.6,
+                                                        book: books[entry.key %
+                                                            books.length],
+                                                        number: entry.key %
+                                                                books.length +
+                                                            1,
+                                                        g: g))),
+                                        ]))),
+                              ))),
                           if (compact)
                             Row(children: [Expanded(child: details), pager])
                           else ...[details, if (multiple) pager],
@@ -450,8 +427,7 @@ class _CoverLabel extends StatelessWidget {
                                 fontSize: 9, color: Colors.white70)),
                       ]),
                 )),
-      // Reserve the lower corner for the floating play control.
-      const SizedBox(height: 22),
+      const SizedBox(height: 12),
     ]);
   }
 }
@@ -575,4 +551,41 @@ class _ShelfLineArtPainter extends CustomPainter {
   bool shouldRepaint(covariant _ShelfLineArtPainter oldDelegate) {
     return oldDelegate.accent != accent || oldDelegate.ink != ink;
   }
+}
+
+/// Shared jump target below a wave shelf, clear of the floating bottom dock.
+class ArchiveListLink extends StatelessWidget {
+  const ArchiveListLink({super.key, required this.inset, required this.count});
+  final double inset;
+  final int count;
+  @override
+  Widget build(BuildContext context) {
+    return SliverLayoutBuilder(builder: (context, limits) {
+      final remaining =
+          limits.viewportMainAxisExtent - limits.precedingScrollExtent;
+      return SliverToBoxAdapter(
+          child: Padding(
+              padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
+              child: SizedBox(
+                  height: (remaining - 30).clamp(52.0, 122.0),
+                  child: Align(
+                      alignment: Alignment.topCenter,
+                      child: Builder(builder: _link)))));
+    });
+  }
+
+  Widget _link(BuildContext context) => InkWell(
+      onTap: () => Scrollable.ensureVisible(context,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic),
+      borderRadius: BorderRadius.circular(10),
+      child: SizedBox(
+          height: 44,
+          child: Row(children: [
+            const Expanded(child: ArchiveIndexLine('02', '全部书籍')),
+            const SizedBox(width: 12),
+            Text('$count 本', style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(width: 6),
+            const Icon(CupertinoIcons.chevron_down, size: 13),
+          ])));
 }

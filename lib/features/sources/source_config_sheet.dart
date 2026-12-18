@@ -22,6 +22,8 @@ Future<bool> showSourceConfigSheet(
   final saved = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
+    enableDrag: true,
     backgroundColor: Colors.transparent,
     builder: (_) => _SourceConfig(controller, manifest, values),
   );
@@ -347,86 +349,151 @@ class _SourceConfigState extends State<_SourceConfig> {
         ? const <FormattedQuality>[]
         : QualityDisplayFormatter.formatAll(playback.qualities,
             fallbackFormat: playback.mediaFormat);
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final simple = !_web &&
+        !_hasSession &&
+        manifest.auth.fields.length <= 1 &&
+        qualities.length < 2;
+    final form = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_busy) const LinearProgressIndicator(minHeight: 2),
+          if (_profile != null) _account(_profile!),
+          if (_web && _profile == null && !(_busy && _hasSession)) _login(),
+          if (!_web)
+            for (final field in manifest.auth.fields) _formField(field),
+          if (_message != null)
+            Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(_message!, style: AppTypography.caption(context))),
+          if (_hasSession && manifest.auth.checkEndpoint.isNotEmpty)
+            Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Wrap(spacing: 8, runSpacing: 8, children: [
+                  if (_profile == null)
+                    GlassPillButton(
+                        label: '重新检测', onTap: _busy ? null : _refresh),
+                  GlassPillButton(
+                      label: '退出登录',
+                      icon: CupertinoIcons.square_arrow_left,
+                      onTap: _busy ? null : _logout),
+                ])),
+          if (qualities.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            const ArchiveSectionHeader(title: '音质'),
+            const SizedBox(height: 10),
+            _QualityTierSelector(
+                qualities: qualities,
+                selectedId: _quality,
+                onSelect: (id) => setState(() => _quality = id)),
+          ],
+        ]);
+    final actions = Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          GlassPillButton(
+              label: '取消',
+              onTap: _busy ? null : () => Navigator.pop(context, false)),
+          GlassPillButton(
+              label: '保存配置',
+              icon: CupertinoIcons.checkmark_alt,
+              accent: true,
+              onTap: _busy ? null : () => _save()),
+        ]);
     return Padding(
-      padding: EdgeInsets.only(
-          top: 40, bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: GlassSurface(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
-        tintOpacity: .96,
-        child: SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Center(
-                        child: Container(
-                            width: 36,
-                            height: 4,
-                            margin: const EdgeInsets.only(bottom: 14),
-                            decoration: BoxDecoration(
-                                color: ArchiveDesign.borderColor(context),
-                                borderRadius: BorderRadius.circular(2)))),
-                    ArchiveMasthead(
-                        title: manifest.name, code: '版本 ${manifest.version}'),
-                    const SizedBox(height: 16),
-                    if (_busy) const LinearProgressIndicator(minHeight: 2),
-                    if (_profile != null) _account(_profile!),
-                    if (_web && _profile == null && !(_busy && _hasSession))
-                      _login(),
-                    if (!_web)
-                      for (final field in manifest.auth.fields)
-                        _formField(field),
-                    if (_message != null)
-                      Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Text(_message!,
-                              style: AppTypography.caption(context))),
-                    if (_hasSession && manifest.auth.checkEndpoint.isNotEmpty)
-                      Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: Wrap(spacing: 8, runSpacing: 8, children: [
-                            if (_profile == null)
-                              GlassPillButton(
-                                  label: '重新检测',
-                                  onTap: _busy ? null : _refresh),
-                            GlassPillButton(
-                                label: '退出登录',
-                                icon: CupertinoIcons.square_arrow_left,
-                                onTap: _busy ? null : _logout),
-                          ])),
-                    if (qualities.isNotEmpty) ...[
-                      const SizedBox(height: 18),
-                      const ArchiveSectionHeader(title: '音质'),
-                      const SizedBox(height: 10),
-                      _QualityTierSelector(
-                          qualities: qualities,
-                          selectedId: _quality,
-                          onSelect: (id) => setState(() => _quality = id)),
-                    ],
-                    const SizedBox(height: 14),
-                    Wrap(
-                        alignment: WrapAlignment.end,
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          GlassPillButton(
-                              label: '取消',
-                              onTap: _busy
-                                  ? null
-                                  : () => Navigator.pop(context, false)),
-                          GlassPillButton(
-                              label: '保存配置',
-                              icon: CupertinoIcons.checkmark_alt,
-                              accent: true,
-                              onTap: _busy ? null : () => _save()),
-                        ]),
-                  ]),
-            )),
-      ),
-    );
+        padding: EdgeInsets.only(bottom: keyboard),
+        child: LayoutBuilder(builder: (context, box) {
+          final short = box.maxHeight < 470 || keyboard > 0;
+          final initial = short
+              ? .96
+              : simple
+                  ? (276 / box.maxHeight).clamp(.32, .60)
+                  : .70;
+          return DraggableScrollableSheet(
+              expand: false,
+              minChildSize: short
+                  ? .62
+                  : simple
+                      ? (190 / box.maxHeight).clamp(.19, .42)
+                      : .44,
+              initialChildSize: initial,
+              maxChildSize: short ? .98 : .79,
+              snap: true,
+              snapSizes: [initial],
+              builder: (context, scroll) => GlassSurface(
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(24)),
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  tintOpacity: .98,
+                  child: SafeArea(
+                      top: false,
+                      child: Column(children: [
+                        if (box.maxHeight > 180) ...[
+                          SizedBox(
+                              key: const ValueKey('source-config-grip'),
+                              width: double.infinity,
+                              height: 26,
+                              child: Center(
+                                  child: Container(
+                                      width: 38,
+                                      height: 4,
+                                      decoration: BoxDecoration(
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .outline
+                                              .withValues(alpha: .48),
+                                          borderRadius:
+                                              BorderRadius.circular(4))))),
+                          Row(children: [
+                            Expanded(
+                                child: ArchiveMasthead(
+                                    title: manifest.name,
+                                    code: '版本 ${manifest.version}')),
+                            IconButton(
+                                tooltip: '关闭音源配置',
+                                icon: const Icon(
+                                    CupertinoIcons.xmark_circle_fill,
+                                    size: 24),
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                                onPressed: () => Navigator.pop(context, false))
+                          ]),
+                          const SizedBox(height: 8),
+                          const ArchiveRule(),
+                        ],
+                        Expanded(
+                            child: SingleChildScrollView(
+                                controller: scroll,
+                                physics: const ClampingScrollPhysics(
+                                    parent: AlwaysScrollableScrollPhysics()),
+                                keyboardDismissBehavior:
+                                    ScrollViewKeyboardDismissBehavior.onDrag,
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 14),
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      form,
+                                      if (short) ...[
+                                        const SizedBox(height: 14),
+                                        actions
+                                      ],
+                                    ]))),
+                        if (!short) ...[
+                          const ArchiveRule(),
+                          Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: actions))
+                        ],
+                      ]))));
+        }));
   }
 }
 

@@ -279,10 +279,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
         DiscoveryShortcuts(
             accountFeeds: _accountFeeds,
             categories: _categories,
-            rankings: _rankings,
+            rankings: category == null ? const [] : _rankings,
             selected: category ?? _ranking,
             onCategory: _selectCategory,
-            onRanking: _selectChart),
+            onRanking: _selectChart,
+            onFilter: _filters),
         if (category != null)
           ArchiveSectionHeader(
               title: category.title,
@@ -314,8 +315,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
       : Text('${_books.length} 本',
           style: Theme.of(context).textTheme.bodySmall);
 
-  Widget _playButton(Audiobook book, bool compact) => BookPlayButton(
-      controller: widget.controller, book: book, compact: compact);
+  Widget _playButton(Audiobook book, bool inList) =>
+      BookPlayButton(controller: widget.controller, book: book, inList: inList);
 
   void _openDownloads() => Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => DownloadsPage(controller: widget.controller)));
@@ -395,7 +396,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
     return ArchiveWaveShelf(
         key: ValueKey((source.id, _query, _ranking, _period, _category)),
         books: _books,
-        coverAction: (book) => _playButton(book, false),
         hasRankBar: _rankings.isNotEmpty || _categories.isNotEmpty,
         onOpen: _open);
   }
@@ -438,8 +438,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
                                   onPressed: () => _submit(_search.text),
                                   icon: const Icon(CupertinoIcons.search,
                                       size: 19))))
-                      : ArchiveMasthead(
-                          title: '听屿', brand: true, code: source?.name),
+                      : InkWell(
+                          onTap: source == null ? null : _filters,
+                          borderRadius: BorderRadius.circular(8),
+                          child: ArchiveMasthead(
+                              title: '听屿', brand: true, code: source?.name)),
                   actions: [
                     if (_searching)
                       GlassIconChip(
@@ -456,7 +459,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           tooltip: '离线缓存',
                           icon: CupertinoIcons.arrow_down_circle,
                           onTap: _openDownloads),
-                    if (source != null)
+                    if (source != null && (_searching || _query.isNotEmpty))
                       GlassIconChip(
                           tooltip: '筛选',
                           icon: CupertinoIcons.line_horizontal_3_decrease,
@@ -472,11 +475,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                     padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
                     sliver: SliverToBoxAdapter(child: _body(source))),
               if (showShelf)
-                SliverPadding(
-                    padding: EdgeInsets.fromLTRB(inset, 18, inset, 0),
-                    sliver: SliverToBoxAdapter(
-                        child: ArchiveSectionHeader(
-                            title: '全部书籍', trailing: _count()))),
+                ArchiveListLink(inset: inset, count: _books.length),
               if (hasBooks)
                 SliverPadding(
                     padding: EdgeInsets.fromLTRB(inset, 12, inset, 0),
@@ -491,14 +490,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
                             itemBuilder: (context, index) {
                               final book = _books[index];
                               return BookCoverListTile(
-                                  coverAction: _playButton(book, true),
+                                  trailing: _playButton(book, true),
                                   book: book,
                                   onTap: () => _open(book),
-                                  trailing: ranked
-                                      ? RankNumber(index + 1)
-                                      : const Icon(
-                                          CupertinoIcons.arrow_up_right,
-                                          size: 18));
+                                  leading:
+                                      ranked ? RankNumber(index + 1) : null);
                             })),
               const SliverToBoxAdapter(child: SizedBox(height: 186)),
             ]));

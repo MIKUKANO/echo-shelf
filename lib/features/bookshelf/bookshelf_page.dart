@@ -289,14 +289,9 @@ class _BookshelfPageState extends State<BookshelfPage> {
                         child: ArchiveWaveShelf(
                             books: books,
                             onOpen: _openDetail,
-                            coverAction: (book) => BookPlayButton(
-                                controller: widget.controller, book: book),
                             progressLabel: _progressLabelFor,
                             sourceLabel: _sourceTagFor))),
-                const SliverPadding(
-                    padding: EdgeInsets.fromLTRB(24, 28, 24, 0),
-                    sliver: SliverToBoxAdapter(
-                        child: ArchiveSectionHeader(title: '全部书籍'))),
+                ArchiveListLink(inset: 24, count: books.length),
               ],
               if (viewMode == 'grid') ...[
                 _buildBookGridSliver(books, gridColumns),
@@ -308,17 +303,12 @@ class _BookshelfPageState extends State<BookshelfPage> {
                     itemBuilder: (context, index) {
                       final book = books[index];
                       return BookCoverListTile(
-                        coverAction: BookPlayButton(
-                            controller: widget.controller,
-                            book: book,
-                            compact: true),
                         book: book,
                         onTap: () => _openDetail(book),
-                        trailing: Icon(
-                          CupertinoIcons.chevron_right,
-                          size: 17,
-                          color: colorScheme.onSurface.withValues(alpha: 0.45),
-                        ),
+                        trailing: BookPlayButton(
+                            controller: widget.controller,
+                            book: book,
+                            inList: true),
                       );
                     },
                   ),

@@ -111,12 +111,19 @@ class ArchiveIndexLine extends StatelessWidget {
                       maxWidth: (box.maxWidth - 26).clamp(0.0, box.maxWidth)),
                   child: FittedBox(
                       fit: BoxFit.scaleDown,
-                      child: Text('$number  /  $label',
-                          style: TextStyle(
-                              fontSize: 11,
-                              letterSpacing: 1.1,
-                              color: colors.onSurfaceVariant,
-                              fontWeight: FontWeight.w500)))),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Text('$number  /  ',
+                            style: TextStyle(
+                                fontSize: 11,
+                                letterSpacing: 1.1,
+                                color: colors.onSurfaceVariant)),
+                        Text(label,
+                            style: TextStyle(
+                                fontSize: 11,
+                                letterSpacing: 1.1,
+                                color: colors.onSurfaceVariant,
+                                fontWeight: FontWeight.w500))
+                      ]))),
               const SizedBox(width: 10),
               Expanded(
                   child: Divider(

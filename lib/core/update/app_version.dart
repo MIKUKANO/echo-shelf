@@ -1,7 +1,7 @@
 /// Built-in version metadata and SemVer comparison helpers for EchoShelf.
 abstract final class AppVersion {
-  static const String version = '0.8.5';
-  static const int buildNumber = 15;
+  static const String version = '0.8.6';
+  static const int buildNumber = 16;
   static const String githubOwner = 'MIKUKANO';
   static const String githubRepo = 'echo-shelf';
   static const String latestReleaseApiUrl =
@@ -14,7 +14,8 @@ abstract final class AppVersion {
   static int compareSemVer(String a, String b) {
     final partsA = _parseSegments(a);
     final partsB = _parseSegments(b);
-    final maxLen = partsA.length > partsB.length ? partsA.length : partsB.length;
+    final maxLen =
+        partsA.length > partsB.length ? partsA.length : partsB.length;
     for (var i = 0; i < maxLen; i++) {
       final va = i < partsA.length ? partsA[i] : 0;
       final vb = i < partsB.length ? partsB[i] : 0;
