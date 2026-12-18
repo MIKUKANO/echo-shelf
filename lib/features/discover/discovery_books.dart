@@ -8,10 +8,12 @@ class DiscoveryBooks extends StatelessWidget {
       {super.key,
       required this.books,
       required this.ranked,
+      required this.coverAction,
       required this.onOpen});
   final List<Audiobook> books;
   final bool ranked;
   final ValueChanged<Audiobook> onOpen;
+  final Widget Function(Audiobook, bool) coverAction;
 
   @override
   Widget build(BuildContext context) {
@@ -31,6 +33,7 @@ class DiscoveryBooks extends StatelessWidget {
               final book = books[index];
               return BookCoverListTile(
                   book: book,
+                  coverAction: coverAction(book, true),
                   onTap: () => onOpen(book),
                   trailing: RankNumber(index + 1));
             }
@@ -47,6 +50,7 @@ class DiscoveryBooks extends StatelessWidget {
                                 : _Cover(
                                     book: books[col + i * columns],
                                     rank: ranked ? col + 1 : null,
+                                    coverAction: coverAction,
                                     onOpen: onOpen)),
                       ],
                     ]));
@@ -72,10 +76,15 @@ class RankNumber extends StatelessWidget {
 }
 
 class _Cover extends StatelessWidget {
-  const _Cover({required this.book, required this.rank, required this.onOpen});
+  const _Cover(
+      {required this.book,
+      required this.rank,
+      required this.coverAction,
+      required this.onOpen});
   final Audiobook book;
   final int? rank;
   final ValueChanged<Audiobook> onOpen;
+  final Widget Function(Audiobook, bool) coverAction;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -91,6 +100,8 @@ class _Cover extends StatelessWidget {
                   aspectRatio: .79,
                   child: Stack(fit: StackFit.expand, children: [
                     BookCoverImage(book: book),
+                    Positioned(
+                        right: 0, bottom: 0, child: coverAction(book, false)),
                     if (rank != null)
                       Positioned(
                           left: 0,

@@ -29,6 +29,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _TestAudioEngine implements AudioEngine {
   Duration? lastSeek;
+  AudioStreamSource? loaded;
+  Duration? startedAt;
   final StreamController<AudioEngineSnapshot> _controller =
       StreamController<AudioEngineSnapshot>.broadcast();
 
@@ -48,6 +50,8 @@ class _TestAudioEngine implements AudioEngine {
     Duration initialPosition = Duration.zero,
     double speed = 1.0,
   }) async {
+    loaded = source;
+    startedAt = initialPosition;
     _controller.add(
       AudioEngineSnapshot(
         playing: true,
@@ -135,6 +139,205 @@ class _TestFolders extends AudioFolders {
 }
 
 void main() {
+  testWidgets('cached detail plays before a stalled network request finishes',
+      (tester) async {
+    final root = Directory.systemTemp.createTempSync('tingyu-slow-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final audio = File('${root.path}/local.mp3')..writeAsStringSync('ID3...');
+    SharedPreferences.setMockInitialValues({
+      'echo_cached_chapters_v1': jsonEncode([
+        {
+          'bookKey': 'slow::b',
+          'bookTitle': '断网演示',
+          'chapterId': 'c',
+          'chapterTitle': '缓存章节',
+          'section': 9,
+          'fileSizeBytes': 6,
+          'localPath': audio.path
+        }
+      ])
+    });
+    final pending = Completer<http.Response>();
+    final requests = <Uri>[];
+    final engine = _TestAudioEngine();
+    final app = AppController(
+        audioEngine: engine,
+        cacheRootResolver: () async => root,
+        autoSyncOnInit: false,
+        httpClient: MockClient((r) async {
+          requests.add(r.url);
+          return pending.future;
+        }));
+    addTearDown(app.dispose);
+    await app.init();
+    await app.installSource(SourceManifest.fromJson({
+      'id': 'slow',
+      'name': '慢速源',
+      'version': '1',
+      'type': 'api_json',
+      'baseUrl': 'https://example.org',
+      'rules': {
+        'detail': {'path': '/detail/{bookId}'},
+        'chapters': {'path': '/chapters/{bookId}'}
+      }
+    }));
+    await tester.pumpWidget(MaterialApp(
+        home: BookDetailPage(
+            controller: app,
+            book: const Audiobook(id: 'b', sourceId: 'slow', title: '断网演示'))));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(requests.single.path, '/detail/b');
+    await tester.tap(find.text('播放离线章节'));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(engine.loaded?.url, audio.path);
+    expect(app.player.offlineOnly, true);
+    expect(app.player.currentChapter?.index, 8);
+    pending.completeError(const SocketException('offline'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FullPlayerPage), findsOneWidget);
+    expect(requests, hasLength(1));
+    expect(app.player.errorMessage, isNull);
+  });
+
+  testWidgets('personal feeds are opt-in, refresh on login and clear on logout',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final root = Directory.systemTemp.createTempSync('tingyu-personal-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final urls = <String>[];
+    final app = AppController(
+        audioEngine: _TestAudioEngine(),
+        cacheRootResolver: () async => root,
+        autoSyncOnInit: false,
+        httpClient: MockClient((r) async {
+          urls.add(r.url.path);
+          return http.Response.bytes(
+              utf8.encode(jsonEncode({
+                'items': [
+                  {
+                    'key': '42',
+                    'name': r.url.path == '/collection' ? '我的云端藏书' : '公开书目'
+                  }
+                ]
+              })),
+              200);
+        }));
+    addTearDown(app.dispose);
+    await app.init();
+    final manifest = SourceManifest.fromJson({
+      'id': 'personal',
+      'name': '测试音源',
+      'version': '1.0.0',
+      'type': 'api_json',
+      'baseUrl': 'https://example.org',
+      'auth': {
+        'fields': [
+          {'key': 'cookie', 'label': '账号', 'required': true}
+        ]
+      },
+      'rules': {
+        for (final key in ['latest', 'collection', 'recent'])
+          key: {
+            'path': '/$key',
+            'requiresAuth': key != 'latest',
+            'itemsPath': 'items',
+            'fields': {'id': 'key', if (key != 'recent') 'title': 'name'}
+          }
+      }
+    });
+    await app.installSource(manifest);
+    await tester.pumpWidget(EchoShelfApp(controller: app));
+    await tester.pumpAndSettle();
+    expect(urls, ['/latest']);
+    await tester.tap(find.text('个人'));
+    await tester.pumpAndSettle();
+    expect(find.text('最近收听'), findsNothing);
+    await tester.tap(find.text('我的收藏'));
+    await tester.pumpAndSettle();
+    expect(find.text('登录'), findsOneWidget);
+    expect(urls, ['/latest']);
+    await app.saveSourceConfig('personal', {'cookie': 'fixture'});
+    await tester.pumpAndSettle();
+    expect(urls, ['/latest', '/collection']);
+    expect(find.text('我的云端藏书'), findsWidgets);
+    await app.logoutSource(manifest);
+    await tester.pumpAndSettle();
+    expect(find.text('我的云端藏书'), findsNothing);
+    expect(find.text('登录'), findsOneWidget);
+    await tester.tap(find.text('返回书目'));
+    await tester.pumpAndSettle();
+    expect(find.text('公开书目'), findsWidgets);
+  });
+
+  testWidgets(
+      'offline shelf resumes without its source and skips missing or duplicate files',
+      (tester) async {
+    final root = Directory.systemTemp.createTempSync('tingyu-offline-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    const book = Audiobook(id: 'b', sourceId: 'sample', title: '缓存藏书');
+    final files = [
+      for (final id in ['4A', '2A', '2B', '1A', '3A'])
+        File('${root.path}/$id.mp3')..writeAsStringSync('ID3...')
+    ];
+    SharedPreferences.setMockInitialValues({
+      'echo_book_progress_sample::b':
+          jsonEncode({'bookId': 'b', 'chapterId': '2', 'positionMs': 8500}),
+      'echo_cached_chapters_v1': jsonEncode([
+        for (final (i, id) in ['4A', '2A', '2B', '1A', '3A'].indexed)
+          {
+            'bookKey': 'sample::b',
+            'bookTitle': book.title,
+            'chapterId': id[0],
+            'chapterTitle': '章节${id[0]}',
+            'qualityId': id[1],
+            'section': int.parse(id[0]),
+            'localPath': files[i].path,
+            'fileSizeBytes': 6,
+            'downloadedAt': '2026-01-0${i + 1}T08:00:00'
+          }
+      ])
+    });
+    final engine = _TestAudioEngine();
+    final requests = <Uri>[];
+    final app = AppController(
+        audioEngine: engine,
+        cacheRootResolver: () async => root,
+        autoSyncOnInit: false,
+        httpClient: MockClient((r) async {
+          requests.add(r.url);
+          throw const SocketException('offline');
+        }));
+    addTearDown(app.dispose);
+    await app.init();
+    files.last.deleteSync();
+    expect(app.offlineChapters(book).map((e) => e.index), [0, 1, 3]);
+    expect(app.offlineChapters(book, quality: 'A')[1].streamUrl, files[1].path);
+    expect(app.downloads.playableFilePath('sample::b', '2'), files[2].path);
+    await tester.pumpWidget(
+        MaterialApp(home: BookDetailPage(controller: app, book: book)));
+    await tester.pumpAndSettle();
+    expect(find.text('已缓存目录 (3)'), findsOneWidget);
+    await app.toggleBookshelf(book);
+    await tester.pumpWidget(EchoShelfApp(controller: app));
+    await tester.pumpAndSettle();
+    expect(find.text('听已缓存的书'), findsOneWidget);
+    await tester.tap(find.text('书架').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('播放 · 缓存藏书').hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(find.byType(FullPlayerPage), findsOneWidget);
+    expect(find.byType(BookDetailPage, skipOffstage: false), findsNothing);
+    expect(engine.loaded?.isLocalFile, true);
+    expect(engine.loaded?.url, files[2].path);
+    expect(engine.startedAt, const Duration(milliseconds: 8500));
+    await app.player.skipToNext();
+    await tester.pump();
+    expect(engine.loaded?.url, files[0].path);
+    expect(engine.startedAt, Duration.zero);
+    expect(app.player.currentChapter?.index, 3);
+    expect(requests, isEmpty);
+  });
+
   test('one broken subscription does not interrupt others or erase their cache',
       () async {
     SharedPreferences.setMockInitialValues({});
@@ -1223,7 +1426,14 @@ void main() {
     }
     expect(queries.last['type'], 'fresh');
     expect(queries.last['span'], '1');
-    expect(find.text('01'), findsOneWidget);
+    expect(find.byType(ArchiveWaveShelf), findsOneWidget);
+    await tester.tap(find.byTooltip('筛选'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('封面'));
+    await tester.pumpAndSettle();
+    expect(
+        find.byWidgetPredicate((w) => w is Text && w.semanticsLabel == '第 1 名'),
+        findsOneWidget);
     expect(find.text('书目1'), findsWidgets);
     expect(find.byType(ArchiveWaveShelf), findsNothing);
     await tester.tap(find.byTooltip('筛选'));

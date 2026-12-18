@@ -32,6 +32,8 @@ class _BookDetailPageState extends State<BookDetailPage> {
   late Audiobook _book = widget.book;
   List<AudioChapter> _chapters = const [];
   bool _loading = true;
+  bool _cachedOnly = false;
+  int _loadId = 0;
   bool _descending = false;
   String? _error;
   String? _syncNotice;
@@ -43,10 +45,14 @@ class _BookDetailPageState extends State<BookDetailPage> {
   }
 
   Future<void> _loadData() async {
+    final request = ++_loadId;
+    final cached = widget.controller.offlineChapters(_book);
     setState(() {
-      _loading = true;
+      _cachedOnly = cached.isNotEmpty;
+      _chapters = cached;
+      _loading = !_cachedOnly;
       _error = null;
-      _syncNotice = null;
+      _syncNotice = _cachedOnly ? '可直接播放已缓存章节，正在加载完整目录' : null;
     });
 
     try {
@@ -54,10 +60,18 @@ class _BookDetailPageState extends State<BookDetailPage> {
       if (provider == null) {
         throw StateError('请先在「音源」中安装这本书的音源');
       }
-      final detail = await provider.getDetail(_book.id);
+      // A catalog can expose chapters without a separate metadata endpoint.
+      final detail = provider.manifest.rules != null &&
+              (provider.manifest.rules?.detail?.path.isEmpty ?? true)
+          ? _book
+          : await provider.getDetail(_book.id);
+      if (!mounted || request != _loadId) return;
       final chapters = await provider.getChapters(_book.id);
-      if (!mounted) return;
+      if (!mounted || request != _loadId) return;
+      if (chapters.isEmpty && cached.isNotEmpty) throw StateError('在线目录为空');
       setState(() {
+        _cachedOnly = false;
+        _syncNotice = null;
         _book = detail;
         _chapters = chapters;
         _loading = false;
@@ -68,9 +82,13 @@ class _BookDetailPageState extends State<BookDetailPage> {
         setState(() => _syncNotice = notice);
       }
     } catch (err) {
-      if (!mounted) return;
+      if (!mounted || request != _loadId) return;
       setState(() {
-        _error = err is StateError ? err.message : '请检查网络或音源登录状态';
+        if (_cachedOnly) {
+          _syncNotice = '当前仅显示已缓存章节，联网后可刷新完整目录';
+        } else {
+          _error = err is StateError ? err.message : '请检查网络或音源登录状态';
+        }
         _loading = false;
       });
     }
@@ -82,17 +100,27 @@ class _BookDetailPageState extends State<BookDetailPage> {
     if (_chapters.isEmpty || ModalRoute.of(context)?.isCurrent == false) return;
     final sameChapter = player.currentBook?.id == _book.id &&
         player.currentBook?.sourceId == _book.sourceId &&
-        !player.offlineOnly &&
+        player.errorMessage == null &&
+        player.offlineOnly == _cachedOnly &&
         (startIndex == null ||
             player.currentChapter?.id == _chapters[startIndex].id);
-    final playback = sameChapter
-        ? (player.isPlaying || player.isBuffering
-            ? Future<void>.value()
-            : player.togglePlayPause())
-        : controller.playBook(_book, _chapters, startIndex: startIndex);
-    FullPlayerPage.open(context, controller);
     try {
+      final playback = sameChapter
+          ? (player.isPlaying || player.isBuffering
+              ? Future<void>.value()
+              : player.togglePlayPause())
+          : _cachedOnly
+              ? controller.startOffline(_book,
+                  chapterId:
+                      startIndex == null ? null : _chapters[startIndex].id)
+              : controller.playBook(_book, _chapters, startIndex: startIndex);
+      FullPlayerPage.open(context, controller);
       await playback;
+    } on StateError catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -101,9 +129,12 @@ class _BookDetailPageState extends State<BookDetailPage> {
     }
   }
 
-  void _manageDownloads() {
-    Navigator.of(context).push(MaterialPageRoute<void>(
+  Future<void> _manageDownloads() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => DownloadsPage(controller: widget.controller)));
+    if (mounted && _cachedOnly) {
+      await _loadData();
+    }
   }
 
   Future<void> _onChapterDownloadTap(
@@ -171,9 +202,11 @@ class _BookDetailPageState extends State<BookDetailPage> {
             ? -1
             : _chapters.indexWhere((c) => c.id == savedProgress.chapterId);
         final primaryPlayLabel = savedIndex >= 0 && savedProgress != null
-            ? '继续播放 · 第${savedIndex + 1}章 '
+            ? '继续播放 · 第${_chapters[savedIndex].index + 1}章 '
                 '${formatPlaybackDuration(Duration(milliseconds: savedProgress.positionMs))}'
-            : '从首章播放';
+            : _cachedOnly
+                ? '播放离线章节'
+                : '从首章播放';
 
         return Scaffold(
           appBar: AppBar(
@@ -297,7 +330,9 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                 );
                               },
                             ),
-                            if (!isLocalSource && _chapters.isNotEmpty)
+                            if (!isLocalSource &&
+                                !_cachedOnly &&
+                                _chapters.isNotEmpty)
                               GlassPillButton(
                                 label: '全部缓存',
                                 icon: CupertinoIcons.arrow_down_circle,
@@ -328,7 +363,9 @@ class _BookDetailPageState extends State<BookDetailPage> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              '章节目录 (${_chapters.length})',
+                              _cachedOnly
+                                  ? '已缓存目录 (${_chapters.length})'
+                                  : '章节目录 (${_chapters.length})',
                               style: AppTypography.sectionTitle(context),
                             ),
                             if (_chapters.length > 1)
@@ -414,7 +451,13 @@ class _BookDetailPageState extends State<BookDetailPage> {
                             downloads.taskStateFor(bookKey, chapter.id);
 
                         Widget? downloadIcon;
-                        if (!isLocalSource) {
+                        if (_cachedOnly) {
+                          downloadIcon = IconButton(
+                              tooltip: '管理缓存',
+                              onPressed: _manageDownloads,
+                              icon: const Icon(CupertinoIcons.checkmark_circle,
+                                  size: 20));
+                        } else if (!isLocalSource) {
                           if (isCached) {
                             downloadIcon = IconButton(
                               tooltip: '已离线缓存（点击管理）',
@@ -483,7 +526,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
                                     color: colorScheme.onPrimary)
                                 : FittedBox(
                                     child: Text(
-                                    '${rawIndex + 1}',
+                                    '${chapter.index + 1}',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w600,

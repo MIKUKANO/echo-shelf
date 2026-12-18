@@ -173,6 +173,57 @@ SourceManifest _buildSampleDeclarativeManifest({bool enableDecryption = true}) {
 }
 
 void main() {
+  test('account books require a valid private list; sync-only recent is hidden',
+      () async {
+    final store = _MemoryCredStore();
+    final requests = <Uri>[];
+    DeclarativeApiSourceProvider build(String path, {bool auth = true}) {
+      final source = SourceManifest.fromJson({
+        'id': 'books',
+        'name': '示例',
+        'type': 'api_json',
+        'version': '1',
+        'baseUrl': 'https://example.org',
+        'rules': {
+          'collection': {
+            'path': path,
+            'itemsPath': 'data.books',
+            'requiresAuth': auth,
+            'fields': {'id': 'book', 'title': 'name'}
+          },
+          'recent': {
+            'path': '/recent',
+            'requiresAuth': true,
+            'itemsPath': 'data.books',
+            'fields': {'id': 'book', 'lastPositionSec': 'sec'}
+          }
+        }
+      });
+      return DeclarativeApiSourceProvider(
+          manifest: SourceManifest.fromJson(source.toJson()),
+          credentialStore: store,
+          httpClient: MockClient((request) async {
+            requests.add(request.url);
+            return http.Response(
+                '{"data":{"books":[{"book":"7","name":"Seaside"}]}}', 200);
+          }));
+    }
+
+    expect(build('//example.net/library').accountFeeds, isEmpty);
+    expect(build('/library', auth: false).accountFeeds, isEmpty);
+    final api = build('/library?page={page}');
+    final feed = api.accountFeeds.single;
+    expect(feed.title, '我的收藏');
+    await expectLater(
+        api.browseFeed(feed), throwsA(isA<SourceAuthExpiredException>()));
+    expect(requests, isEmpty);
+    await store.writeCredentials('books', {'cookie': 'fixture'});
+    final book = (await api.browseFeed(feed, page: 2)).single;
+    expect(book.id, '7');
+    expect(book.title, 'Seaside');
+    expect(requests.single.queryParameters['page'], '2');
+  });
+
   test(
       'public actions omit stored login data and foreign API origins are refused',
       () async {

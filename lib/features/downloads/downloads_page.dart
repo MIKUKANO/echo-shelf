@@ -49,16 +49,17 @@ class _DownloadsPageState extends State<DownloadsPage> {
     ].join(' · ');
   }
 
-  Future<void> _play(CachedChapterRecord record) async {
+  Future<void> _play(CachedChapterRecord record,
+      {bool resumeBook = false}) async {
     try {
       if (ModalRoute.of(context)?.isCurrent == false) return;
-      final playback = widget.controller.playOffline(record);
+      final playback =
+          widget.controller.playOffline(record, resumeBook: resumeBook);
       FullPlayerPage.open(context, widget.controller);
       await playback;
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('离线播放失败')));
+        _message(error is StateError ? error.message : '离线播放失败');
       }
     }
   }
@@ -423,6 +424,14 @@ class _DownloadsPageState extends State<DownloadsPage> {
                         margin: const EdgeInsets.only(bottom: 10),
                         child: ExpansionTile(
                           shape: const Border(),
+                          tilePadding:
+                              const EdgeInsets.symmetric(horizontal: 4),
+                          leading: IconButton.filledTonal(
+                              tooltip: '离线播放书籍 · $bookTitle',
+                              onPressed: () =>
+                                  _play(bookRecords.first, resumeBook: true),
+                              icon: const Icon(CupertinoIcons.play_fill,
+                                  size: 18)),
                           title: Text(
                             bookTitle,
                             maxLines: 1,

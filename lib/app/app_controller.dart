@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -88,7 +89,7 @@ class AppController extends ChangeNotifier {
       saveBookSettings: (key, settings) async {
         await _prefs?.saveBookSettings(key, settings);
       },
-      cachedFileLookup: downloads.cachedFilePath,
+      cachedFileLookup: downloads.playableFilePath,
       onCacheUnavailable: downloads.unavailable,
       onHistoryUpdated: _recordPlaybackHistory,
       listeningSyncFor: _listeningSyncFor,
@@ -340,7 +341,7 @@ class AppController extends ChangeNotifier {
     if (autoSyncOnInit &&
         registry.repos.isNotEmpty &&
         registry.repoIndexes.isEmpty) {
-      await refreshRepos();
+      unawaited(refreshRepos());
     }
     if (_autoCheckUpdatesOnInit) {
       // Check updates in the background without blocking startup.
@@ -397,6 +398,7 @@ class AppController extends ChangeNotifier {
     if (store != null) {
       _registerProviderForManifest(manifest, store);
     }
+    _accountVersions[manifest.id] = accountVersion(manifest.id) + 1;
     _resetListeningSync(manifest.id);
     notifyListeners();
     await _prefs?.saveInstalledSources(registry.installedSources,
@@ -503,6 +505,9 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  final _accountVersions = <String, int>{};
+  int accountVersion(String id) => _accountVersions[id] ?? 0;
+
   Future<void> logoutSource(SourceManifest manifest) async {
     final provider = providerFor(manifest.id);
     _syncs.remove(manifest.id)?.close();
@@ -511,6 +516,7 @@ class AppController extends ChangeNotifier {
     } else {
       await _credentialStore?.clearCredentials(manifest.id);
     }
+    _accountVersions[manifest.id] = accountVersion(manifest.id) + 1;
     _resetListeningSync(manifest.id);
     notifyListeners();
   }
@@ -660,6 +666,7 @@ class AppController extends ChangeNotifier {
     await _prefs?.saveRepoIndexes(registry.repoIndexes);
   }
 
+  bool _closed = false;
   Future<void> refreshRepos() async {
     if (_isSyncingRepos) return;
     _isSyncingRepos = true;
@@ -684,7 +691,7 @@ class AppController extends ChangeNotifier {
       _syncError = err.toString();
     } finally {
       _isSyncingRepos = false;
-      notifyListeners();
+      if (!_closed) notifyListeners();
     }
   }
 
@@ -712,6 +719,12 @@ class AppController extends ChangeNotifier {
         old[reportTimeKey] != config[reportTimeKey];
     if (reset) _syncs.remove(sourceId)?.close();
     await store.writeCredentials(sourceId, config);
+    final fields =
+        registry.installedManifestFor(sourceId)?.auth.fields ?? const [];
+    if (changedAccount ||
+        fields.any((field) => old[field.key] != config[field.key])) {
+      _accountVersions[sourceId] = accountVersion(sourceId) + 1;
+    }
     if (reset) _resetListeningSync(sourceId);
     notifyListeners();
   }
@@ -834,33 +847,62 @@ class AppController extends ChangeNotifier {
     await _prefs?.savePlaybackHistory(const []);
   }
 
-  Future<void> playOffline(CachedChapterRecord selected) {
-    final key = selected.bookKey;
+  int _coverPlayTicket = 0;
+  int beginCoverPlay() => ++_coverPlayTicket;
+  int get coverPlayTicket => _coverPlayTicket;
+
+  Audiobook cachedBook(CachedChapterRecord record) {
+    final key = record.bookKey;
     final split = key.indexOf('::');
     if (split < 1) throw StateError('无法识别离线书籍');
-    final book = Audiobook(
-        id: key.substring(split + 2),
-        sourceId: key.substring(0, split),
-        title: selected.bookTitle);
-    final records = downloads
-        .recordsForBook(key)
-        .where((r) => r.qualityId == selected.qualityId)
-        .toList()
-      ..sort((a, b) => a.section.compareTo(b.section));
-    final index = records.indexWhere((r) => r.chapterId == selected.chapterId);
-    if (index < 0) throw StateError('本地音频文件已不存在');
-    return player.playBook(
-        book,
-        [
-          for (final (i, record) in records.indexed)
-            AudioChapter(
-                id: record.chapterId,
-                bookId: book.id,
-                title: record.chapterTitle,
-                index: record.section > 0 ? record.section - 1 : i),
-        ],
-        startIndex: index,
-        offlineFiles: {for (final r in records) r.chapterId: r.localPath});
+    return [..._bookshelf, ..._history.map((entry) => entry.book)]
+            .where((book) =>
+                PlayerController.bookKeyFor(book.sourceId, book.id) == key)
+            .firstOrNull ??
+        Audiobook(
+            id: key.substring(split + 2),
+            sourceId: key.substring(0, split),
+            title: record.bookTitle);
+  }
+
+  List<AudioChapter> offlineChapters(Audiobook book, {String? quality}) {
+    final records = downloads.playableRecords(
+        PlayerController.bookKeyFor(book.sourceId, book.id),
+        quality: quality);
+    return [
+      for (final (i, record) in records.indexed)
+        AudioChapter(
+            id: record.chapterId,
+            bookId: book.id,
+            title: record.chapterTitle,
+            index: record.section > 0 ? record.section - 1 : i,
+            streamUrl: record.localPath)
+    ];
+  }
+
+  Future<void> playOffline(CachedChapterRecord selected,
+      {bool resumeBook = false}) {
+    final book = cachedBook(selected);
+    return startOffline(book,
+        chapterId: resumeBook ? null : selected.chapterId,
+        quality: resumeBook ? null : selected.qualityId);
+  }
+
+  Future<void> startOffline(Audiobook book,
+      {String? chapterId, String? quality}) {
+    final chapters = offlineChapters(book, quality: quality);
+    final index = chapterId == null
+        ? null
+        : chapters.indexWhere((chapter) => chapter.id == chapterId);
+    if (chapters.isEmpty || (index != null && index < 0)) {
+      throw StateError('缓存不可用，请检查文件或重新授权目录');
+    }
+    return Future.wait([
+      player.playBook(book, chapters, startIndex: index, offlineFiles: {
+        for (final chapter in chapters) chapter.id: chapter.streamUrl
+      }),
+      if (_prefs != null) _prefs!.saveLastPlayedBook(book),
+    ]).then((_) {});
   }
 
   Future<void> playBook(
@@ -879,6 +921,7 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _closed = true;
     downloads.removeListener(_forwardChildChanges);
     downloads.dispose();
     player.removeListener(_forwardChildChanges);

@@ -266,11 +266,13 @@ class BookCoverGridTile extends StatelessWidget {
     super.key,
     required this.book,
     required this.onTap,
+    this.coverAction,
     this.sourceLabel,
   });
 
   final Audiobook book;
   final VoidCallback onTap;
+  final Widget? coverAction;
   final String? sourceLabel;
 
   @override
@@ -290,6 +292,8 @@ class BookCoverGridTile extends StatelessWidget {
                 fit: StackFit.expand,
                 children: [
                   BookCoverImage(book: book),
+                  if (coverAction != null)
+                    Positioned(bottom: 0, right: 0, child: coverAction!),
                   if (sourceLabel != null && sourceLabel!.isNotEmpty)
                     Positioned(
                       top: 4,
@@ -335,11 +339,13 @@ class BookCoverListTile extends StatelessWidget {
     super.key,
     required this.book,
     required this.onTap,
+    this.coverAction,
     this.trailing,
   });
 
   final Audiobook book;
   final VoidCallback onTap;
+  final Widget? coverAction;
   final Widget? trailing;
 
   @override
@@ -355,7 +361,11 @@ class BookCoverListTile extends StatelessWidget {
               SizedBox(
                 width: 56,
                 height: 76,
-                child: BookCoverImage(book: book),
+                child: Stack(fit: StackFit.expand, children: [
+                  BookCoverImage(book: book),
+                  if (coverAction != null)
+                    Positioned(bottom: 0, right: 0, child: coverAction!),
+                ]),
               ),
               const SizedBox(width: 14),
               Expanded(

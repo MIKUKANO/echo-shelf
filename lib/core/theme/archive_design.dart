@@ -97,6 +97,39 @@ class ArchiveMasthead extends StatelessWidget {
   }
 }
 
+/// Small numbered label shared by the catalog and source manager.
+class ArchiveIndexLine extends StatelessWidget {
+  const ArchiveIndexLine(this.number, this.label, {super.key});
+  final String number, label;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+        builder: (context, box) => Row(children: [
+              ConstrainedBox(
+                  constraints: BoxConstraints(
+                      maxWidth: (box.maxWidth - 26).clamp(0.0, box.maxWidth)),
+                  child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('$number  /  $label',
+                          style: TextStyle(
+                              fontSize: 11,
+                              letterSpacing: 1.1,
+                              color: colors.onSurfaceVariant,
+                              fontWeight: FontWeight.w500)))),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: Divider(
+                      height: 1,
+                      color: colors.outlineVariant.withValues(alpha: .65))),
+              const SizedBox(width: 5),
+              SizedBox.square(
+                  dimension: 3,
+                  child: ColoredBox(color: colors.onSurfaceVariant)),
+            ]));
+  }
+}
+
 class ArchiveSectionHeader extends StatelessWidget {
   const ArchiveSectionHeader({super.key, required this.title, this.trailing});
   final String title;

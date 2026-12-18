@@ -334,9 +334,11 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                               : displayIdx;
                           final ch = chapters[rawIndex];
                           final active = rawIndex == player.currentIndex;
-                          final cached = bookKey.isNotEmpty &&
-                              widget.controller.downloads
-                                  .isCached(bookKey, ch.id);
+                          final cached = player.offlineOnly ||
+                              (bookKey.isNotEmpty &&
+                                  widget.controller.downloads
+                                          .playableFilePath(bookKey, ch.id) !=
+                                      null);
 
                           return ListTile(
                             selected: active,
@@ -345,7 +347,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                             shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(14)),
                             leading: Text(
-                              '${rawIndex + 1}',
+                              '${ch.index + 1}',
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
                                 color: active ? colorScheme.primary : null,

@@ -285,6 +285,51 @@ class DownloadManager extends ChangeNotifier {
             File(rec.localPath).existsSync());
   }
 
+  /// Keep download and removal keyed to the requested quality. For playback
+  /// use one readable copy per chapter, even when preferences have changed.
+  List<CachedChapterRecord> playableRecords(String bookKey, {String? quality}) {
+    final preferred = quality ?? _quality(bookKey);
+    final byChapter = <String, CachedChapterRecord>{};
+    for (final rec in _records.values) {
+      if (rec.bookKey != bookKey ||
+          !_exists(_entryKey(bookKey, rec.chapterId, rec.qualityId))) {
+        continue;
+      }
+      final previous = byChapter[rec.chapterId];
+      if (previous == null ||
+          (rec.qualityId == preferred && previous.qualityId != preferred) ||
+          (previous.qualityId != preferred &&
+              rec.downloadedAt.isAfter(previous.downloadedAt))) {
+        byChapter[rec.chapterId] = rec;
+      }
+    }
+    return byChapter.values.toList()
+      ..sort((a, b) {
+        if (a.section == 0 && b.section == 0) {
+          return a.downloadedAt.compareTo(b.downloadedAt);
+        }
+        if (a.section == 0) return 1;
+        if (b.section == 0) return -1;
+        return a.section.compareTo(b.section);
+      });
+  }
+
+  String? playableFilePath(String bookKey, String chapterId) {
+    final preferred = cachedFilePath(bookKey, chapterId);
+    if (preferred != null) return preferred;
+    CachedChapterRecord? best;
+    for (final entry in _records.entries) {
+      final r = entry.value;
+      if (r.bookKey == bookKey &&
+          r.chapterId == chapterId &&
+          _exists(entry.key) &&
+          (best == null || r.downloadedAt.isAfter(best.downloadedAt))) {
+        best = r;
+      }
+    }
+    return best?.localPath;
+  }
+
   void unavailable(String path) {
     _missing.add(path);
     if (!_disposed) notifyListeners();

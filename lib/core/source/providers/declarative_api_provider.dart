@@ -16,8 +16,7 @@ import '../audio_source_provider.dart';
 export '../audio_source_provider.dart' show SourceAuthExpiredException;
 
 /// Protocol-driven generic JSON API source provider aligned with Declarative Source Spec v1.1.
-class DeclarativeApiSourceProvider
-    implements AudioSourceProvider, DiscoveryProvider {
+class DeclarativeApiSourceProvider implements AccountLibraryProvider {
   DeclarativeApiSourceProvider({
     required SourceManifest manifest,
     required SourceCredentialStore credentialStore,
@@ -53,6 +52,27 @@ class DeclarativeApiSourceProvider
       _rules.categories.where((f) => f.query.isEmpty || hasSearch).toList();
   @override
   List<DiscoveryFeed> get rankings => _rules.rankings;
+
+  @override
+  List<DiscoveryFeed> get accountFeeds {
+    if (Uri.tryParse(_manifest.baseUrl)?.scheme != 'https') return const [];
+    final result = <DiscoveryFeed>[];
+    void add(String id, String title, SourceRuleAction? action) {
+      if (action == null ||
+          !action.isFeedAction ||
+          !action.requiresAuth ||
+          action.itemsPath.trim().isEmpty ||
+          (action.fields['id'] ?? '').trim().isEmpty ||
+          (action.fields['title'] ?? '').trim().isEmpty) {
+        return;
+      }
+      result.add(DiscoveryFeed(id: id, title: title, action: action));
+    }
+
+    add('collection', '我的收藏', _rules.collection);
+    add('recent', '最近收听', _rules.recent);
+    return result;
+  }
 
   @override
   Future<List<Audiobook>> browseFeed(DiscoveryFeed feed,

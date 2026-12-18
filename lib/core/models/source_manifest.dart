@@ -406,6 +406,11 @@ class SourceRuleAction {
 
   final String method;
   final String path;
+  bool get isFeedAction =>
+      path.startsWith('/') &&
+      !path.startsWith('//') &&
+      !path.contains(r'\') &&
+      const ['GET', 'POST'].contains(method);
   final bool requiresAuth;
   final int pageSize;
   final int maxPageSize;
@@ -500,10 +505,7 @@ class DiscoveryFeed {
       }
       final action = SourceRuleAction.fromJson(raw);
       final path = action.path;
-      if (!path.startsWith('/') ||
-          path.startsWith('//') ||
-          path.contains(r'\') ||
-          !const ['GET', 'POST'].contains(action.method)) {
+      if (!action.isFeedAction) {
         continue;
       }
       final periods = <String, String>{};

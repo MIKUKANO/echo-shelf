@@ -10,6 +10,8 @@ import '../../core/theme/archive_wave_shelf.dart';
 import '../../core/theme/book_cover_card.dart';
 import '../../core/theme/glass_controls.dart';
 import '../book_detail/book_detail_page.dart';
+import '../player/book_play_button.dart';
+import '../downloads/downloads_page.dart';
 import '../sources/source_config_sheet.dart';
 import 'discovery_books.dart';
 import 'discovery_controls.dart';
@@ -36,14 +38,16 @@ class _DiscoverPageState extends State<DiscoverPage> {
   bool _searching = false, _loading = false, _login = false;
   _View? _preference;
   _View get _view =>
-      _preference ??
-      (_rankings.isEmpty && _categories.isEmpty ? _View.wave : _View.covers);
+      _preference ?? (_category == null ? _View.wave : _View.covers);
   String? _error;
   String _query = '';
   List<Audiobook> _books = const [];
   int _request = 0;
   List<DiscoveryFeed> _categories = const [], _rankings = const [];
-  DiscoveryFeed? _ranking, _category;
+  DiscoveryFeed? _ranking, _category, _previousCategory;
+  List<DiscoveryFeed> _accountFeeds = const [];
+  int _accountVersion = 0;
+  bool get _personal => _accountFeeds.contains(_category);
   bool _hasLatest = true, _hasSearch = true;
   String _period = '';
   final _scroll = ScrollController();
@@ -54,6 +58,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
     final api = provider is DiscoveryProvider ? provider : null;
     _rankings = api?.rankings ?? const [];
     _categories = api?.categories ?? const [];
+    _accountFeeds = api is AccountLibraryProvider ? api.accountFeeds : const [];
+    _accountVersion =
+        source == null ? 0 : widget.controller.accountVersion(source.id);
+    _previousCategory = null;
     _hasLatest = api?.hasLatest ?? true;
     _hasSearch = api?.hasSearch ?? true;
     _ranking = _hasLatest ? null : _rankings.firstOrNull;
@@ -87,6 +95,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   void _selectCategory(DiscoveryFeed? feed) {
     if (_category == feed) return;
+    if (_accountFeeds.contains(feed) && !_personal) {
+      _previousCategory = _category;
+    }
     _category = feed;
     _reloadFromTop();
   }
@@ -135,6 +146,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
     if (next != _source) {
       setState(() => _configure(next));
       if (next != null) _load();
+    } else if (next != null &&
+        _personal &&
+        _accountVersion != widget.controller.accountVersion(next.id)) {
+      _accountVersion = widget.controller.accountVersion(next.id);
+      _books = const [];
+      _load();
     } else if (_login &&
         next != null &&
         widget.controller.isSourceConfigured(next) &&
@@ -147,6 +164,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
     final source = _source;
     if (source == null) return;
     final request = ++_request;
+    _accountVersion = widget.controller.accountVersion(source.id);
     final feed = _category ?? _ranking;
     final action = _query.isNotEmpty || (feed?.query.isNotEmpty ?? false)
         ? source.rules?.search
@@ -254,39 +272,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   Widget _browseHeader(SourceManifest source) {
     final category = _category;
-    final colors = Theme.of(context).colorScheme;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (!_searching && _hasSearch)
-        Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Tooltip(
-                message: '搜索',
-                child: Material(
-                    color: ArchiveDesign.panelColor(context),
-                    shape: StadiumBorder(
-                        side: BorderSide(
-                            color: ArchiveDesign.borderColor(context)
-                                .withValues(alpha: .7))),
-                    child: InkWell(
-                        customBorder: const StadiumBorder(),
-                        onTap: _toggleSearch,
-                        child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 16, vertical: 12),
-                            child: Row(children: [
-                              Icon(CupertinoIcons.search,
-                                  size: 19, color: colors.primary),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                  child: Text('搜索书名',
-                                      style: TextStyle(
-                                          fontSize: 14,
-                                          color: colors.onSurfaceVariant))),
-                            ])))))),
       if (_query.isNotEmpty)
         ArchiveSectionHeader(title: '搜索结果', trailing: _count())
       else ...[
         DiscoveryShortcuts(
+            accountFeeds: _accountFeeds,
             categories: _categories,
             rankings: _rankings,
             selected: category ?? _ranking,
@@ -295,11 +286,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
         if (category != null)
           ArchiveSectionHeader(
               title: category.title,
-              trailing: _hasLatest || _ranking != null
+              trailing: _personal || _hasLatest || _ranking != null
                   ? TextButton.icon(
-                      onPressed: () => _selectCategory(null),
+                      onPressed: () =>
+                          _selectCategory(_personal ? _previousCategory : null),
                       icon: const Icon(CupertinoIcons.xmark, size: 14),
-                      label: const Text('退出分类'))
+                      label: Text(_personal ? '返回书目' : '退出分类'))
                   : _count())
         else if (_rankings.isNotEmpty)
           DiscoveryTabs(
@@ -322,6 +314,21 @@ class _DiscoverPageState extends State<DiscoverPage> {
       : Text('${_books.length} 本',
           style: Theme.of(context).textTheme.bodySmall);
 
+  Widget _playButton(Audiobook book, bool compact) => BookPlayButton(
+      controller: widget.controller, book: book, compact: compact);
+
+  void _openDownloads() => Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => DownloadsPage(controller: widget.controller)));
+
+  Widget _offlineLink() => ListenableBuilder(
+      listenable: widget.controller.downloads,
+      builder: (context, _) => widget.controller.downloads.allRecords.isEmpty
+          ? const SizedBox.shrink()
+          : TextButton.icon(
+              onPressed: _openDownloads,
+              icon: const Icon(CupertinoIcons.arrow_down_circle, size: 18),
+              label: const Text('听已缓存的书')));
+
   Widget _body(SourceManifest? source) {
     if (source == null) {
       return Padding(
@@ -335,6 +342,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 label: '安装音源',
                 icon: CupertinoIcons.plus,
                 onTap: widget.onGoToSources),
+            _offlineLink(),
           ]));
     }
     if (_loading) {
@@ -362,6 +370,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                     }),
               if (_error != null) GlassPillButton(label: '重试', onTap: _load),
             ]),
+            _offlineLink(),
           ]));
     }
     if (_books.isEmpty) {
@@ -380,12 +389,13 @@ class _DiscoverPageState extends State<DiscoverPage> {
               child: Text(_query.isNotEmpty
                   ? '没找到相关书籍，试试其他关键词'
                   : _category != null
-                      ? '此分类暂无书籍'
+                      ? (_personal ? '暂无书籍' : '此分类暂无书籍')
                       : '暂无内容')));
     }
     return ArchiveWaveShelf(
         key: ValueKey((source.id, _query, _ranking, _period, _category)),
         books: _books,
+        coverAction: (book) => _playButton(book, false),
         hasRankBar: _rankings.isNotEmpty || _categories.isNotEmpty,
         onOpen: _open);
   }
@@ -410,7 +420,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
               SliverAppBar(
                   floating: true,
                   snap: true,
-                  toolbarHeight: 56,
+                  toolbarHeight: 62,
+                  centerTitle: false,
                   backgroundColor: ArchiveDesign.appBarBackground(context),
                   surfaceTintColor: Colors.transparent,
                   title: _searching && source != null
@@ -427,33 +438,29 @@ class _DiscoverPageState extends State<DiscoverPage> {
                                   onPressed: () => _submit(_search.text),
                                   icon: const Icon(CupertinoIcons.search,
                                       size: 19))))
-                      : const ArchiveMasthead(title: '听屿', brand: true),
+                      : ArchiveMasthead(
+                          title: '听屿', brand: true, code: source?.name),
                   actions: [
                     if (_searching)
                       GlassIconChip(
                           tooltip: '关闭搜索',
                           icon: CupertinoIcons.xmark,
                           onTap: _toggleSearch),
+                    if (!_searching && source != null && _hasSearch)
+                      GlassIconChip(
+                          tooltip: '搜索',
+                          icon: CupertinoIcons.search,
+                          onTap: _toggleSearch),
+                    if (!_searching)
+                      GlassIconChip(
+                          tooltip: '离线缓存',
+                          icon: CupertinoIcons.arrow_down_circle,
+                          onTap: _openDownloads),
                     if (source != null)
-                      TextButton(
-                          onPressed: _filters,
-                          child: Tooltip(
-                              message: '筛选',
-                              child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    ConstrainedBox(
-                                        constraints: BoxConstraints(
-                                            maxWidth: MediaQuery.sizeOf(context)
-                                                    .width *
-                                                (_searching ? .21 : .42)),
-                                        child: Text(source.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis)),
-                                    const SizedBox(width: 5),
-                                    const Icon(CupertinoIcons.chevron_down,
-                                        size: 14),
-                                  ]))),
+                      GlassIconChip(
+                          tooltip: '筛选',
+                          icon: CupertinoIcons.line_horizontal_3_decrease,
+                          onTap: _filters),
                     const SizedBox(width: 12)
                   ]),
               if (source != null)
@@ -475,12 +482,16 @@ class _DiscoverPageState extends State<DiscoverPage> {
                     padding: EdgeInsets.fromLTRB(inset, 12, inset, 0),
                     sliver: covers
                         ? DiscoveryBooks(
-                            books: _books, ranked: ranked, onOpen: _open)
+                            books: _books,
+                            ranked: ranked,
+                            coverAction: _playButton,
+                            onOpen: _open)
                         : SliverList.builder(
                             itemCount: _books.length,
                             itemBuilder: (context, index) {
                               final book = _books[index];
                               return BookCoverListTile(
+                                  coverAction: _playButton(book, true),
                                   book: book,
                                   onTap: () => _open(book),
                                   trailing: ranked

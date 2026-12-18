@@ -296,7 +296,9 @@ class PlayerController extends ChangeNotifier {
           artist: book.narrator.isNotEmpty ? book.narrator : book.author,
           hasPrevious: hasPrevious,
           hasNext: hasNext,
-          artUri: book.coverUrl,
+          artUri: offlineOnly && book.coverUrl.startsWith('http')
+              ? ''
+              : book.coverUrl,
           duration: _duration,
         ),
         initialPosition: initialPosition,
@@ -495,7 +497,7 @@ class PlayerController extends ChangeNotifier {
 
     _lastProgressPersistAt = now;
     final key = bookKeyFor(book.sourceId, book.id);
-    final index = _currentIndex;
+    final index = offlineOnly ? chapter.index : _currentIndex;
     final millis = _position.inMilliseconds;
     await _saveProgress(
       key,

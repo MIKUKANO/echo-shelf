@@ -10,6 +10,7 @@ import '../../core/theme/archive_wave_shelf.dart';
 import '../../core/theme/book_cover_card.dart';
 import '../../core/theme/glass_controls.dart';
 import '../book_detail/book_detail_page.dart';
+import '../player/book_play_button.dart';
 import '../history/history_page.dart';
 import '../downloads/downloads_page.dart';
 
@@ -288,6 +289,8 @@ class _BookshelfPageState extends State<BookshelfPage> {
                         child: ArchiveWaveShelf(
                             books: books,
                             onOpen: _openDetail,
+                            coverAction: (book) => BookPlayButton(
+                                controller: widget.controller, book: book),
                             progressLabel: _progressLabelFor,
                             sourceLabel: _sourceTagFor))),
                 const SliverPadding(
@@ -305,6 +308,10 @@ class _BookshelfPageState extends State<BookshelfPage> {
                     itemBuilder: (context, index) {
                       final book = books[index];
                       return BookCoverListTile(
+                        coverAction: BookPlayButton(
+                            controller: widget.controller,
+                            book: book,
+                            compact: true),
                         book: book,
                         onTap: () => _openDetail(book),
                         trailing: Icon(
@@ -344,6 +351,10 @@ class _BookshelfPageState extends State<BookshelfPage> {
           (context, index) {
             final book = books[index];
             return BookCoverGridTile(
+              coverAction: BookPlayButton(
+                  controller: widget.controller,
+                  book: book,
+                  compact: tileWidth < 90),
               book: book,
               sourceLabel: tileWidth < media.textScaler.scale(72)
                   ? null

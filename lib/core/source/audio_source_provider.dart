@@ -56,3 +56,8 @@ abstract interface class DiscoveryProvider implements AudioSourceProvider {
   Future<List<Audiobook>> browseFeed(DiscoveryFeed feed,
       {String? period, int page = 1});
 }
+
+/// Optional book lists associated with a signed-in account. Never auto-selected.
+abstract interface class AccountLibraryProvider implements DiscoveryProvider {
+  List<DiscoveryFeed> get accountFeeds;
+}
