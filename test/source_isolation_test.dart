@@ -97,6 +97,26 @@ void main() {
     expect(registry.installedSources.single.id, old.id);
   });
 
+  test('delisting keeps the installed copy pinned to its original repository',
+      () {
+    final removed = source('1.0.0');
+    final otherRepoCopy = source('2.0.0');
+    final remaining = source('1.0.0', id: 'remaining');
+    final registry = SourceRegistry()
+      ..addRepo(first)
+      ..updateRepoIndex(first.indexUrl, indexOf(removed))
+      ..installSource(removed)
+      ..addRepo(second)
+      ..updateRepoIndex(second.indexUrl, indexOf(otherRepoCopy))
+      ..updateRepoIndex(first.indexUrl, indexOf(remaining));
+
+    expect(registry.catalogSources.single, same(remaining));
+    expect(registry.installedManifestFor(removed.id), same(removed));
+    expect(registry.origins[removed.id], first.indexUrl);
+    expect(registry.hasUpdate(otherRepoCopy), isFalse);
+    expect(() => registry.installSource(otherRepoCopy), throwsStateError);
+  });
+
   test('invalid catalog cannot shadow local audio or duplicate source IDs',
       () async {
     for (final data in [
@@ -127,7 +147,15 @@ void main() {
         ..updateRepoIndex(first.indexUrl, old)
         ..replaceInstalledSources(old.sources)
         ..updateRepoIndex(first.indexUrl, next);
+      final listedIds = next.sources.map((s) => s.id).toSet();
       for (final current in old.sources) {
+        if (!listedIds.contains(current.id)) {
+          expect(registry.catalogSources.map((s) => s.id),
+              isNot(contains(current.id)));
+          expect(registry.installedManifestFor(current.id), same(current));
+          expect(registry.origins[current.id], first.indexUrl);
+          continue;
+        }
         final candidate =
             registry.catalogSources.singleWhere((s) => s.id == current.id);
         if (current.version != candidate.version) {

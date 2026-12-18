@@ -3,7 +3,7 @@
 <p align="center">把本地有声书和订阅节目放在同一个书架上。</p>
 <p align="center">
   <a href="https://github.com/MIKUKANO/echo-shelf/releases/latest">下载 Android 版</a> ·
-  <a href="docs/SOURCE_SPEC.md">音源协议</a> ·
+  <a href="https://github.com/MIKUKANO/echo-shelf-sources">音源仓库</a> ·
   <a href="docs/releases">版本记录</a>
 </p>
 
@@ -14,7 +14,7 @@
 | 想做什么 | 操作 |
 | --- | --- |
 | 听手机里的书 | 在「书架」导入本地有声书，选择包含音频的目录 |
-| 添加网络内容 | 打开「音源 → 添加仓库」，粘贴自己信任的 JSON 索引地址，点「添加并同步」，再安装需要的音源 |
+| 添加网络内容 | 从[音源仓库复制订阅链接](https://github.com/MIKUKANO/echo-shelf-sources#一键复制订阅链接)，打开「音源 → 添加仓库」，粘贴链接，点「添加并同步」，再安装需要的音源 |
 | 找书 | 在「发现」切换音源、搜索或浏览分类和榜单。栏目随音源提供的内容变化 |
 | 调整收听方式 | 在播放器选择倍速、跳过片头片尾，在「我的 → 播放设置」调整快进快退时长 |
 | 离线收听 | 在书籍详情选择章节缓存，在「我的 → 离线缓存 → 缓存位置」选择目录 |
@@ -27,17 +27,9 @@
 - 自定义目录请在系统选择器内选一个可写子目录。切换位置后，已有文件可在离线缓存页选择「整理到当前目录」。
 - 正式版覆盖更新需要相同包名和签名。体验版与正式版分别存储数据。
 
-## 本体与音源如何分工
-
-| 本体负责 | 音源清单负责 |
-| --- | --- |
-| 本地导入、书架、进度、系统媒体控制与下载队列 | 服务地址、栏目、榜单周期与字段映射 |
-| JSON 规则解析、RSS 解析、仓库同步与配置存储 | 需要登录的操作、音质选择和章节地址 |
-| 显示当前音源支持的功能 | 为当前服务提供实际可用的功能 |
-
-本仓库不分发音源索引，也无需克隆其他仓库就能构建。新增站点、调整分类或修订接口字段，请优先修改独立维护的清单。只有通用能力不足时才扩展[音源协议](docs/SOURCE_SPEC.md)，同时补充兼容性测试。
-
 ## 本地开发
+
+客户端可独立构建。音源清单、协议和调试步骤见[音源开发指南](https://github.com/MIKUKANO/echo-shelf-sources/blob/main/docs/DECLARATIVE_SOURCE_SPEC.md)。
 
 使用 Flutter stable、Android SDK 和 JDK 21。Windows 下建议将工程放在纯英文路径，避免 Android Gradle 插件拒绝构建。
 
@@ -46,12 +38,6 @@ flutter pub get
 flutter analyze --no-fatal-infos
 flutter test
 flutter run
-```
-
-需要检查一个外部仓库与本体的兼容性时，将索引保存到本地，执行下方离线测试。路径相对于应用项目根目录。
-
-```sh
-flutter test --dart-define=SOURCE_INDEX=../catalog/index.min.json test/source_isolation_test.dart
 ```
 
 [Android 工作流](.github/workflows/android-ci.yml)负责检查、测试、构建和验签。发版时同步递增 `pubspec.yaml` 与 `lib/core/update/app_version.dart` 的版本号和构建号，并在 `docs/releases/` 添加更新说明。相同版本的主分支提交只生成构建产物。
