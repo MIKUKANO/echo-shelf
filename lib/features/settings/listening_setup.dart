@@ -306,6 +306,24 @@ class _SeekPreferences extends StatelessWidget {
               const SizedBox(height: 20),
               options('每次快进', player.forwardSeconds,
                   (seconds) => player.setSeekSteps(forwardSec: seconds)),
+              const SizedBox(height: 24),
+              const ArchiveSectionHeader(title: '来电与音频中断'),
+              SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('中断结束后继续播放'),
+                  subtitle: const Text('仅恢复中断前正在播放的内容。耳机断开后保持暂停。'),
+                  value: player.resumeEnabled,
+                  onChanged: (v) => player.configureInterruptions(
+                      resume: v, rewind: player.rewindEnabled)),
+              SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('长时间中断后回听'),
+                  subtitle: const Text('中断满 1 分钟，自动续播时回听 3 秒。'),
+                  value: player.rewindEnabled,
+                  onChanged: player.resumeEnabled
+                      ? (v) =>
+                          player.configureInterruptions(resume: true, rewind: v)
+                      : null),
             ]));
   }
 }

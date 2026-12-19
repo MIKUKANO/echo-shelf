@@ -401,7 +401,8 @@ class _CoverLabel extends StatelessWidget {
       Text('第 $number 本'),
       const SizedBox(height: 7),
       Expanded(
-          child: book.coverUrl.isNotEmpty
+          child: book.coverUrl.isNotEmpty ||
+                  BookAssetScope.of(context)?.coverPath(book) != null
               ? BookCoverImage(book: book)
               : Container(
                   padding: const EdgeInsets.fromLTRB(7, 7, 7, 15),

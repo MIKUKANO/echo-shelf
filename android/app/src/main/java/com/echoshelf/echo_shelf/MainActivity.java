@@ -25,6 +25,9 @@ public class MainActivity extends AudioServiceActivity {
 
     @Override public void configureFlutterEngine(@NonNull FlutterEngine engine) {
         super.configureFlutterEngine(engine);
+        if (!engine.getPlugins().has(DownloadNetwork.class)) {
+            engine.getPlugins().add(new DownloadNetwork());
+        }
         folders = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(),
                 "com.echoshelf.echo_shelf/folders");
         audioFolders = new AudioFolders(this);

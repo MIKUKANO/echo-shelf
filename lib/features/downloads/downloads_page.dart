@@ -13,10 +13,13 @@ import '../player/full_player_page.dart';
 import 'package:path/path.dart' as p;
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
+import '../../core/theme/book_cover_card.dart';
 
 /// Offline chapter cache, custom cache location, migration, and export management page.
 class DownloadsPage extends StatefulWidget {
-  const DownloadsPage({super.key, required this.controller});
+  const DownloadsPage(
+      {super.key, required this.controller, this.expandedBookKey});
+  final String? expandedBookKey;
 
   final AppController controller;
 
@@ -27,6 +30,9 @@ class DownloadsPage extends StatefulWidget {
 class _DownloadsPageState extends State<DownloadsPage> {
   static const _exports = MethodChannel('com.echoshelf.echo_shelf/downloads');
   String? _exportProgress;
+  late final _expanded = <String>{
+    if (widget.expandedBookKey != null) widget.expandedBookKey!
+  };
 
   void _message(String text) {
     if (mounted) {
@@ -185,6 +191,10 @@ class _DownloadsPageState extends State<DownloadsPage> {
         final records = downloads.allRecords;
 
         final grouped = <String, List<CachedChapterRecord>>{};
+        final priority = widget.expandedBookKey;
+        if (priority != null && records.any((r) => r.bookKey == priority)) {
+          grouped[priority] = [];
+        }
         for (final rec in records) {
           grouped.putIfAbsent(rec.bookKey, () => []).add(rec);
         }
@@ -226,6 +236,25 @@ class _DownloadsPageState extends State<DownloadsPage> {
                                   controller: widget.controller,
                                   section: ListeningSection.storage))),
                     ),
+                    if (widget.controller.bookAssets.hasEntries) ...[
+                      const ArchiveRule(indent: 16),
+                      ListTile(
+                        leading: const Icon(CupertinoIcons.photo),
+                        title: const Text('封面与书籍资料'),
+                        subtitle: Text(
+                            '封面 ${formatByteSize(widget.controller.bookAssets.coverBytes)} · 保留书架、历史和离线书籍'),
+                        trailing: TextButton(
+                            onPressed: () async {
+                              await widget.controller.bookAssets
+                                  .trim(clear: true);
+                              if (mounted) {
+                                setState(() {});
+                                _message('已清理临时浏览缓存');
+                              }
+                            },
+                            child: const Text('清理临时缓存')),
+                      ),
+                    ],
                     if (records.isNotEmpty) ...[
                       const ArchiveRule(indent: 16),
                       ListTile(
@@ -271,10 +300,26 @@ class _DownloadsPageState extends State<DownloadsPage> {
                   ),
                   if (tasks.isNotEmpty) ...[
                     const SizedBox(height: 20),
+                    if (!downloads.offline &&
+                        tasks.any((t) => t.status == DownloadStatus.waiting))
+                      Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                              icon: const Icon(Icons.play_circle_outline),
+                              label: Text(downloads.waitingForUnmetered
+                                  ? '使用计费网络继续下载'
+                                  : '恢复等待中的下载'),
+                              onPressed: downloads.resumeWaiting)),
                     Row(children: [
                       Expanded(
                           child: Text('下载任务 (${tasks.length})',
                               style: AppTypography.sectionTitle(context))),
+                      if (tasks
+                          .any((task) => task.status == DownloadStatus.failed))
+                        IconButton(
+                            tooltip: '重试所有失败任务',
+                            onPressed: downloads.retryFailed,
+                            icon: const Icon(Icons.refresh_rounded)),
                       TextButton(
                           onPressed: () async {
                             final confirmed = await showDialog<bool>(
@@ -320,8 +365,9 @@ class _DownloadsPageState extends State<DownloadsPage> {
                       final isFailed = task.status == DownloadStatus.failed;
                       final statusText = isFailed
                           ? '下载失败：${task.errorMessage ?? ''}'
-                          : task.status == DownloadStatus.queued
-                              ? '等待队列中…'
+                          : task.status == DownloadStatus.queued ||
+                                  task.status == DownloadStatus.waiting
+                              ? task.errorMessage ?? '等待队列中…'
                               : task.totalBytes > 0
                                   ? '${formatByteSize(task.receivedBytes)} / '
                                       '${formatByteSize(task.totalBytes)}'
@@ -371,7 +417,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                                   icon: const Icon(Icons.close_rounded)),
                             ]),
                             const SizedBox(height: 6),
-                            if (!isFailed) ...[
+                            if (task.status == DownloadStatus.downloading) ...[
                               LinearProgressIndicator(value: progress),
                               const SizedBox(height: 6),
                             ],
@@ -414,7 +460,12 @@ class _DownloadsPageState extends State<DownloadsPage> {
                               ? order
                               : a.qualityId.compareTo(b.qualityId);
                         });
-                      final bookTitle = bookRecords.first.bookTitle;
+                      final book =
+                          widget.controller.cachedBook(bookRecords.first);
+                      final bookTitle = book.title;
+                      final credit = book.narrator.isNotEmpty
+                          ? book.narrator
+                          : book.author;
                       final bookBytes = bookRecords.fold<int>(
                         0,
                         (sum, r) => sum + r.fileSizeBytes,
@@ -426,22 +477,56 @@ class _DownloadsPageState extends State<DownloadsPage> {
                           shape: const Border(),
                           tilePadding:
                               const EdgeInsets.symmetric(horizontal: 4),
-                          leading: IconButton.filledTonal(
-                              tooltip: '离线播放书籍 · $bookTitle',
-                              onPressed: () =>
-                                  _play(bookRecords.first, resumeBook: true),
-                              icon: const Icon(CupertinoIcons.play_fill,
-                                  size: 18)),
+                          leading: Tooltip(
+                              message: '离线播放书籍 · $bookTitle',
+                              child: InkWell(
+                                  onTap: () => _play(bookRecords.first,
+                                      resumeBook: true),
+                                  child: SizedBox(
+                                      width: 40,
+                                      height: 54,
+                                      child: Stack(
+                                          fit: StackFit.expand,
+                                          children: [
+                                            BookCoverImage(
+                                                book: book,
+                                                allowNetwork: false),
+                                            const Align(
+                                                alignment:
+                                                    Alignment.bottomRight,
+                                                child: CircleAvatar(
+                                                    radius: 10,
+                                                    backgroundColor:
+                                                        Colors.black54,
+                                                    child: Icon(
+                                                        CupertinoIcons
+                                                            .play_fill,
+                                                        color: Colors.white,
+                                                        size: 11))),
+                                          ])))),
                           title: Text(
                             bookTitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: Text(
-                            '${bookRecords.map((r) => r.chapterId).toSet().length} 章 · ${formatByteSize(bookBytes)}',
+                            [
+                              if (credit.isNotEmpty) credit,
+                              '${bookRecords.map((r) => r.chapterId).toSet().length} 章 · ${formatByteSize(bookBytes)}'
+                            ].join(' · '),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: AppTypography.caption(context),
                           ),
-                          key: PageStorageKey(entry.key),
+                          key: ValueKey(entry.key),
+                          initiallyExpanded: _expanded.contains(entry.key),
+                          onExpansionChanged: (open) => setState(() {
+                            if (open) {
+                              _expanded.add(entry.key);
+                            } else {
+                              _expanded.remove(entry.key);
+                            }
+                          }),
                           trailing: PopupMenuButton<String>(
                               tooltip: '管理缓存',
                               onSelected: (action) {
@@ -458,48 +543,57 @@ class _DownloadsPageState extends State<DownloadsPage> {
                                     const PopupMenuItem(
                                         value: 'remove', child: Text('删除整本缓存')),
                                   ]),
-                          children: List.generate(bookRecords.length, (i) {
-                            final rec = bookRecords[i];
-                            return ListTile(
-                              dense: true,
-                              title: Text(
-                                rec.chapterTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: Text(_mediaLabel(rec)),
-                              onTap: () => _play(rec),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    tooltip: '导出到本地目录',
-                                    onPressed: _exportProgress != null
-                                        ? null
-                                        : () => _export([rec]),
-                                    icon: const Icon(
-                                      Icons.drive_file_move_outlined,
-                                      size: 18,
+                          children: !_expanded.contains(entry.key)
+                              ? const []
+                              : List.generate(bookRecords.length, (i) {
+                                  final rec = bookRecords[i];
+                                  final available =
+                                      downloads.isPlayableRecord(rec);
+                                  return ListTile(
+                                    dense: true,
+                                    title: Text(
+                                      rec.chapterTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
-                                  ),
-                                  IconButton(
-                                    tooltip: '删除该章缓存',
-                                    onPressed: () async {
-                                      try {
-                                        await downloads.deleteChapterCache(
-                                            rec.bookKey, rec.chapterId,
-                                            qualityId: rec.qualityId);
-                                      } catch (_) {
-                                        _message('删除失败，请检查目录权限');
-                                      }
-                                    },
-                                    icon: const Icon(Icons.close_rounded,
-                                        size: 18),
-                                  ),
-                                ],
-                              ),
-                            );
-                          }),
+                                    subtitle: Text(available
+                                        ? _mediaLabel(rec)
+                                        : '缓存缺失或不完整，请重新下载'),
+                                    onTap: available ? () => _play(rec) : null,
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          tooltip: '导出到本地目录',
+                                          onPressed: !available ||
+                                                  _exportProgress != null
+                                              ? null
+                                              : () => _export([rec]),
+                                          icon: const Icon(
+                                            Icons.drive_file_move_outlined,
+                                            size: 18,
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: '删除该章缓存',
+                                          onPressed: () async {
+                                            try {
+                                              await downloads
+                                                  .deleteChapterCache(
+                                                      rec.bookKey,
+                                                      rec.chapterId,
+                                                      qualityId: rec.qualityId);
+                                            } catch (_) {
+                                              _message('删除失败，请检查目录权限');
+                                            }
+                                          },
+                                          icon: const Icon(Icons.close_rounded,
+                                              size: 18),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }),
                         ),
                       );
                     }),

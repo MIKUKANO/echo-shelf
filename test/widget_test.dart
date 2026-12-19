@@ -30,6 +30,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _TestAudioEngine implements AudioEngine {
   Duration? lastSeek;
   AudioStreamSource? loaded;
+  AudioTrackMeta? track;
   Duration? startedAt;
   final StreamController<AudioEngineSnapshot> _controller =
       StreamController<AudioEngineSnapshot>.broadcast();
@@ -51,6 +52,7 @@ class _TestAudioEngine implements AudioEngine {
     double speed = 1.0,
   }) async {
     loaded = source;
+    track = meta;
     startedAt = initialPosition;
     _controller.add(
       AudioEngineSnapshot(
@@ -134,11 +136,93 @@ class _FolderPicker extends LocalFolderPickerService {
 class _TestFolders extends AudioFolders {
   @override
   Future<void> check(String tree) async {
+    if (tree.endsWith('slow')) throw TimeoutException('busy');
     if (tree.endsWith('denied')) throw StateError('不可写');
   }
 }
 
 void main() {
+  test(
+      'downloads restore narrator, duration and local media art without a shelf or source',
+      () async {
+    final root =
+        await Directory.systemTemp.createTemp('tingyu-art-integration-');
+    addTearDown(() => root.delete(recursive: true));
+    final audio = File('${root.path}/01.mp3')..writeAsStringSync('ID3...');
+    SharedPreferences.setMockInitialValues({
+      'echo_cached_chapters_v1': jsonEncode([
+        {
+          'bookKey': 'demo::1',
+          'bookTitle': '旧标题',
+          'chapterId': 'a',
+          'chapterTitle': '第一章',
+          'fileSizeBytes': 6,
+          'section': 1,
+          'durationMs': 92000,
+          'localPath': audio.path
+        }
+      ])
+    });
+    var calls = 0;
+    AppController create(_TestAudioEngine engine) => AppController(
+        autoSyncOnInit: false,
+        audioEngine: engine,
+        cacheRootResolver: () async => root,
+        httpClient: MockClient((request) async {
+          calls++;
+          return http.Response.bytes(
+              base64Decode(
+                  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='),
+              200);
+        }));
+    final first = create(_TestAudioEngine());
+    await first.init();
+    await first.bookAssets.remember(
+        const Audiobook(
+            id: '1',
+            sourceId: 'demo',
+            title: '长夜',
+            author: '作家',
+            narrator: '主播',
+            description: '本地简介',
+            coverUrl: 'https://example.org/1.png'),
+        detail: true);
+    await first.bookAssets.trim(clear: true);
+    first.dispose();
+    final engine = _TestAudioEngine();
+    final app = create(engine);
+    addTearDown(app.dispose);
+    await app.init();
+    app.downloads.setNetwork(connected: false, metered: false);
+    final record = app.downloads.allRecords.single;
+    expect(app.cachedBook(record).description, '本地简介');
+    await app.playOffline(record);
+    expect(engine.track?.album, '长夜');
+    expect(engine.track?.artist, '主播');
+    expect(engine.track?.duration.inMilliseconds, 92000);
+    expect(engine.track?.artUri, startsWith('file:'));
+    expect(File.fromUri(Uri.parse(engine.track!.artUri)).existsSync(), isTrue);
+    expect(calls, 1);
+  });
+
+  test('a temporary document provider timeout keeps the selected folder',
+      () async {
+    const uri = 'content://storage/tree/slow';
+    SharedPreferences.setMockInitialValues({'echo_custom_cache_dir_v1': uri});
+    final app = AppController(
+        audioEngine: _TestAudioEngine(),
+        autoSyncOnInit: false,
+        folders: _TestFolders());
+    addTearDown(app.dispose);
+    await app.init();
+    expect(app.documentTree, uri);
+    expect(app.storageNotice, contains('保留原位置'));
+    expect(
+        (await SharedPreferences.getInstance())
+            .getString('echo_custom_cache_dir_v1'),
+        uri);
+  });
+
   testWidgets(
       'source configuration respects insets and drags down without saving',
       (tester) async {
@@ -263,6 +347,83 @@ void main() {
     expect(find.byType(FullPlayerPage), findsOneWidget);
     expect(requests, hasLength(1));
     expect(app.player.errorMessage, isNull);
+  });
+
+  testWidgets('cached-only catalog plays locally after online catalog loaded',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 680);
+    addTearDown(tester.view.reset);
+    final root = Directory.systemTemp.createTempSync('tingyu-cache-mode-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final audio = File('${root.path}/cached.mp3')..writeAsStringSync('ID3...');
+    SharedPreferences.setMockInitialValues({
+      'echo_cached_chapters_v1': jsonEncode([
+        {
+          'bookKey': 'online::b',
+          'bookTitle': '目录切换',
+          'chapterId': 'c2',
+          'chapterTitle': '第二章',
+          'section': 2,
+          'fileSizeBytes': 6,
+          'localPath': audio.path,
+        }
+      ])
+    });
+    final engine = _TestAudioEngine();
+    var requests = 0;
+    final app = AppController(
+        audioEngine: engine,
+        autoSyncOnInit: false,
+        cacheRootResolver: () async => root,
+        httpClient: MockClient((r) async {
+          requests++;
+          return http.Response.bytes(
+              utf8.encode(jsonEncode({
+                'items': [
+                  {'id': 'c1', 'title': '第一章'},
+                  {'id': 'c2', 'title': '第二章'}
+                ]
+              })),
+              200);
+        }));
+    addTearDown(app.dispose);
+    await app.init();
+    await app.installSource(SourceManifest.fromJson({
+      'id': 'online',
+      'name': '目录测试',
+      'type': 'api_json',
+      'version': '1',
+      'baseUrl': 'https://example.org',
+      'rules': {
+        'chapters': {'path': '/chapters/{bookId}', 'itemsPath': 'items'}
+      }
+    }));
+    await tester.pumpWidget(MaterialApp(
+        home: BookDetailPage(
+            controller: app,
+            book:
+                const Audiobook(id: 'b', sourceId: 'online', title: '目录切换'))));
+    await tester.pumpAndSettle();
+    expect(find.text('章节目录 (2)'), findsOneWidget);
+    await tester.ensureVisible(find.text('仅看缓存'));
+    await tester.tap(find.text('仅看缓存'));
+    await tester.pumpAndSettle();
+    expect(find.text('已缓存目录 (1)'), findsOneWidget);
+    expect(requests, 1);
+    await tester.tap(find.text('完整目录'));
+    await tester.pumpAndSettle();
+    expect(find.text('章节目录 (2)'), findsOneWidget);
+    expect(requests, 2);
+    await tester.tap(find.text('仅看缓存'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('播放离线章节'));
+    await tester.tap(find.text('播放离线章节'));
+    await tester.pumpAndSettle();
+    expect(app.player.offlineOnly, isTrue);
+    expect(engine.loaded?.url, audio.path);
+    expect(app.player.currentChapter?.index, 1);
+    expect(requests, 2);
   });
 
   testWidgets('personal feeds are opt-in, refresh on login and clear on logout',

@@ -347,9 +347,13 @@ class _DiscoverPageState extends State<DiscoverPage> {
           ]));
     }
     if (_loading) {
-      return const Padding(
-          padding: EdgeInsets.only(top: 145),
-          child: Center(child: CupertinoActivityIndicator()));
+      return Padding(
+          padding: const EdgeInsets.only(top: 112),
+          child: Column(children: [
+            const CupertinoActivityIndicator(),
+            const SizedBox(height: 14),
+            _offlineLink()
+          ]));
     }
     if (_error != null || _login) {
       return Padding(

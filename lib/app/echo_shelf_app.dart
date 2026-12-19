@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/theme/app_palette.dart';
+import '../core/theme/book_cover_card.dart';
 import 'app_controller.dart';
 import 'home_shell.dart';
 import '../features/settings/listening_setup.dart';
@@ -41,6 +42,8 @@ class _EchoShelfAppState extends State<EchoShelfApp> {
       builder: (context, _) {
         return MaterialApp(
           title: '听屿',
+          builder: (context, child) =>
+              BookAssetScope(cache: _controller.bookAssets, child: child!),
           debugShowCheckedModeBanner: false,
           theme: AppPalette.lightTheme(seedValue: _controller.accentSeed),
           darkTheme: AppPalette.darkTheme(seedValue: _controller.accentSeed),

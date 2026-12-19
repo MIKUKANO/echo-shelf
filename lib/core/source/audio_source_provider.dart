@@ -37,6 +37,14 @@ abstract class AudioSourceProvider {
   Future<AudioStreamSource> resolveStream(AudioChapter chapter);
 }
 
+/// A transient upstream failure. Never retry permission or login errors.
+class TemporarySourceException implements Exception {
+  const TemporarySourceException(this.status);
+  final int status;
+  @override
+  String toString() => '服务暂时不可用 (HTTP $status)';
+}
+
 /// Thrown when a source requires login or its saved session has expired.
 class SourceAuthExpiredException implements Exception {
   const SourceAuthExpiredException(this.message);

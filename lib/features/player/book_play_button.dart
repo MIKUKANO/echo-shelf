@@ -5,6 +5,7 @@ import '../../app/app_controller.dart';
 import '../../core/models/audiobook.dart';
 import '../../core/source/audio_source_provider.dart';
 import '../sources/source_config_sheet.dart';
+import '../downloads/downloads_page.dart';
 import 'full_player_page.dart';
 
 /// Separate hit target so the rest of the cover still opens book details.
@@ -53,7 +54,7 @@ class _BookPlayButtonState extends State<BookPlayButton> {
       if (active?.id == book.id &&
           active?.sourceId == book.sourceId &&
           player.errorMessage == null) {
-        playing = player.isPlaying || player.isBuffering
+        playing = player.isPlaying || player.isBuffering || player.interrupted
             ? Future<void>.value()
             : player.togglePlayPause();
       } else {
@@ -63,7 +64,10 @@ class _BookPlayButtonState extends State<BookPlayButton> {
             ? cached.isNotEmpty && cached.first.index == 0
             : cached.any((c) => c.id == saved.chapterId);
         final provider = app.providerFor(book.sourceId);
-        if (canResume || (cached.isNotEmpty && provider == null)) {
+        if (canResume) {
+          playing = app.playCachedFirst(book);
+        } else if (cached.isNotEmpty &&
+            (provider == null || app.downloads.offline)) {
           playing = app.startOffline(book);
         } else {
           if (provider == null) throw StateError('请先安装这本书的音源');
@@ -92,25 +96,40 @@ class _BookPlayButtonState extends State<BookPlayButton> {
               Text(error is StateError ? error.message : '暂时无法播放，请检查网络或音源'),
           action: offline.isEmpty
               ? null
-              : SnackBarAction(
-                  label: '听已缓存',
-                  onPressed: () async {
-                    if (!mounted ||
-                        !current() ||
-                        previousLoad != player.activeLoad) {
-                      return;
-                    }
-                    try {
-                      final playback = app.startOffline(book);
-                      FullPlayerPage.open(context, app);
-                      await playback;
-                    } catch (_) {
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('缓存已不可用，请检查文件或目录授权')));
-                      }
-                    }
-                  })));
+              : app.getSavedProgress(book) != null &&
+                      !offline.any(
+                          (c) => c.id == app.getSavedProgress(book)?.chapterId)
+                  ? SnackBarAction(
+                      label: '选择缓存章节',
+                      onPressed: () {
+                        if (mounted && current()) {
+                          Navigator.of(context).push(MaterialPageRoute<void>(
+                              builder: (_) => DownloadsPage(
+                                  controller: app,
+                                  expandedBookKey:
+                                      '${book.sourceId}::${book.id}')));
+                        }
+                      })
+                  : SnackBarAction(
+                      label: '听已缓存',
+                      onPressed: () async {
+                        if (!mounted ||
+                            !current() ||
+                            previousLoad != player.activeLoad) {
+                          return;
+                        }
+                        try {
+                          final playback = app.startOffline(book);
+                          FullPlayerPage.open(context, app);
+                          await playback;
+                        } catch (_) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                    content: Text('缓存已不可用，请检查文件或目录授权')));
+                          }
+                        }
+                      })));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

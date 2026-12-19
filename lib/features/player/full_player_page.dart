@@ -582,16 +582,19 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
     }
   }
 
-  Widget _buildAmbientBackdrop(BuildContext context, Audiobook book) {
+  Widget _buildAmbientBackdrop(
+      BuildContext context, Audiobook book, bool offline) {
     final colorScheme = Theme.of(context).colorScheme;
     final brightness = Theme.of(context).brightness;
     final isDark = brightness == Brightness.dark;
-    final cover = book.coverUrl.trim();
+    final assets = BookAssetScope.of(context) ?? widget.controller.bookAssets;
+    final cover = assets.coverPath(book) ?? book.coverUrl.trim();
     final isNetwork =
         cover.startsWith('http://') || cover.startsWith('https://');
     final isLocal = cover.isNotEmpty && !isNetwork;
 
-    if (!isNetwork && !isLocal) {
+    if ((!isNetwork && !isLocal) ||
+        (isNetwork && (offline || assets.available || assets.offline()))) {
       return DecoratedBox(
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -679,11 +682,13 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
         final remaining = player.duration > displayPosition
             ? player.duration - displayPosition
             : Duration.zero;
-        final sourceTag = player.isPlayingFromCache
-            ? '离线播放'
-            : book.sourceId == 'local-audio'
-                ? '本地音频'
-                : '在线听书';
+        final sourceTag = player.interrupted
+            ? (player.resumePending ? '已暂停 · 中断结束后续播' : '音频中断 · 已暂停')
+            : player.isPlayingFromCache
+                ? '离线播放'
+                : book.sourceId == 'local-audio'
+                    ? '本地音频'
+                    : '在线听书';
         final canSeek = player.duration > Duration.zero &&
             !player.isBuffering &&
             player.errorMessage == null;
@@ -692,7 +697,7 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
           body: Stack(
             fit: StackFit.expand,
             children: [
-              _buildAmbientBackdrop(context, book),
+              _buildAmbientBackdrop(context, book, player.offlineOnly),
               SafeArea(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
@@ -728,7 +733,9 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                         children: [
                                           Text(
                                               player.isBuffering
-                                                  ? '正在加载音频…'
+                                                  ? (player.retrying
+                                                      ? '网络不稳，正在重试…'
+                                                      : '正在加载音频…')
                                                   : sourceTag,
                                               style: AppTypography.caption(
                                                   context)),
@@ -835,6 +842,8 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                                 width: coverWidth,
                                                 height: coverHeight,
                                                 child: BookCoverImage(
+                                                  allowNetwork:
+                                                      !player.offlineOnly,
                                                   book: book,
                                                   borderRadius:
                                                       const BorderRadius.all(
@@ -868,6 +877,10 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                   if (widget.controller.mediaServiceUnavailable)
                                     const Text('系统媒体服务未连接，请重新打开听屿',
                                         textAlign: TextAlign.center),
+                                  if (player.queueNotice != null)
+                                    Text(player.queueNotice!,
+                                        textAlign: TextAlign.center,
+                                        style: AppTypography.caption(context)),
                                   if (player.errorMessage != null) ...[
                                     const SizedBox(height: 8),
                                     Text(
@@ -1002,29 +1015,39 @@ class _FullPlayerPageState extends State<FullPlayerPage> {
                                           player.togglePlayPause();
                                         },
                                         child: player.isBuffering
-                                            ? SizedBox(
-                                                width: 24,
-                                                height: 24,
-                                                child:
-                                                    CircularProgressIndicator(
-                                                  semanticsLabel: '正在加载音频',
-                                                  strokeWidth: 2.5,
-                                                  color: colorScheme.onPrimary,
-                                                ),
+                                            ? SizedBox.square(
+                                                dimension: 32,
+                                                child: Stack(
+                                                    alignment: Alignment.center,
+                                                    children: [
+                                                      CircularProgressIndicator(
+                                                          strokeWidth: 2.5,
+                                                          color: colorScheme
+                                                              .onPrimary),
+                                                      const Icon(
+                                                          Icons.pause_rounded,
+                                                          size: 18,
+                                                          semanticLabel:
+                                                              '取消加载'),
+                                                    ]),
                                               )
                                             : Icon(
                                                 player.errorMessage != null
                                                     ? Icons.refresh_rounded
-                                                    : player.isPlaying
+                                                    : player.isPlaying ||
+                                                            player.resumePending
                                                         ? Icons.pause_rounded
                                                         : Icons
                                                             .play_arrow_rounded,
                                                 semanticLabel:
-                                                    player.errorMessage != null
-                                                        ? '重试播放'
-                                                        : player.isPlaying
-                                                            ? '暂停'
-                                                            : '播放',
+                                                    player.resumePending
+                                                        ? '取消自动续播'
+                                                        : player.errorMessage !=
+                                                                null
+                                                            ? '重试播放'
+                                                            : player.isPlaying
+                                                                ? '暂停'
+                                                                : '播放',
                                                 size: 34,
                                               ),
                                       ),

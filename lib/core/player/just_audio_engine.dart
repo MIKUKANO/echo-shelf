@@ -12,14 +12,15 @@ import 'audio_engine.dart';
 
 /// Background audio handler integrating just_audio with Android/iOS media controls.
 class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
-  EchoAudioHandler(this._player) {
+  final Future<void> Function(AudioCommand) _command;
+  EchoAudioHandler(this._player, this._command) {
     _eventSub = _player.playbackEventStream.listen(_broadcastPlaybackState);
     _playingSub = _player.playingStream.distinct().listen((playing) {
       _broadcastPlaybackState(_player.playbackEvent);
       _idle?.cancel();
       if (!playing && _player.processingState != ProcessingState.idle) {
         _idle = Timer(const Duration(minutes: 5), () {
-          if (!_player.playing) unawaited(stop());
+          if (!_player.playing) unawaited(_releaseIdle());
         });
       }
     });
@@ -46,6 +47,7 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
   final AudioPlayer _player;
   late final StreamSubscription<PlaybackEvent> _eventSub;
 
+  Future<void> Function(Duration)? onSeek;
   Future<void> Function()? onSkipToNext;
   Future<void> Function()? onSkipToPrevious;
 
@@ -71,14 +73,7 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> play() async {
-    if (_player.processingState == ProcessingState.completed) {
-      await _player.seek(Duration.zero);
-    }
-    unawaited(_player.play().catchError((Object e) {
-      debugPrint('系统播放失败 (${e.runtimeType})');
-    }));
-  }
+  Future<void> play() => _command(AudioCommand.play);
 
   @override
   Future<void> onTaskRemoved() async {
@@ -86,14 +81,21 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() => _command(AudioCommand.pause);
 
   @override
-  Future<void> seek(Duration position) => _player.seek(position);
+  Future<void> seek(Duration position) =>
+      onSeek?.call(position) ?? _player.seek(position);
 
   @override
   Future<void> stop() async {
     _idle?.cancel();
+    await _command(AudioCommand.stop);
+    await super.stop();
+  }
+
+  Future<void> _releaseIdle() async {
+    if (switching || _player.playing) return;
     await _player.stop();
     await super.stop();
   }
@@ -101,7 +103,7 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> rewind() async {
     final target = _player.position - Duration(seconds: rewindSeconds);
-    await _player.seek(target < Duration.zero ? Duration.zero : target);
+    await seek(target < Duration.zero ? Duration.zero : target);
   }
 
   @override
@@ -111,7 +113,7 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
     if (total != null && target > total) {
       target = total;
     }
-    await _player.seek(target);
+    await seek(target);
   }
 
   @override
@@ -173,16 +175,55 @@ class EchoAudioHandler extends BaseAudioHandler with SeekHandler {
 }
 
 /// Production [AudioEngine] backed by just_audio, audio_service, and audio_session.
-class JustAudioEngine implements AudioEngine, SystemSeekSteps {
+class JustAudioEngine
+    implements
+        AudioEngine,
+        SystemSeekSteps,
+        AudioCommandSource,
+        SystemQueueControls {
   JustAudioEngine();
 
-  final AudioPlayer _player = AudioPlayer();
+  // Only the controller owns automatic resumption. Keep session activation
+  // enabled so every start still requests focus from the platform.
+  final AudioPlayer _player = AudioPlayer(handleInterruptions: false);
+  Future<void> Function(AudioCommand)? _commandHandler;
+
+  @override
+  void setCommandHandler(Future<void> Function(AudioCommand)? handler) {
+    _commandHandler = handler;
+  }
+
+  Future<void> _dispatch(AudioCommand event) async {
+    if (_disposed) return;
+    try {
+      await _commandHandler?.call(event);
+    } catch (e) {
+      debugPrint('系统音频操作失败 (${e.runtimeType})');
+    }
+  }
+
   final StreamController<AudioEngineSnapshot> _stateController =
       StreamController<AudioEngineSnapshot>.broadcast();
 
   EchoAudioHandler? _handler;
   Future<void>? _initializing;
   int _rewind = 15, _forward = 30;
+  Future<void> Function(Duration)? _systemSeek;
+
+  @override
+  void setSystemSeek(Future<void> Function(Duration)? seek) {
+    _systemSeek = seek;
+    _handler?.onSeek = seek;
+  }
+
+  @override
+  void updateNavigation({required bool previous, required bool next}) {
+    final handler = _handler;
+    if (handler == null) return;
+    handler._hasPrevious = previous;
+    handler._hasNext = next;
+    handler._broadcastPlaybackState(_player.playbackEvent);
+  }
 
   @override
   void configureSeekSteps(int rewind, int forward) {
@@ -267,7 +308,19 @@ class JustAudioEngine implements AudioEngine, SystemSeekSteps {
     try {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.speech());
-      // just_audio already handles focus interruptions and headphone removal.
+      if (_disposed) return;
+      _subs.add(session.interruptionEventStream.listen((event) {
+        // Android permanent loss and iOS "do not resume" must never autoplay.
+        final command = event.type == AudioInterruptionType.unknown
+            ? AudioCommand.loss
+            : event.begin
+                ? AudioCommand.interrupt
+                : AudioCommand.regain;
+        unawaited(_dispatch(command));
+      }));
+      _subs.add(session.becomingNoisyEventStream.listen((_) {
+        unawaited(_dispatch(AudioCommand.unplug));
+      }));
     } catch (e) {
       debugPrint('音频焦点初始化失败 (${e.runtimeType})');
     }
@@ -276,9 +329,10 @@ class JustAudioEngine implements AudioEngine, SystemSeekSteps {
     try {
       _handler = await AudioService.init<EchoAudioHandler>(
         builder: () {
-          final h = EchoAudioHandler(_player);
+          final h = EchoAudioHandler(_player, _dispatch);
           h.forwardSeconds = _forward;
           h.rewindSeconds = _rewind;
+          h.onSeek = _systemSeek;
           h.onSkipToNext = _onSkipToNext;
           h.onSkipToPrevious = _onSkipToPrevious;
           return h;
@@ -368,15 +422,18 @@ class JustAudioEngine implements AudioEngine, SystemSeekSteps {
 
   @override
   Future<void> play() async {
+    final generation = _generation;
     await initialize();
+    if (_disposed || generation != _generation) return;
     if (_player.processingState == ProcessingState.completed) {
       await _player.seek(Duration.zero);
     }
-    _start();
+    if (!_disposed && generation == _generation) _start();
   }
 
   @override
   Future<void> pause() async {
+    if (!_switching) ++_generation;
     await _player.pause();
   }
 
@@ -407,7 +464,7 @@ class JustAudioEngine implements AudioEngine, SystemSeekSteps {
       await sub.cancel();
     }
     _subs.clear();
-    await _handler?.stop();
+    await _handler?._releaseIdle();
     await _handler?.release();
     await _player.dispose();
     await _stateController.close();

@@ -327,6 +327,16 @@ class AppPreferences {
     await _prefs.setString(_installedSourcesKey, encoded);
   }
 
+  bool get resumeAfterInterruption =>
+      _prefs.getBool('echo_resume_interruption') ?? true;
+  bool get rewindAfterInterruption =>
+      _prefs.getBool('echo_rewind_interruption') ?? true;
+
+  Future<void> saveInterruptions(bool resume, bool rewind) async {
+    await _prefs.setBool('echo_resume_interruption', resume);
+    await _prefs.setBool('echo_rewind_interruption', rewind);
+  }
+
   int loadRewindSeconds() {
     return (_prefs.getInt(_rewindSecKey) ?? 15).clamp(5, 120);
   }

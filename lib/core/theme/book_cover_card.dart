@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:async';
+import '../storage/book_asset_cache.dart';
 
 import 'package:flutter/material.dart';
 
@@ -44,8 +46,18 @@ class BookSourceBadge extends StatelessWidget {
 }
 
 /// Editorial book cover widget supporting network images, local paths, and a typographic archive fallback.
+class BookAssetScope extends InheritedNotifier<BookAssetCache> {
+  const BookAssetScope(
+      {required BookAssetCache cache, required super.child, super.key})
+      : super(notifier: cache);
+  static BookAssetCache? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<BookAssetScope>()?.notifier;
+}
+
 class BookCoverImage extends StatelessWidget {
+  final bool allowNetwork;
   const BookCoverImage({
+    this.allowNetwork = true,
     super.key,
     required this.book,
     this.borderRadius = const BorderRadius.all(
@@ -59,13 +71,25 @@ class BookCoverImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final cover = book.coverUrl.trim();
+    final assets = BookAssetScope.of(context);
+    final disk = assets?.coverPath(book);
+    if (assets != null &&
+        assets.available &&
+        allowNetwork &&
+        !assets.offline() &&
+        book.coverUrl.startsWith('http')) {
+      unawaited(assets.ensureCover(book));
+    }
+    final cover = disk ?? book.coverUrl.trim();
     final isNetwork =
         cover.startsWith('http://') || cover.startsWith('https://');
     final isLocal = cover.isNotEmpty && !isNetwork;
 
     Widget inner;
-    if (isNetwork) {
+    if (isNetwork &&
+        allowNetwork &&
+        assets?.available != true &&
+        assets?.offline() != true) {
       inner = Image.network(
         cover,
         fit: BoxFit.cover,

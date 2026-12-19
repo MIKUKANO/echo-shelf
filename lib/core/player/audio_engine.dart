@@ -101,3 +101,15 @@ abstract class AudioEngine {
 abstract interface class SystemSeekSteps {
   void configureSeekSteps(int rewind, int forward);
 }
+
+/// System transport and audio focus events share the controller's playback intent.
+enum AudioCommand { play, pause, stop, interrupt, regain, loss, unplug }
+
+abstract interface class AudioCommandSource {
+  void setCommandHandler(Future<void> Function(AudioCommand)? handler);
+}
+
+abstract interface class SystemQueueControls {
+  void setSystemSeek(Future<void> Function(Duration)? seek);
+  void updateNavigation({required bool previous, required bool next});
+}

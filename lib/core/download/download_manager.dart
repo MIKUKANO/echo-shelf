@@ -21,6 +21,7 @@ import '../source/audio_source_provider.dart';
 enum DownloadStatus {
   idle,
   queued,
+  waiting,
   downloading,
   completed,
   failed,
@@ -83,6 +84,9 @@ class _QueuedDownloadJob {
   final AudioChapter chapter;
   final String qualityId;
   final bool refreshLink;
+  bool retried = false;
+  _QueuedDownloadJob fresh() =>
+      _QueuedDownloadJob(book, chapter, qualityId, refreshLink: refreshLink);
   final abort = Completer<void>();
   String get bookKey => DownloadManager.bookKeyFor(book.sourceId, book.id);
   String get key => '$bookKey::${chapter.id}::$qualityId';
@@ -140,6 +144,7 @@ class DownloadManager extends ChangeNotifier {
     this.folders = const AudioFolders(),
     this.documentTree,
     this.onStorageFallback,
+    this.onBookQueued,
     this.onTemporaryStorageFallback,
     this.loadQueue,
     this.saveQueue,
@@ -158,6 +163,7 @@ class DownloadManager extends ChangeNotifier {
         _saveRecords = saveRecords;
 
   final AudioFolders folders;
+  final void Function(Audiobook)? onBookQueued;
   final String? Function()? documentTree;
   final Future<void> Function()? onStorageFallback;
   final VoidCallback? onTemporaryStorageFallback;
@@ -176,6 +182,53 @@ class DownloadManager extends ChangeNotifier {
   final Map<String, DownloadTaskState> _tasks = {};
   final Map<String, _QueuedDownloadJob> _jobs = {};
   final List<_QueuedDownloadJob> _queue = [];
+  bool _connected = true;
+  bool _metered = false;
+  bool _waitForUnmetered = false;
+  bool get offline => !_connected;
+  bool get waitingForUnmetered => _waitForUnmetered;
+  bool get _suspended => !_connected || _waitForUnmetered;
+
+  void setNetwork({required bool connected, required bool metered}) {
+    if (_disposed) return;
+    final wasOffline = !_connected;
+    final wasSuspended = _suspended;
+    _connected = connected;
+    _waitForUnmetered = connected &&
+        metered &&
+        (wasSuspended || !_metered) &&
+        _jobs.keys.any((k) => _tasks[k]?.status != DownloadStatus.failed);
+    _metered = connected && metered;
+    if (_suspended) {
+      for (final job in _queue) {
+        _tasks[job.key] = _waiting(job);
+      }
+    } else if (wasSuspended) {
+      _releaseWaiting();
+      unawaited(_drainQueue());
+    }
+    if (wasOffline != offline || wasSuspended != _suspended) notifyListeners();
+  }
+
+  DownloadTaskState _waiting(_QueuedDownloadJob job) =>
+      job.state(DownloadStatus.waiting, offline ? '等待网络恢复' : '已切换至计费网络，等待免费网络');
+
+  void _releaseWaiting() {
+    _waitForUnmetered = false;
+    final queued = _queue.toSet();
+    for (final job in _jobs.values) {
+      if (_tasks[job.key]?.status != DownloadStatus.waiting) continue;
+      _tasks[job.key] = job.state(DownloadStatus.queued);
+      if (!queued.contains(job)) _queue.add(job);
+    }
+  }
+
+  Future<void> resumeWaiting() async {
+    if (_disposed || offline) return;
+    _releaseWaiting();
+    await _startQueue();
+  }
+
   Future<void> _writes = Future.value();
 
   Future<void> _persist({bool records = false}) {
@@ -228,6 +281,7 @@ class DownloadManager extends ChangeNotifier {
       .where(
         (t) =>
             t.status == DownloadStatus.queued ||
+            t.status == DownloadStatus.waiting ||
             t.status == DownloadStatus.downloading ||
             t.status == DownloadStatus.failed,
       )
@@ -263,6 +317,7 @@ class DownloadManager extends ChangeNotifier {
                   _exists(job.key)) {
                 continue;
               }
+              if (_metered && row['failed'] != true) _waitForUnmetered = true;
               _register(job, failed: row['failed'] == true);
             } catch (_) {
               continue;
@@ -279,10 +334,17 @@ class DownloadManager extends ChangeNotifier {
 
   bool _exists(String key) {
     final rec = _records[key];
-    return rec != null &&
-        !_missing.contains(rec.localPath) &&
-        (AudioFolders.document(rec.localPath) ||
-            File(rec.localPath).existsSync());
+    return rec != null && isPlayableRecord(rec);
+  }
+
+  bool isPlayableRecord(CachedChapterRecord rec) {
+    if (_missing.contains(rec.localPath)) return false;
+    // The document provider checks access asynchronously. Never stat a URI.
+    if (AudioFolders.document(rec.localPath)) return true;
+    final stat = FileStat.statSync(rec.localPath);
+    return stat.type == FileSystemEntityType.file &&
+        stat.size > 0 &&
+        (rec.fileSizeBytes <= 0 || rec.fileSizeBytes == stat.size);
   }
 
   /// Keep download and removal keyed to the requested quality. For playback
@@ -363,7 +425,9 @@ class DownloadManager extends ChangeNotifier {
     _jobs[job.key] = job;
     _tasks[job.key] = failed
         ? job.state(DownloadStatus.failed, '上次下载未完成')
-        : job.state(DownloadStatus.queued);
+        : _suspended
+            ? _waiting(job)
+            : job.state(DownloadStatus.queued);
     if (!failed) _queue.add(job);
   }
 
@@ -383,7 +447,10 @@ class DownloadManager extends ChangeNotifier {
       _register(job);
       added = true;
     }
-    if (added) await _startQueue();
+    if (added) {
+      onBookQueued?.call(book);
+      await _startQueue();
+    }
   }
 
   Future<void> _startQueue() async {
@@ -407,6 +474,7 @@ class DownloadManager extends ChangeNotifier {
     }
     _queue.clear();
     _jobs.clear();
+    _waitForUnmetered = false;
     _tasks.clear();
     if (!_disposed) notifyListeners();
     await _persist();
@@ -416,13 +484,25 @@ class DownloadManager extends ChangeNotifier {
     final key = _entryKey(task.bookKey, task.chapterId, task.qualityId);
     final old = _jobs[key];
     if (old == null || _tasks[key]?.status != DownloadStatus.failed) return;
-    _register(_QueuedDownloadJob(old.book, old.chapter, old.qualityId,
-        refreshLink: old.refreshLink));
+    _register(old.fresh());
+    await _startQueue();
+  }
+
+  Future<void> retryFailed() async {
+    final failed = _jobs.values
+        .where((j) => _tasks[j.key]?.status == DownloadStatus.failed)
+        .toList();
+    if (failed.isEmpty || _disposed) return;
+    if (!_suspended) _releaseWaiting();
+    for (final job in failed) {
+      _register(job.fresh());
+    }
     await _startQueue();
   }
 
   void _cancel(String key) {
     final job = _jobs.remove(key);
+    if (_jobs.isEmpty) _waitForUnmetered = false;
     if (job == null) return;
     job.stop();
     _queue.remove(job);
@@ -438,17 +518,47 @@ class DownloadManager extends ChangeNotifier {
   Future<void> _drainQueue() async {
     if (_processingQueue || _disposed) return;
     _draining = Completer<void>();
+    final failuresBySource = <String, int>{};
     try {
-      while (_queue.isNotEmpty && !_disposed) {
+      while (_queue.isNotEmpty && !_disposed && !_suspended) {
         final job = _queue.removeAt(0);
         if (_jobs[job.key] != job) continue;
         _tasks[job.key] = job.state(DownloadStatus.downloading);
         notifyListeners();
         try {
           await _downloadSingle(job);
+          failuresBySource.remove(job.book.sourceId);
         } catch (err) {
           if (_disposed || _jobs[job.key] != job) continue;
+          final networkIssue = err is TimeoutException ||
+              err is SocketException ||
+              err is http.ClientException ||
+              err is TemporarySourceException;
+          if (_suspended && networkIssue) {
+            final next = job.fresh();
+            _jobs[job.key] = next;
+            _tasks[job.key] = _waiting(next);
+            _queue.insert(0, next);
+            continue;
+          }
+          if (!job.retried && networkIssue) {
+            job.stop();
+            final next = job.fresh()..retried = true;
+            _jobs[job.key] = next;
+            _tasks[job.key] = next.state(DownloadStatus.queued, '连接中断，正在重试…');
+            notifyListeners();
+            await Future.any([
+              next.abort.future,
+              Future<void>.delayed(const Duration(seconds: 1))
+            ]);
+            if (!_disposed && _jobs[job.key] == next) {
+              if (_suspended) _tasks[job.key] = _waiting(next);
+              _queue.insert(0, next);
+            }
+            continue;
+          }
           final message = switch (err) {
+            TemporarySourceException() => err.toString(),
             TimeoutException() => '连接超时，请重试',
             FileSystemException(osError: OSError(errorCode: 28)) => '手机存储空间不足',
             FileSystemException(osError: OSError(errorCode: 13)) =>
@@ -463,6 +573,21 @@ class DownloadManager extends ChangeNotifier {
             _ => '下载失败，请检查音源和网络后重试',
           };
           _tasks[job.key] = job.state(DownloadStatus.failed, message);
+          // Don't run an entire book through repeated timeouts while offline.
+          // Keep other sources independent and retain jobs for batch retry.
+          final source = job.book.sourceId;
+          if (!networkIssue) {
+            failuresBySource.remove(source);
+          } else if (failuresBySource.update(source, (n) => n + 1,
+                  ifAbsent: () => 1) >=
+              2) {
+            _queue.removeWhere((pending) {
+              if (pending.book.sourceId != source) return false;
+              _tasks[pending.key] =
+                  pending.state(DownloadStatus.waiting, '连续连接失败，等待恢复下载');
+              return true;
+            });
+          }
           try {
             await _persist();
           } catch (_) {
@@ -476,6 +601,7 @@ class DownloadManager extends ChangeNotifier {
         }
       }
     } finally {
+      if (_jobs.isEmpty) _waitForUnmetered = false;
       _draining!.complete();
       _draining = null;
     }
@@ -567,6 +693,9 @@ class DownloadManager extends ChangeNotifier {
             throw HttpException(
                 '音源拒绝下载（HTTP ${response.statusCode}），请检查登录状态及章节权限');
           }
+          if (const {408, 502, 503, 504}.contains(response.statusCode)) {
+            throw TemporarySourceException(response.statusCode);
+          }
           throw HttpException('下载失败 (HTTP ${response.statusCode})');
         }
         total = response.contentLength ?? 0;
@@ -612,6 +741,7 @@ class DownloadManager extends ChangeNotifier {
           bookKey: job.bookKey,
           qualityId: job.qualityId,
           section: chapter.index + 1,
+          durationMs: chapter.durationMs,
           bookTitle: book.title,
           chapterId: chapter.id,
           chapterTitle: chapter.title,
@@ -649,11 +779,15 @@ class DownloadManager extends ChangeNotifier {
       }
       _missing.remove(target);
       final saved = record.atPath(target);
+      final previous = _records[key];
       _records[key] = saved;
       try {
         await _persist(records: true);
       } catch (_) {
-        if (_records[key] == saved) _records.remove(key);
+        if (_records[key] == saved) {
+          _records.remove(key);
+          if (previous != null) _records[key] = previous;
+        }
         await folders.remove(target);
         rethrow;
       }

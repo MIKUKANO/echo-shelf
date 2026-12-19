@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/storage/audio_folders.dart';
+import '../core/storage/book_asset_cache.dart';
 import '../core/download/download_manager.dart';
 import '../core/models/audiobook.dart';
 import '../core/models/book_playback_settings.dart';
@@ -53,7 +55,20 @@ class AppController extends ChangeNotifier {
       foldersReader: () => _localFolders,
     );
 
+    bookAssets = BookAssetCache(
+        client: _httpClient,
+        offline: () => downloads.offline,
+        protectedBooks: () => {
+              for (final b in _bookshelf)
+                PlayerController.bookKeyFor(b.sourceId, b.id),
+              for (final item in _history) item.bookKey,
+              for (final r in downloads.allRecords) r.bookKey,
+              for (final t in downloads.activeTasks) t.bookKey,
+              if (player.currentBook case final b?)
+                PlayerController.bookKeyFor(b.sourceId, b.id),
+            });
     downloads = DownloadManager(
+      onBookQueued: (book) => unawaited(bookAssets.remember(book)),
       httpClient: _httpClient,
       cacheRootResolver: _resolveEffectiveCacheRoot,
       folders: folders,
@@ -89,6 +104,11 @@ class AppController extends ChangeNotifier {
       saveBookSettings: (key, settings) async {
         await _prefs?.saveBookSettings(key, settings);
       },
+      networkOffline: () => downloads.offline,
+      cachedArt: bookAssets.mediaCover,
+      onSaveInterruptions: (resume, rewind) async {
+        await _prefs?.saveInterruptions(resume, rewind);
+      },
       cachedFileLookup: downloads.playableFilePath,
       onCacheUnavailable: downloads.unavailable,
       onHistoryUpdated: _recordPlaybackHistory,
@@ -103,6 +123,7 @@ class AppController extends ChangeNotifier {
 
   final http.Client _httpClient;
   final AudioEngine _audioEngine;
+  StreamSubscription<dynamic>? _network;
   final Map<String, ListeningSync> _syncs = {};
   static const syncProgressKey = '_syncProgress';
   static const reportTimeKey = '_reportListeningTime';
@@ -123,6 +144,7 @@ class AppController extends ChangeNotifier {
   final SourceRegistry registry = SourceRegistry();
   late final LocalAudioSourceProvider _localAudioProvider;
   late final DownloadManager downloads;
+  late final BookAssetCache bookAssets;
   late final PlayerController player;
   late final AppUpdateService _updateService;
 
@@ -288,12 +310,46 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _loadBookAssets() async {
+    try {
+      final root = await _resolveDefaultCacheRoot();
+      if (_closed) return;
+      await bookAssets.init(root);
+      if (_closed) return;
+      _bookshelf = _bookshelf.map(bookAssets.describe).toList();
+      if (_initialized) notifyListeners();
+      await bookAssets.trim();
+    } catch (_) {
+      // Library and playback do not depend on the optional image cache.
+    }
+  }
+
   Future<void> init() async {
     if (_initialized) return;
 
     final sharedPrefs = await SharedPreferences.getInstance();
     final prefs = AppPreferences(sharedPrefs);
     _prefs = prefs;
+    final firstNetwork = Completer<void>();
+    void ready() {
+      if (!firstNetwork.isCompleted) firstNetwork.complete();
+    }
+
+    if (Platform.isAndroid && !_closed && _network == null) {
+      _network = const EventChannel('com.echoshelf.echo_shelf/network')
+          .receiveBroadcastStream()
+          .distinct()
+          .listen((event) {
+        downloads.setNetwork(
+            connected: event != 'offline', metered: event == 'metered');
+        ready();
+      }, onError: (Object _) {
+        downloads.setNetwork(connected: true, metered: false);
+        ready();
+      }, onDone: ready);
+    } else {
+      ready();
+    }
     _needsSetup = (enableSetup ?? Platform.isAndroid) && prefs.needsSetup;
     if (_needsSetup) await prefs.beginSetup();
 
@@ -310,6 +366,14 @@ class AppController extends ChangeNotifier {
       try {
         await _checkLocation(_customCacheDir!)
             .timeout(const Duration(seconds: 5));
+      } on TimeoutException {
+        storageNotice = '缓存目录响应较慢，已保留原位置';
+      } on PlatformException catch (error) {
+        if (error.code == 'access') {
+          await _usePrivateStorage();
+        } else {
+          storageNotice = '缓存目录暂时无法访问，已保留原位置';
+        }
       } catch (_) {
         await _usePrivateStorage();
       }
@@ -318,6 +382,10 @@ class AppController extends ChangeNotifier {
     _bookshelfViewMode = prefs.loadBookshelfViewMode();
     _gridColumns = prefs.loadGridColumns();
 
+    await player.configureInterruptions(
+        resume: prefs.resumeAfterInterruption,
+        rewind: prefs.rewindAfterInterruption,
+        persist: false);
     await player.setSeekSteps(
       rewindSec: prefs.loadRewindSeconds(),
       forwardSec: prefs.loadForwardSeconds(),
@@ -333,7 +401,16 @@ class AppController extends ChangeNotifier {
     }
 
     _rebuildInstalledProviders(credStore);
+    if (prefs.loadDownloadQueue() != '[]') {
+      await firstNetwork.future
+          .timeout(const Duration(milliseconds: 400), onTimeout: () {});
+    }
     await downloads.init();
+    if (_overrideCacheRootResolver != null) {
+      await _loadBookAssets();
+    } else {
+      unawaited(_loadBookAssets());
+    }
 
     _initialized = true;
     notifyListeners();
@@ -589,7 +666,8 @@ class AppController extends ChangeNotifier {
     );
     final added = existingIndex < 0;
     if (added) {
-      _bookshelf = [book, ..._bookshelf];
+      unawaited(bookAssets.remember(book));
+      _bookshelf = [bookAssets.describe(book), ..._bookshelf];
     } else {
       final next = List<Audiobook>.from(_bookshelf);
       next.removeAt(existingIndex);
@@ -622,8 +700,14 @@ class AppController extends ChangeNotifier {
       if (!isInBookshelf(book.id, book.sourceId)) {
         await toggleBookshelf(book);
         addedCount++;
+      } else {
+        final i = _bookshelf
+            .indexWhere((b) => b.sourceId == book.sourceId && b.id == book.id);
+        _bookshelf[i] = book;
       }
     }
+    await _prefs?.saveBookshelf(_bookshelf);
+    notifyListeners();
     return addedCount;
   }
 
@@ -851,18 +935,32 @@ class AppController extends ChangeNotifier {
   int beginCoverPlay() => ++_coverPlayTicket;
   int get coverPlayTicket => _coverPlayTicket;
 
+  void rememberDetail(Audiobook book) {
+    unawaited(bookAssets.remember(book, detail: true));
+    final i = _bookshelf
+        .indexWhere((b) => b.sourceId == book.sourceId && b.id == book.id);
+    if (i >= 0) {
+      _bookshelf[i] = bookAssets.describe(book);
+      unawaited(_prefs?.saveBookshelf(_bookshelf));
+      notifyListeners();
+    }
+  }
+
   Audiobook cachedBook(CachedChapterRecord record) {
     final key = record.bookKey;
     final split = key.indexOf('::');
     if (split < 1) throw StateError('无法识别离线书籍');
-    return [..._bookshelf, ..._history.map((entry) => entry.book)]
+    return bookAssets.describe([
+          ..._bookshelf,
+          ..._history.map((entry) => entry.book)
+        ]
             .where((book) =>
                 PlayerController.bookKeyFor(book.sourceId, book.id) == key)
             .firstOrNull ??
         Audiobook(
             id: key.substring(split + 2),
             sourceId: key.substring(0, split),
-            title: record.bookTitle);
+            title: record.bookTitle));
   }
 
   List<AudioChapter> offlineChapters(Audiobook book, {String? quality}) {
@@ -876,6 +974,7 @@ class AppController extends ChangeNotifier {
             bookId: book.id,
             title: record.chapterTitle,
             index: record.section > 0 ? record.section - 1 : i,
+            durationMs: record.durationMs,
             streamUrl: record.localPath)
     ];
   }
@@ -891,6 +990,12 @@ class AppController extends ChangeNotifier {
   Future<void> startOffline(Audiobook book,
       {String? chapterId, String? quality}) {
     final chapters = offlineChapters(book, quality: quality);
+    final saved = getSavedProgress(book);
+    if (chapterId == null &&
+        saved != null &&
+        !chapters.any((c) => c.id == saved.chapterId)) {
+      throw StateError('上次收听的章节未缓存，请展开列表选择章节');
+    }
     final index = chapterId == null
         ? null
         : chapters.indexWhere((chapter) => chapter.id == chapterId);
@@ -898,11 +1003,46 @@ class AppController extends ChangeNotifier {
       throw StateError('缓存不可用，请检查文件或重新授权目录');
     }
     return Future.wait([
-      player.playBook(book, chapters, startIndex: index, offlineFiles: {
-        for (final chapter in chapters) chapter.id: chapter.streamUrl
-      }),
+      player.playBook(bookAssets.describe(book), chapters,
+          startIndex: index,
+          offlineFiles: {
+            for (final chapter in chapters) chapter.id: chapter.streamUrl
+          }),
       if (_prefs != null) _prefs!.saveLastPlayedBook(book),
     ]).then((_) {});
+  }
+
+  /// Quick play starts from disk. Only the normal cover action may upgrade
+  /// to the complete queue. Explicit offline playback never requests a catalog.
+  Future<void> playCachedFirst(Audiobook book) async {
+    final playing = startOffline(book);
+    final load = player.activeLoad;
+    await playing;
+    if (_closed ||
+        player.activeLoad != load ||
+        downloads.offline ||
+        player.errorMessage != null ||
+        !player.offlineOnly) {
+      return;
+    }
+    final provider = providerFor(book.sourceId);
+    if (provider == null) return;
+    unawaited(_extendQueue(book, provider, load));
+  }
+
+  Future<void> _extendQueue(
+      Audiobook book, AudioSourceProvider provider, int load) async {
+    try {
+      final catalog = await provider.getChapters(book.id);
+      if (_closed ||
+          downloads.offline ||
+          !identical(provider, providerFor(book.sourceId))) {
+        return;
+      }
+      player.attachCatalog(load, catalog);
+    } catch (_) {
+      // A failed refresh must leave the local queue intact.
+    }
   }
 
   Future<void> playBook(
@@ -911,6 +1051,7 @@ class AppController extends ChangeNotifier {
     int? startIndex,
     bool resumeSavedProgress = true,
   }) async {
+    unawaited(bookAssets.remember(book));
     // Selecting a chapter updates the player synchronously, even on a slow network.
     await Future.wait([
       player.playBook(book, chapters,
@@ -922,7 +1063,9 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    unawaited(_network?.cancel());
     downloads.removeListener(_forwardChildChanges);
+    bookAssets.dispose();
     downloads.dispose();
     player.removeListener(_forwardChildChanges);
     player.dispose();

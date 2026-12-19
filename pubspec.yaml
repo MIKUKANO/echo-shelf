@@ -1,7 +1,7 @@
 name: echo_shelf
 description: 听屿（Tingyu）- 模块化 Flutter 有声书与播客客户端
 publish_to: 'none'
-version: 0.8.6+16
+version: 0.8.7+17
 
 environment:
   sdk: '>=3.5.0 <4.0.0'

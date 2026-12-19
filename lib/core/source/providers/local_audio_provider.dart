@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:path/path.dart' as p;
+import 'package:xml/xml.dart';
 
 import '../../models/audiobook.dart';
 import '../../models/chapter.dart';
@@ -37,8 +39,11 @@ class LocalAudioSourceProvider implements AudioSourceProvider {
     'cover.jpg',
     'cover.jpeg',
     'cover.png',
+    'cover.webp',
     'folder.jpg',
     'folder.png',
+    'folder.jpeg',
+    'folder.webp',
   ];
 
   final List<String> Function() _foldersReader;
@@ -84,7 +89,8 @@ class LocalAudioSourceProvider implements AudioSourceProvider {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return all;
     return all
-        .where((book) => book.title.toLowerCase().contains(q))
+        .where((book) => [book.title, book.author, book.narrator, ...book.tags]
+            .any((v) => v.toLowerCase().contains(q)))
         .toList();
   }
 
@@ -119,9 +125,106 @@ class LocalAudioSourceProvider implements AudioSourceProvider {
     );
   }
 
+  // Sidecars describe the book only. They cannot redirect playback or
+  // point the scanner outside the selected directory.
+  static String _text(Object? value) => value is String ? value.trim() : '';
+  static Iterable<String> _names(Object? raw) {
+    final values = raw is List ? raw : [raw];
+    return values
+        .map((v) => _text(v is Map ? v['name'] : v))
+        .where((v) => v.isNotEmpty)
+        .toSet();
+  }
+
+  static Future<String> _boundedText(File? file) async {
+    if (file == null) return '';
+    try {
+      if (await file.length() > 1024 * 1024) return '';
+      return (await file.readAsString())
+          .trim()
+          .replaceFirst(RegExp(r'^\uFEFF'), '');
+    } on FileSystemException {
+      return '';
+    } on FormatException {
+      return '';
+    }
+  }
+
+  static Future<Map<String, dynamic>> _readMetadata(File? file) async {
+    final content = await _boundedText(file);
+    if (content.isEmpty) return const {};
+    try {
+      final data = jsonDecode(content);
+      if (data is Map<String, dynamic>) {
+        final nested = data['metadata'];
+        return {...data, if (nested is Map<String, dynamic>) ...nested};
+      }
+    } on FormatException {
+      // A damaged sidecar must not make the audio disappear.
+    }
+    return const {};
+  }
+
+  // Read only descriptive OPF elements. Ignore manifest paths and spine order:
+  // audio discovery is always limited to files we already scanned.
+  static Future<Map<String, dynamic>> _readOpf(File? file) async {
+    final content = await _boundedText(file);
+    if (content.isEmpty || content.contains('<!DOCTYPE')) return const {};
+    try {
+      final root = XmlDocument.parse(content).rootElement;
+      final metadata = root.name.local == 'metadata'
+          ? root
+          : root.childElements
+              .where((e) => e.name.local == 'metadata')
+              .firstOrNull;
+      if (metadata == null) return const {};
+      final fields = <String, dynamic>{};
+      final roles = <String, String>{
+        for (final field in metadata.childElements)
+          if (field.name.local == 'meta' &&
+              field.getAttribute('property') == 'role' &&
+              field.getAttribute('refines') != null)
+            field.getAttribute('refines')!: field.innerText.trim().toLowerCase()
+      };
+      final authors = <String>[], narrators = <String>[], subjects = <String>[];
+      for (final field in metadata.childElements) {
+        final name = field.name.local;
+        final value = field.innerText.trim();
+        if (value.isEmpty) continue;
+        if (name == 'title' || name == 'description') {
+          fields.putIfAbsent(name, () => value);
+        }
+        if (name == 'subject') subjects.add(value);
+        if (name != 'creator' && name != 'contributor') continue;
+        final role = roles['#${field.getAttribute('id')}'] ??
+            field.attributes
+                .where((a) => a.name.local == 'role')
+                .firstOrNull
+                ?.value
+                .trim()
+                .toLowerCase();
+        if (role == 'nrt' || role == 'narrator') {
+          narrators.add(value);
+        } else if (role == 'aut' ||
+            role == 'author' ||
+            (role == null && name == 'creator')) {
+          authors.add(value);
+        }
+      }
+      return {
+        ...fields,
+        'authors': authors,
+        'narrators': narrators,
+        'genres': subjects
+      };
+    } on XmlException {
+      return const {};
+    }
+  }
+
   Future<Audiobook?> _scanBookDirectory(Directory dir) async {
     final audioFiles = <File>[];
-    String coverPath = '';
+    final sidecars = <String, File>{};
 
     await for (final entity in dir.list(followLinks: false)) {
       if (entity is! File) continue;
@@ -129,8 +232,12 @@ class LocalAudioSourceProvider implements AudioSourceProvider {
       final base = p.basename(entity.path).toLowerCase();
       if (supportedExtensions.contains(ext)) {
         audioFiles.add(entity);
-      } else if (coverPath.isEmpty && coverFileNames.contains(base)) {
-        coverPath = entity.path;
+      } else if (coverFileNames.contains(base) ||
+          base == 'metadata.json' ||
+          base == 'metadata.opf' ||
+          base == 'content.opf' ||
+          base == 'desc.txt') {
+        sidecars[base] = entity;
       }
     }
 
@@ -141,7 +248,35 @@ class LocalAudioSourceProvider implements AudioSourceProvider {
     );
 
     final bookId = dir.path;
-    final title = p.basename(dir.path);
+    final coverPath = coverFileNames
+            .map((name) => sidecars[name])
+            .nonNulls
+            .firstOrNull
+            ?.path ??
+        '';
+    final metadata = await _readMetadata(sidecars['metadata.json']);
+    var opf = await _readOpf(sidecars['metadata.opf']);
+    if (opf.isEmpty) opf = await _readOpf(sidecars['content.opf']);
+    String text(String key) =>
+        _text(metadata[key]).isEmpty ? _text(opf[key]) : _text(metadata[key]);
+    Iterable<String> names(String key, String alias) {
+      final values = _names(metadata[key] ?? metadata[alias]);
+      return values.isEmpty ? _names(opf[key]) : values;
+    }
+
+    final title = text('title');
+    final authors = names('authors', 'author');
+    final narrators = names('narrators', 'narrator');
+    final tags = {
+      ...names('genres', 'genre'),
+      ..._names(metadata['tags']),
+      '本地'
+    };
+    var description = text('description');
+    if (description.isEmpty) {
+      description = await _boundedText(sidecars['desc.txt']);
+    }
+
     final chapters = List<AudioChapter>.generate(audioFiles.length, (i) {
       final file = audioFiles[i];
       return AudioChapter(
@@ -156,11 +291,13 @@ class LocalAudioSourceProvider implements AudioSourceProvider {
     final book = Audiobook(
       id: bookId,
       sourceId: manifest.id,
-      title: title,
-      author: '本地音频库',
+      title: title.isEmpty ? p.basename(dir.path) : title,
+      author: authors.isEmpty ? '本地音频库' : authors.join(' / '),
+      narrator: narrators.join(' / '),
       coverUrl: coverPath,
-      description: '共 ${chapters.length} 个本地音频文件 · $bookId',
-      tags: const ['本地'],
+      description:
+          description.isEmpty ? '共 ${chapters.length} 个本地音频文件' : description,
+      tags: tags.take(24).toList(),
       totalChapters: chapters.length,
     );
 
@@ -172,10 +309,14 @@ class LocalAudioSourceProvider implements AudioSourceProvider {
   /// Compares strings with embedded numbers numerically (e.g. `第2章` < `第10章`).
   static int naturalCompare(String a, String b) {
     final tokenPattern = RegExp(r'(\d+|\D+)');
-    final tokensA =
-        tokenPattern.allMatches(a.toLowerCase()).map((m) => m.group(0)!).toList();
-    final tokensB =
-        tokenPattern.allMatches(b.toLowerCase()).map((m) => m.group(0)!).toList();
+    final tokensA = tokenPattern
+        .allMatches(a.toLowerCase())
+        .map((m) => m.group(0)!)
+        .toList();
+    final tokensB = tokenPattern
+        .allMatches(b.toLowerCase())
+        .map((m) => m.group(0)!)
+        .toList();
 
     final minLen =
         tokensA.length < tokensB.length ? tokensA.length : tokensB.length;

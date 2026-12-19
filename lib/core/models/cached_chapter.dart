@@ -12,6 +12,7 @@ class CachedChapterRecord {
     required this.downloadedAt,
     this.qualityId = '',
     this.section = 0,
+    this.durationMs = 0,
     this.mediaExtension = '',
   });
 
@@ -24,6 +25,7 @@ class CachedChapterRecord {
   final DateTime downloadedAt;
   final String qualityId;
   final int section;
+  final int durationMs;
   final String mediaExtension;
   String get extension =>
       mediaExtension.isEmpty ? p.extension(localPath) : mediaExtension;
@@ -39,6 +41,7 @@ class CachedChapterRecord {
       fileSizeBytes: (json['fileSizeBytes'] as num?)?.toInt() ?? 0,
       qualityId: (json['qualityId'] ?? '').toString(),
       mediaExtension: json['mediaExtension']?.toString() ?? '',
+      durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
       section: (json['section'] as num?)?.toInt() ?? 0,
       downloadedAt: rawDate != null
           ? (DateTime.tryParse(rawDate) ??
@@ -57,6 +60,7 @@ class CachedChapterRecord {
       fileSizeBytes: fileSizeBytes,
       downloadedAt: downloadedAt,
       qualityId: qualityId,
+      durationMs: durationMs,
       section: section);
 
   Map<String, dynamic> toJson() {
@@ -71,6 +75,7 @@ class CachedChapterRecord {
       'downloadedAt': downloadedAt.toIso8601String(),
       'qualityId': qualityId,
       'section': section,
+      if (durationMs > 0) 'durationMs': durationMs,
     };
   }
 }

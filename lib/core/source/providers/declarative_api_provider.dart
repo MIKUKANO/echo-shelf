@@ -611,6 +611,9 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
         .timeout(Duration(seconds: strict ? 10 : 20));
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (const {408, 502, 503, 504}.contains(response.statusCode)) {
+        throw TemporarySourceException(response.statusCode);
+      }
       throw Exception('音源请求失败 (HTTP ${response.statusCode})');
     }
 

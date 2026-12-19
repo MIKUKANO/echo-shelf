@@ -31,14 +31,23 @@ class MiniPlayerBar extends StatelessWidget {
           return const SizedBox.shrink();
         }
 
-        final isPlaying = player.isPlaying;
+        final isPlaying = player.isPlaying || player.resumePending;
         final isBuffering = player.isBuffering;
         final progressText = player.duration > Duration.zero
             ? '${formatPlaybackDuration(player.position)} / '
                 '${formatPlaybackDuration(player.duration)}'
             : '';
         final subtitle = [
-          if (player.errorMessage != null) '点击重试' else book.title,
+          if (player.queueNotice != null)
+            player.queueNotice!
+          else if (player.resumePending)
+            '中断结束后续播'
+          else if (player.interrupted)
+            '音频中断 · 已暂停'
+          else if (player.errorMessage != null)
+            '点击重试'
+          else
+            book.title,
           if (progressText.isNotEmpty) progressText,
         ].join(' · ');
 
@@ -64,6 +73,7 @@ class MiniPlayerBar extends StatelessWidget {
                         width: 38,
                         height: 38,
                         child: BookCoverImage(
+                          allowNetwork: !player.offlineOnly,
                           book: book,
                           borderRadius: const BorderRadius.all(
                             Radius.circular(ArchiveDesign.coverRadius),
@@ -100,20 +110,27 @@ class MiniPlayerBar extends StatelessWidget {
                           HapticFeedback.lightImpact();
                           player.togglePlayPause();
                         },
-                        tooltip: player.errorMessage != null
-                            ? '重试播放'
-                            : isPlaying
-                                ? '暂停'
-                                : '播放',
+                        tooltip: player.resumePending
+                            ? '取消自动续播'
+                            : isBuffering
+                                ? '取消加载'
+                                : player.errorMessage != null
+                                    ? '重试播放'
+                                    : isPlaying
+                                        ? '暂停'
+                                        : '播放',
                         icon: isBuffering
-                            ? SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.2,
-                                  color: colorScheme.primary,
-                                ),
-                              )
+                            ? SizedBox.square(
+                                dimension: 26,
+                                child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      CircularProgressIndicator(
+                                          strokeWidth: 2.2,
+                                          color: colorScheme.primary),
+                                      Icon(Icons.pause_rounded,
+                                          size: 16, color: colorScheme.primary),
+                                    ]))
                             : Icon(
                                 player.errorMessage != null
                                     ? Icons.refresh_rounded

@@ -43,6 +43,18 @@ class _Documents extends AudioFolders {
   }
 }
 
+class _RestorableProvider extends _StubRemoteProvider {
+  @override
+  Future<List<AudioChapter>> getChapters(String bookId) async => [
+        AudioChapter(
+            id: 'first',
+            bookId: bookId,
+            title: 'one',
+            index: 0,
+            streamUrl: 'https://example.com/audio/1.mp3')
+      ];
+}
+
 class _StubRemoteProvider implements AudioSourceProvider {
   int resolveCalls = 0;
 
@@ -192,6 +204,194 @@ void main() {
     index: 1,
     streamUrl: 'https://example.com/audio/fail.mp3',
   );
+
+  test('retry temporary errors once and requeue failed tasks as a batch',
+      () async {
+    final root = await Directory.systemTemp.createTemp('tingyu-retry-');
+    addTearDown(() => root.delete(recursive: true));
+    final provider = _StubRemoteProvider();
+    var attempts = 0;
+    final manager = DownloadManager(
+        cacheRootResolver: () async => root,
+        providerLookup: (_) => provider,
+        loadRecords: () => [],
+        saveRecords: (_) async {},
+        httpClient: MockClient((request) async {
+          attempts++;
+          if (attempts == 1) return http.Response('', 503);
+          if (attempts <= 3) return http.Response('', 403);
+          return http.Response('ID3...', 200);
+        }));
+    addTearDown(manager.dispose);
+    await manager.init();
+    await manager.enqueueAll(book, [ch1, chFail]);
+    await manager.whenIdle;
+    expect(attempts, 3);
+    expect(manager.activeTasks.map((t) => t.status),
+        everyElement(DownloadStatus.failed));
+    await manager.retryFailed();
+    await manager.whenIdle;
+    expect(attempts, 5);
+    expect(manager.allRecords, hasLength(2));
+    final record = manager.allRecords.first;
+    final file = File(record.localPath);
+    expect(manager.isPlayableRecord(record), isTrue);
+    file.writeAsStringSync('ID3');
+    expect(manager.playableFilePath(record.bookKey, record.chapterId), isNull);
+    file.writeAsStringSync('');
+    expect(manager.isCached(record.bookKey, record.chapterId), isFalse);
+    expect(manager.allRecords, hasLength(2));
+    await manager.enqueueChapter(book, ch1);
+    await manager.whenIdle;
+    expect(manager.isCached(record.bookKey, ch1.id), isTrue);
+  });
+
+  test('offline queue waits and auto resumes without retrying failed tasks',
+      () async {
+    final root = await Directory.systemTemp.createTemp('tingyu-net-');
+    addTearDown(() => root.delete(recursive: true));
+    final provider = _StubRemoteProvider();
+    var requests = 0;
+    final manager = DownloadManager(
+        cacheRootResolver: () async => root,
+        providerLookup: (_) => provider,
+        loadRecords: () => [],
+        saveRecords: (_) async {},
+        httpClient: MockClient((request) async {
+          requests++;
+          return http.Response(
+              'ID3...', request.url.path.contains('fail') ? 403 : 200);
+        }));
+    addTearDown(manager.dispose);
+    await manager.init();
+    await manager.enqueueChapter(book, chFail);
+    await manager.whenIdle;
+    manager.setNetwork(connected: false, metered: false);
+    await manager.enqueueChapter(book, ch1);
+    await manager.whenIdle;
+    expect(requests, 1);
+    expect(manager.activeTasks.last.status, DownloadStatus.waiting);
+    manager.setNetwork(connected: true, metered: true);
+    await manager.whenIdle;
+    expect(manager.waitingForUnmetered, isTrue);
+    expect(requests, 1);
+    manager.setNetwork(connected: true, metered: false);
+    await manager.whenIdle;
+    expect(requests, 2);
+    expect(manager.activeTasks.single.status, DownloadStatus.failed);
+    expect(manager.allRecords.single.chapterId, ch1.id);
+  });
+
+  test('restart on a metered network keeps restored downloads queued',
+      () async {
+    final root = await Directory.systemTemp.createTemp('tingyu-metered-');
+    addTearDown(() => root.delete(recursive: true));
+    final provider = _RestorableProvider();
+    var requests = 0;
+    var queue = '[]';
+    DownloadManager build() => DownloadManager(
+        cacheRootResolver: () async => root,
+        providerLookup: (_) => provider,
+        loadRecords: () => [],
+        saveRecords: (_) async {},
+        loadQueue: () => queue,
+        saveQueue: (v) async {
+          queue = v;
+        },
+        httpClient: MockClient((r) async {
+          requests++;
+          return http.Response('ID3...', 200);
+        }));
+    final first = build()..setNetwork(connected: false, metered: false);
+    await first.init();
+    await first.enqueueChapter(
+        book, (await provider.getChapters(book.id)).single);
+    await first.whenIdle;
+    first.dispose();
+    final restored = build()..setNetwork(connected: true, metered: true);
+    addTearDown(restored.dispose);
+    await restored.init();
+    await restored.whenIdle;
+    expect(requests, 0);
+    expect(restored.activeTasks.single.status, DownloadStatus.waiting);
+    expect(restored.waitingForUnmetered, isTrue);
+    await restored.resumeWaiting();
+    await restored.whenIdle;
+    expect(requests, 1);
+    expect(restored.activeTasks, isEmpty);
+  });
+
+  test('offline batch holds remaining chapters until retry', () async {
+    final root = await Directory.systemTemp.createTemp('tingyu-hold-');
+    addTearDown(() => root.delete(recursive: true));
+    final provider = _StubRemoteProvider();
+    var offline = true;
+    var attempts = 0;
+    final manager = DownloadManager(
+        cacheRootResolver: () async => root,
+        providerLookup: (_) => provider,
+        loadRecords: () => [],
+        saveRecords: (_) async {},
+        httpClient: MockClient((request) async {
+          attempts++;
+          if (offline) throw const SocketException('offline');
+          return http.Response('ID3...', 200);
+        }));
+    addTearDown(manager.dispose);
+    await manager.init();
+    await manager.enqueueAll(book, [
+      ch1,
+      chFail,
+      const AudioChapter(
+          id: 'third',
+          bookId: 'book-1',
+          title: '第三章',
+          index: 2,
+          streamUrl: 'https://example.com/3.mp3')
+    ]);
+    await manager.whenIdle;
+    expect(manager.activeTasks.last.status, DownloadStatus.waiting);
+    expect(manager.activeTasks.last.errorMessage, contains('连续连接失败'));
+    expect(attempts, 4);
+    offline = false;
+    await manager.retryFailed();
+    await manager.whenIdle;
+    expect(attempts, 7);
+    expect(manager.allRecords, hasLength(3));
+  });
+
+  test('cancelling during download backoff does not resurrect the job',
+      () async {
+    final root = await Directory.systemTemp.createTemp('tingyu-delay-');
+    addTearDown(() => root.delete(recursive: true));
+    final provider = _StubRemoteProvider();
+    var attempts = 0;
+    final manager = DownloadManager(
+        cacheRootResolver: () async => root,
+        providerLookup: (_) => provider,
+        loadRecords: () => [],
+        saveRecords: (_) async {},
+        httpClient: MockClient((request) async {
+          attempts++;
+          throw const SocketException('offline');
+        }));
+    addTearDown(manager.dispose);
+    await manager.init();
+    final waiting = Completer<void>();
+    manager.addListener(() {
+      if (!waiting.isCompleted &&
+          manager.activeTasks
+              .any((t) => t.errorMessage?.contains('正在重试') == true)) {
+        waiting.complete();
+      }
+    });
+    await manager.enqueueChapter(book, ch1);
+    await waiting.future.timeout(const Duration(seconds: 2));
+    await manager.cancelAllTasks();
+    await manager.whenIdle;
+    expect(manager.activeTasks, isEmpty);
+    expect(attempts, 1);
+  });
 
   test('downloads, caches, plays offline without network, and cleans up',
       () async {
@@ -504,6 +704,7 @@ void main() {
         saveRecords: (_) async {},
         httpClient: MockClient.streaming((request, _) async {
           if (attempt++ == 0) return http.StreamedResponse(stalled.stream, 200);
+          if (attempt == 2) throw TimeoutException('still offline');
           return http.StreamedResponse(Stream.value('ID3...'.codeUnits), 200);
         }));
     addTearDown(m.dispose);

@@ -3,6 +3,7 @@ import 'dart:io';
 import '../storage/audio_folders.dart';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 
 import '../models/audiobook.dart';
 import '../models/book_playback_settings.dart';
@@ -25,6 +26,11 @@ class PlayerController extends ChangeNotifier {
 
   PlayerController({
     required AudioEngine engine,
+    this.onSaveInterruptions,
+    this.clock = DateTime.now,
+    this.networkOffline,
+    this.cachedArt,
+    this.bufferTimeout = const Duration(seconds: 35),
     required AudioSourceProvider? Function(String sourceId) providerLookup,
     required PlaybackProgress? Function(String bookKey) loadProgress,
     required Future<void> Function(String bookKey, PlaybackProgress progress)
@@ -62,6 +68,12 @@ class PlayerController extends ChangeNotifier {
       onSkipToPrevious: skipToPrevious,
     );
     _engineSub = _engine.stateStream.listen(_handleEngineSnapshot);
+    if (engine is SystemQueueControls) {
+      (engine as SystemQueueControls).setSystemSeek(seekTo);
+    }
+    if (engine is AudioCommandSource) {
+      (engine as AudioCommandSource).setCommandHandler(_onCommand);
+    }
   }
 
   final AudioEngine _engine;
@@ -92,6 +104,39 @@ class PlayerController extends ChangeNotifier {
   bool _isPlayingFromCache = false;
   Map<String, String>? _offlineFiles;
   bool get offlineOnly => _offlineFiles != null;
+  String? _queueNotice;
+  String? get queueNotice => _queueNotice;
+
+  void attachCatalog(int load, List<AudioChapter> catalog) {
+    if (_disposed ||
+        load != _activeLoad ||
+        !offlineOnly ||
+        _needsReload ||
+        _handlingCompletion ||
+        _errorMessage != null ||
+        _interrupted ||
+        catalog.isEmpty) {
+      return;
+    }
+    final index = catalog.indexWhere((c) => c.id == currentChapter?.id);
+    if (index < 0 ||
+        catalog[index].index != currentChapter?.index ||
+        catalog[index].bookId != _currentBook?.id) {
+      return;
+    }
+    // Keep every known cached chapter if a provider returned a partial page.
+    final ids = catalog.map((c) => c.id).toSet();
+    if (_chapters.any((c) => !ids.contains(c.id))) return;
+    _chapters = List.of(catalog);
+    _currentIndex = index;
+    _offlineFiles = null;
+    if (_engine is SystemQueueControls) {
+      (_engine as SystemQueueControls)
+          .updateNavigation(previous: hasPrevious, next: hasNext);
+    }
+    notifyListeners();
+  }
+
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   double _speed = 1.0;
@@ -114,6 +159,176 @@ class PlayerController extends ChangeNotifier {
   int get activeLoad => _activeLoad;
   bool _resolving = false;
   bool _loadingEngine = false;
+  final Duration bufferTimeout;
+  final Future<void> Function(bool resume, bool rewind)? onSaveInterruptions;
+  final DateTime Function() clock;
+  final bool Function()? networkOffline;
+  final String? Function(Audiobook)? cachedArt;
+  bool _resumeEnabled = true;
+  bool _rewindEnabled = true;
+  bool get resumeEnabled => _resumeEnabled;
+  bool get rewindEnabled => _rewindEnabled;
+  DateTime? _interruptedAt;
+
+  Future<void> configureInterruptions(
+      {required bool resume, required bool rewind, bool persist = true}) async {
+    _resumeEnabled = resume;
+    _rewindEnabled = rewind;
+    if (!resume) _resumeLoad = null;
+    notifyListeners();
+    if (persist) await onSaveInterruptions?.call(resume, rewind);
+  }
+
+  bool _interrupted = false;
+  bool _paused = false;
+  int? _resumeLoad;
+  Future<void>? _focusPause;
+  bool get resumePending => _resumeLoad != null;
+  bool get interrupted => _interrupted;
+
+  Future<void> _onCommand(AudioCommand command) async {
+    if (_disposed) return;
+    switch (command) {
+      case AudioCommand.interrupt:
+        if (_interrupted) return;
+        _interrupted = true;
+        if (!hasActiveBook) return;
+        // Never automatically start a book that was still resolving.
+        final resume = _resumeEnabled &&
+            _isPlaying &&
+            !_paused &&
+            _errorMessage == null &&
+            !_handlingCompletion;
+        final pausing = _focusPause = _pausePlayback();
+        if (resume) {
+          _resumeLoad = _activeLoad;
+          _interruptedAt = clock();
+        }
+        notifyListeners();
+        await pausing;
+      case AudioCommand.regain:
+        if (!_interrupted) return;
+        final pausing = _focusPause;
+        try {
+          await pausing;
+        } catch (_) {
+          _resumeLoad = null;
+        }
+        if (_disposed || !_interrupted || pausing != _focusPause) return;
+        _interrupted = false;
+        _focusPause = null;
+        final resume = _resumeLoad == _activeLoad && _errorMessage == null;
+        _resumeLoad = null;
+        final started = _interruptedAt;
+        _interruptedAt = null;
+        final token = _loadToken;
+        notifyListeners();
+        if (!resume) return;
+        // Only rewind once on an actual resume. A seek during the call wins.
+        if (_rewindEnabled &&
+            started != null &&
+            clock().difference(started) >= const Duration(minutes: 1)) {
+          final floor = Duration(seconds: _skipIntroSec);
+          final target = _position - const Duration(seconds: 3);
+          if (_position > floor) {
+            await seekTo(target < floor ? floor : target);
+          }
+        }
+        if (!_disposed &&
+            token == _loadToken &&
+            !_interrupted &&
+            _errorMessage == null) {
+          await _resumePlayback();
+        }
+      case AudioCommand.loss:
+      case AudioCommand.unplug:
+      case AudioCommand.pause:
+        if (command == AudioCommand.loss) {
+          _interrupted = false;
+          _focusPause = null;
+        }
+        if (hasActiveBook) await _pausePlayback();
+      case AudioCommand.stop:
+        _resumeLoad = null;
+        if (hasActiveBook) {
+          await _cancelPlaybackLoad();
+        } else {
+          await _engine.stop();
+        }
+      case AudioCommand.play:
+        if (hasActiveBook &&
+            !_interrupted &&
+            !_loadingEngine &&
+            !_resolving &&
+            !_isPlaying) {
+          await _resumePlayback();
+        }
+    }
+  }
+
+  bool _needsReload = false;
+  bool _retrying = false;
+  bool get retrying => _retrying;
+  Timer? _stall;
+  Completer<void>? _cancelLoad;
+
+  void _invalidateLoad() {
+    _stall?.cancel();
+    _stall = null;
+    _retrying = false;
+    _cancelLoad?.complete();
+    _cancelLoad = null;
+  }
+
+  Future<AudioStreamSource> _resolve(
+      AudioSourceProvider provider, AudioChapter chapter, int token) async {
+    try {
+      return await provider.resolveStream(chapter);
+    } catch (error) {
+      if (_disposed ||
+          token != _loadToken ||
+          !(error is SocketException ||
+              error is TimeoutException ||
+              error is http.ClientException ||
+              error is TemporarySourceException)) {
+        rethrow;
+      }
+      _retrying = true;
+      notifyListeners();
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      if (_disposed || token != _loadToken) rethrow;
+      _retrying = false;
+      notifyListeners();
+      return provider.resolveStream(chapter);
+    }
+  }
+
+  Future<void> _cancelPlaybackLoad({String? message}) async {
+    _activeLoad = ++_loadToken;
+    _invalidateLoad();
+    _sync?.finish();
+    _sync = null;
+    _resolving = _loadingEngine = _isPlaying = _isBuffering = false;
+    _needsReload = true;
+    _errorMessage = message;
+    final stopping = _engine.stop();
+    notifyListeners();
+    await Future.wait([stopping, _persistCurrentProgress(force: true)]);
+  }
+
+  void _watchBuffer() {
+    if (!_isBuffering || !_isPlaying || _loadingEngine) {
+      _stall?.cancel();
+      _stall = null;
+      return;
+    }
+    _stall ??= Timer(bufferTimeout, () {
+      if (!_disposed && _isBuffering && _isPlaying) {
+        unawaited(_cancelPlaybackLoad(message: '缓冲超时，点击从当前位置重试'));
+      }
+    });
+  }
+
   final void Function(String)? onCacheUnavailable;
   final ListeningSync? Function(String sourceId)? listeningSyncFor;
   ListeningSync? _sync;
@@ -227,6 +442,11 @@ class PlayerController extends ChangeNotifier {
     _sync = null;
     final token = ++_loadToken;
     _activeLoad = token;
+    _queueNotice = null;
+    _invalidateLoad();
+    _needsReload = false;
+    _resumeLoad = null;
+    _paused = false;
     final priorLoad = _loadingEngine;
     _resolving = true;
     _loadingEngine = false;
@@ -246,6 +466,10 @@ class PlayerController extends ChangeNotifier {
     _duration =
         Duration(milliseconds: chapter.durationMs > 0 ? chapter.durationMs : 0);
 
+    if (_interrupted) {
+      await _cancelPlaybackLoad();
+      return;
+    }
     if (offlineOnly && !hasValidCache) {
       _resolving = false;
       _errorMessage = '本地音频文件已不存在';
@@ -255,6 +479,17 @@ class PlayerController extends ChangeNotifier {
       return;
     }
     final provider = hasValidCache ? null : _providerLookup(book.sourceId);
+    if (!hasValidCache &&
+        networkOffline?.call() == true &&
+        provider?.manifest.type == 'api_json') {
+      _resolving = false;
+      _isBuffering = false;
+      _needsReload = true;
+      _errorMessage = '当前离线，本章未缓存';
+      unawaited(_engine.stop());
+      notifyListeners();
+      return;
+    }
     if (!hasValidCache && provider == null) {
       _resolving = false;
       _isBuffering = false;
@@ -264,6 +499,7 @@ class PlayerController extends ChangeNotifier {
       return;
     }
 
+    final cancel = _cancelLoad = Completer<void>();
     _isBuffering = true;
     _errorMessage = null;
     notifyListeners();
@@ -277,8 +513,11 @@ class PlayerController extends ChangeNotifier {
       if (token != _loadToken || _disposed) return;
       final streamSource = hasValidCache
           ? AudioStreamSource(url: cachedPath, isLocalFile: true)
-          : await provider!.resolveStream(chapter);
-      if (token != _loadToken || _disposed) return;
+          : await Future.any<AudioStreamSource?>([
+              _resolve(provider!, chapter, token),
+              cancel.future.then((_) => null),
+            ]).timeout(const Duration(seconds: 90));
+      if (token != _loadToken || _disposed || streamSource == null) return;
       if (streamSource.url.trim().isEmpty) {
         throw StateError('音频流地址为空');
       }
@@ -286,29 +525,39 @@ class PlayerController extends ChangeNotifier {
       _resolving = false;
       _loadingEngine = true;
       refreshListeningSync(book.sourceId);
-      await _engine.loadAndPlay(
-        streamSource,
-        meta: AudioTrackMeta(
-          loadId: token,
-          id: '$bookKey::${chapter.id}',
-          album: book.title,
-          title: chapter.title,
-          artist: book.narrator.isNotEmpty ? book.narrator : book.author,
-          hasPrevious: hasPrevious,
-          hasNext: hasNext,
-          artUri: offlineOnly && book.coverUrl.startsWith('http')
-              ? ''
-              : book.coverUrl,
-          duration: _duration,
-        ),
-        initialPosition: initialPosition,
-        speed: _speed,
-      );
+      await Future.any<void>([
+        cancel.future,
+        _engine.loadAndPlay(
+          streamSource,
+          meta: AudioTrackMeta(
+            loadId: token,
+            id: '$bookKey::${chapter.id}',
+            album: book.title,
+            title: chapter.title,
+            artist: book.narrator.isNotEmpty ? book.narrator : book.author,
+            hasPrevious: hasPrevious,
+            hasNext: hasNext,
+            artUri: cachedArt?.call(book) ??
+                ((offlineOnly || networkOffline?.call() == true) &&
+                        book.coverUrl.startsWith('http')
+                    ? ''
+                    : book.coverUrl),
+            duration: _duration,
+          ),
+          initialPosition: initialPosition,
+          speed: _speed,
+        )
+      ]).timeout(bufferTimeout);
       if (token != _loadToken || _disposed) return;
       _loadingEngine = false;
+      _watchBuffer();
       await _persistCurrentProgress(force: true);
     } catch (err) {
       if (token != _loadToken || _disposed) return;
+      if (err is TimeoutException) {
+        await _cancelPlaybackLoad(message: '加载超时，点击从当前位置重试');
+        return;
+      }
       _resolving = false;
       _loadingEngine = false;
       _isBuffering = false;
@@ -317,21 +566,54 @@ class PlayerController extends ChangeNotifier {
         onCacheUnavailable?.call(cachedPath);
         _errorMessage = '无法读取缓存，请重新授权文件夹或重新下载';
       } else {
-        _errorMessage = err is StateError ? err.message : '加载失败，请检查网络或音源登录状态';
+        _errorMessage = switch (err) {
+          StateError() => err.message,
+          SourceAuthExpiredException() => err.message,
+          SocketException() ||
+          http.ClientException() ||
+          TemporarySourceException() =>
+            '网络连接中断，点击从当前位置重试',
+          _ => '加载失败，请检查网络或音源登录状态',
+        };
       }
       notifyListeners();
     }
   }
 
   Future<void> togglePlayPause() async {
-    if (!hasActiveBook || _resolving || _loadingEngine) return;
-    if (_errorMessage != null) {
-      await _loadCurrentChapter(initialPosition: _position);
+    if (!hasActiveBook) return;
+    if (_interrupted) {
+      _resumeLoad = resumePending || _errorMessage != null ? null : _activeLoad;
+      notifyListeners();
       return;
     }
-    if (_isPlaying) {
-      await _engine.pause();
-      await _persistCurrentProgress(force: true);
+    if (_isPlaying || _isBuffering || _resolving || _loadingEngine) {
+      await _pausePlayback();
+    } else {
+      await _resumePlayback();
+    }
+  }
+
+  Future<void> _pausePlayback() async {
+    _resumeLoad = null;
+    _interruptedAt = null;
+    _paused = true;
+    if (_resolving || _loadingEngine || _isBuffering) {
+      await _cancelPlaybackLoad();
+      return;
+    }
+    ++_loadToken;
+    _isPlaying = false;
+    notifyListeners();
+    await Future.wait([_engine.pause(), _persistCurrentProgress(force: true)]);
+  }
+
+  Future<void> _resumePlayback() async {
+    if (_disposed || _interrupted) return;
+    _paused = false;
+    _queueNotice = null;
+    if (_errorMessage != null || _needsReload) {
+      await _loadCurrentChapter(initialPosition: _position);
     } else {
       await _engine.play();
     }
@@ -346,10 +628,11 @@ class PlayerController extends ChangeNotifier {
     if (_duration > Duration.zero && clamped > _duration) {
       clamped = _duration;
     }
+    _interruptedAt = null;
     _position = clamped;
     _sync?.seek(clamped);
     notifyListeners();
-    await _engine.seek(clamped);
+    if (!_needsReload) await _engine.seek(clamped);
     await _persistCurrentProgress(force: true);
   }
 
@@ -377,8 +660,11 @@ class PlayerController extends ChangeNotifier {
     if (!hasActiveBook) return;
     final resumePos =
         keepPosition ? _position : Duration(seconds: _skipIntroSec);
+    final token = _loadToken;
     await _persistCurrentProgress(force: true);
-    await _loadCurrentChapter(initialPosition: resumePos);
+    if (!_disposed && token == _loadToken) {
+      await _loadCurrentChapter(initialPosition: resumePos);
+    }
   }
 
   Future<void> setSpeed(double newSpeed) async {
@@ -440,8 +726,7 @@ class PlayerController extends ChangeNotifier {
       final next = deadline.difference(DateTime.now());
       if (next <= Duration.zero) {
         cancelSleepTimer(notify: false);
-        _engine.pause();
-        _persistCurrentProgress(force: true);
+        unawaited(_pausePlayback());
         notifyListeners();
       } else {
         _sleepRemaining = next;
@@ -518,19 +803,25 @@ class PlayerController extends ChangeNotifier {
   }
 
   void _handleEngineSnapshot(AudioEngineSnapshot snapshot) {
-    if (_disposed || _resolving || !hasActiveBook) return;
+    if (_disposed || _needsReload || _resolving || !hasActiveBook) return;
     if (snapshot.loadId != null && snapshot.loadId != _activeLoad) return;
     if (_loadingEngine && (snapshot.completed || snapshot.buffering)) return;
+    if ((_paused || _interrupted) && (snapshot.playing || snapshot.completed)) {
+      return;
+    }
     _sync?.observe(snapshot);
     final paused = _isPlaying && !snapshot.playing;
     _isPlaying = snapshot.playing;
-    _isBuffering = snapshot.buffering;
-    _position = snapshot.position;
+    _isBuffering = snapshot.buffering && snapshot.playing;
+    _watchBuffer();
+    // A paused platform can emit the previous position after a user seek.
+    if (!_paused && !_interrupted) _position = snapshot.position;
     if (snapshot.duration > Duration.zero) {
       _duration = snapshot.duration;
     }
     _speed = snapshot.speed;
     if (snapshot.errorMessage != null) {
+      _resumeLoad = null;
       _errorMessage = snapshot.errorMessage;
     }
 
@@ -571,7 +862,9 @@ class PlayerController extends ChangeNotifier {
       _handlingCompletion = false;
       final intro = Duration(seconds: _skipIntroSec);
       _sync?.seek(intro);
+      final token = _loadToken;
       await _engine.seek(intro);
+      if (_disposed || token != _loadToken || _interrupted || _paused) return;
       await _engine.play();
       _position = intro;
       await _persistCurrentProgress(force: true);
@@ -586,6 +879,15 @@ class PlayerController extends ChangeNotifier {
       return;
     }
 
+    if (offlineOnly) {
+      final next = currentChapter!.index + 1;
+      if ((hasNext && _chapters[_currentIndex + 1].index != next) ||
+          (!hasNext && _currentBook!.totalChapters > next)) {
+        _queueNotice = '第${next + 1}章未缓存，已暂停连播';
+        await _pausePlayback();
+        return;
+      }
+    }
     if (hasNext) {
       await skipToNext();
     } else {
@@ -599,6 +901,13 @@ class PlayerController extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    if (_engine is SystemQueueControls) {
+      (_engine as SystemQueueControls).setSystemSeek(null);
+    }
+    if (_engine is AudioCommandSource) {
+      (_engine as AudioCommandSource).setCommandHandler(null);
+    }
+    _invalidateLoad();
     _sync?.finish();
     _sleepTimer?.cancel();
     unawaited(_persistCurrentProgress(force: true));
