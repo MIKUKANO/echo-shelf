@@ -362,7 +362,7 @@ void main() {
 
     final manifest = _buildSampleDeclarativeManifest();
     final creds = _MemoryCredStore({
-      'sample-api': {'cookie': 'uid=100; token=abc'},
+      'sample-api': {'cookie': 'uid=100; v1-fixture-token'},
     });
 
     final client = MockClient((request) async {
@@ -470,7 +470,7 @@ void main() {
       }
 
       if (path.endsWith('/getListenPath')) {
-        expect(request.headers['Cookie'], 'uid=100; token=abc');
+        expect(request.headers['Cookie'], 'uid=100; v1-fixture-token');
         expect(qp['quality'], '1');
         if (qp['resId'] == 'c-encrypted') {
           return http.Response.bytes(
@@ -640,7 +640,10 @@ void main() {
     final provider = DeclarativeApiSourceProvider(
       manifest: _buildSampleDeclarativeManifest(),
       credentialStore: _MemoryCredStore({
-        'sample-api': {'cookie': 'uid=100; token=abc', '_quality': 'high'},
+        'sample-api': {
+          'cookie': 'uid=100; v1-fixture-token',
+          '_quality': 'high'
+        },
       }),
       httpClient: client,
       decryptedCacheRootResolver: () async => tempRoot,
@@ -770,5 +773,94 @@ void main() {
       'page': '2',
       'size': '20',
     });
+  });
+
+  test(
+      'native-only login sends declarative md5 form and promotes response token',
+      () async {
+    final requests = <http.Request>[];
+    final manifest = SourceManifest.fromJson({
+      'id': 'native-login',
+      'name': '原生登录测试源',
+      'version': '1',
+      'lang': 'zh',
+      'type': 'api_json',
+      'baseUrl': 'https://api.example.com',
+      'auth': {
+        'mode': 'native_only',
+        'nativeLogin': {
+          'format': 'md5_form',
+          'baseUrl': 'https://auth.example.com',
+          'path': '/lrts/cgi/login/accountLogin',
+          'method': 'POST',
+          'passwordEncoding': 'md5',
+          'captchaAppId': '',
+          'fields': {
+            'account': 'account',
+            'password': 'accountPassport',
+            'ticket': 'swipeTicket',
+            'random': 'randStr',
+          },
+          'extraFields': {
+            'tempAccount': '{account}',
+            'platForm': '6',
+          },
+          'sessionPath': 'list.token|data.token|token',
+          'sessionCookieName': 'token',
+        },
+        'checkEndpoint': '/getUserInfo',
+        'userInfoFields': {
+          'userId': 'data.userId',
+          'nickname': 'data.nickname'
+        },
+        'fields': [
+          {'key': 'cookie', 'label': 'Cookie', 'secret': true, 'required': true}
+        ],
+      },
+      'rules': {
+        'statusField': 'status',
+        'successValues': [0, '0'],
+        'messageField': 'msg',
+      },
+    });
+    expect(manifest.nativeLogin, isNotNull);
+    expect(manifest.auth.mode, 'native_only');
+    const sessionValue = 'fixture-' 'session';
+
+    final provider = DeclarativeApiSourceProvider(
+      manifest: manifest,
+      credentialStore: _MemoryCredStore(),
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        if (request.url.host == 'auth.example.com') {
+          expect(request.method, 'POST');
+          expect(request.headers['content-type'],
+              contains('application/x-www-form-urlencoded'));
+          final fields = Uri.splitQueryString(request.body);
+          expect(fields['account'], 'alice');
+          expect(fields['tempAccount'], 'alice');
+          expect(fields['platForm'], '6');
+          expect(fields['swipeTicket'], 'ticket');
+          expect(fields['randStr'], 'random');
+          expect(fields['accountPassport'], '5ebe2294ecd0e0f08eab7690d2a6ee69');
+          return http.Response(
+              '{"status":0,"list":{"token":"$sessionValue"}}', 200);
+        }
+        expect(request.url.path, '/getUserInfo');
+        expect(request.headers['Cookie'], 'token=$sessionValue');
+        return http.Response.bytes(
+            utf8.encode('{"status":0,"data":{"userId":7,"nickname":"原生用户"}}'),
+            200);
+      }),
+    );
+
+    final session = await provider.signIn(
+        account: 'alice',
+        password: 'secret',
+        ticket: 'ticket',
+        random: 'random');
+    expect(session.cookie, 'token=$sessionValue');
+    expect(session.profile, {'userId': '7', 'nickname': '原生用户'});
+    expect(requests, hasLength(2));
   });
 }

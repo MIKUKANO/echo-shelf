@@ -4,9 +4,57 @@
 
 ## 客户端提供的能力
 
-`api_json` 音源可以声明以下动作。所有 `path` 必须是 `baseUrl` 同源的相对路径，客户端负责请求、状态校验、分页、字段映射、登录凭据、错误分类、播放地址解析、音质选择、下载和离线缓存。
+`api_json` 音源可以声明以下动作。发现、详情、章节和播放规则的 `path` 必须是 `baseUrl` 同源的相对路径。原生登录可以在 `auth.nativeLogin.baseUrl` 声明独立的 HTTPS 登录域名。客户端负责请求、状态校验、分页、字段映射、登录凭据、错误分类、播放地址解析、音质选择、下载和离线缓存。
 
 动作默认使用 GET。POST 动作可在 `body` 中声明 JSON 字段，字段值支持 `{bookId}`、`{chapterId}`、`{page}`、`{pageSize}`、`{offset}`、`{query}`、`{period}` 和 `{quality}` 占位符。POST 只允许 HTTPS 同源接口。
+
+## 原生登录
+
+需要账号登录的 `api_json` 音源可以在 `auth.nativeLogin` 中声明原生接口。`auth.mode` 使用 `native_only` 时，本体只显示原生表单，不提供网页登录入口。`web_login` 仍可同时保留网页登录作为备用方式。
+
+`nativeLogin` 支持以下字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `format` | `base64_json`、`json`、`form` 或 `md5_form`。`*_form` 使用 `application/x-www-form-urlencoded` |
+| `baseUrl` | 可选的 HTTPS 登录接口根地址。未填写时使用音源 `baseUrl` |
+| `path` / `method` | 只允许同源声明的相对 POST 路径 |
+| `fields` | 必须包含 `account`、`password`、`ticket`、`random` 四个字段名 |
+| `passwordEncoding` | `plain`、`base64` 或 `md5` |
+| `extraFields` | 固定表单字段，支持 `{account}`、`{password}`、`{ticket}`、`{random}` |
+| `sessionPath` / `sessionCookieName` | 登录响应没有 `Set-Cookie` 时，从 JSON 提取会话令牌并按 Cookie 保存 |
+| `captchaAppId` | 腾讯滑块应用 ID。为空时不强制验证码票据 |
+
+例如：
+
+```json
+{
+  "auth": {
+    "mode": "native_only",
+    "nativeLogin": {
+      "format": "md5_form",
+      "baseUrl": "https://api.example.org",
+      "path": "/account/login",
+      "method": "POST",
+      "passwordEncoding": "md5",
+      "fields": {
+        "account": "account",
+        "password": "accountPassport",
+        "ticket": "swipeTicket",
+        "random": "randStr"
+      },
+      "extraFields": {
+        "tempAccount": "{account}",
+        "platform": "android"
+      },
+      "sessionPath": "data.token|token",
+      "sessionCookieName": "token"
+    }
+  }
+}
+```
+
+本体只执行上述声明的固定字段和编码，不加载音源提供的脚本，也不把具体站点逻辑写入 Flutter 代码。验证码交互仍由系统内的最小验证页完成，账号表单、请求、Cookie 和登录成功后的回调均走原生 HTTP。
 
 | 清单规则 | 客户端接口 | 说明 |
 | --- | --- | --- |

@@ -80,7 +80,7 @@ class _NativeLoginFormState extends State<NativeLoginForm> {
           } catch (_) {
             // Keep the form usable when no browser is installed.
           }
-          if (mounted) setState(() => _error = '无法打开协议，请使用网页登录');
+          if (mounted) setState(() => _error = '无法打开协议，请稍后重试');
         },
         child: Text(text),
       );
@@ -247,7 +247,7 @@ try {
             ? Center(
                 child: TextButton(
                     onPressed: () => Navigator.pop(context),
-                    child: const Text('验证未完成，返回重试或使用网页登录')))
+                    child: const Text('验证未完成，请返回重试')))
             : SafeArea(child: WebViewWidget(controller: _web)),
       );
 }

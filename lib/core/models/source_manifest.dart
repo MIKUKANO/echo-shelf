@@ -73,25 +73,59 @@ class SourceWebViewConfig {
   }
 }
 
-/// A native form sends one JSON POST after interactive verification.
+/// A native form sends one declaratively encoded POST after interactive verification.
 /// The manifest can name fields, never provide executable form code.
 class NativeLoginConfig {
-  NativeLoginConfig._(this.path, this.captchaAppId, this.termsUrl,
-      this.privacyUrl, this.fields);
+  NativeLoginConfig._(
+      this.path,
+      this.captchaAppId,
+      this.termsUrl,
+      this.privacyUrl,
+      this.fields,
+      this.extraFields,
+      this.format,
+      this.method,
+      this.passwordEncoding,
+      this.baseUrl,
+      this.sessionPath,
+      this.sessionCookieName);
 
   final String path, captchaAppId, termsUrl, privacyUrl;
   final Map<String, String> fields;
+  final Map<String, String> extraFields;
+  final String format, method, passwordEncoding, baseUrl;
+  final String sessionPath, sessionCookieName;
 
   static NativeLoginConfig? parse(Object? raw) {
-    if (raw is! Map || raw['format'] != 'base64_json') return null;
+    if (raw is! Map) return null;
+    final format = (raw['format'] ?? 'base64_json').toString().toLowerCase();
+    if (!const {'base64_json', 'json', 'form', 'md5_form'}.contains(format)) {
+      return null;
+    }
     final path = raw['path'];
     final id = raw['captchaAppId'];
     final names = raw['fields'];
+    final method = (raw['method'] ?? 'POST').toString().toUpperCase();
+    final passwordEncoding = (raw['passwordEncoding'] ??
+            (format == 'md5_form'
+                ? 'md5'
+                : format == 'base64_json'
+                    ? 'base64'
+                    : 'plain'))
+        .toString()
+        .toLowerCase();
+    final baseUrl = (raw['baseUrl'] ?? '').toString().trim();
+    final sessionPath = (raw['sessionPath'] ?? '').toString().trim();
+    final sessionCookieName =
+        (raw['sessionCookieName'] ?? 'token').toString().trim();
     if (path is! String ||
         !RegExp(r'^/[a-zA-Z0-9_/-]+$').hasMatch(path) ||
         path.startsWith('//') ||
-        id is! String ||
-        !RegExp(r'^\d{6,15}$').hasMatch(id) ||
+        method != 'POST' ||
+        !const {'plain', 'base64', 'md5'}.contains(passwordEncoding) ||
+        (id != null &&
+            (id is! String ||
+                (id.isNotEmpty && !RegExp(r'^\d{6,15}$').hasMatch(id)))) ||
         names is! Map ||
         names.length != 4) {
       return null;
@@ -106,17 +140,49 @@ class NativeLoginConfig {
       }
       fields[key] = value;
     }
-    return NativeLoginConfig._(path, id, '${raw['termsUrl'] ?? ''}',
-        '${raw['privacyUrl'] ?? ''}', Map.unmodifiable(fields));
+    final extra = <String, String>{};
+    final rawExtra = raw['extraFields'];
+    if (rawExtra != null) {
+      if (rawExtra is! Map) return null;
+      for (final entry in rawExtra.entries) {
+        final key = entry.key.toString();
+        final value = entry.value;
+        if (!RegExp(r'^[a-zA-Z][a-zA-Z0-9_]*$').hasMatch(key) ||
+            value is! String ||
+            value.length > 256) {
+          return null;
+        }
+        extra[key] = value;
+      }
+    }
+    return NativeLoginConfig._(
+        path,
+        id is String ? id : '',
+        '${raw['termsUrl'] ?? ''}',
+        '${raw['privacyUrl'] ?? ''}',
+        Map.unmodifiable(fields),
+        Map.unmodifiable(extra),
+        format,
+        method,
+        passwordEncoding,
+        baseUrl,
+        sessionPath,
+        sessionCookieName.isEmpty ? 'token' : sessionCookieName);
   }
 
   Map<String, dynamic> toJson() => {
-        'format': 'base64_json',
+        'format': format,
         'path': path,
-        'captchaAppId': captchaAppId,
+        if (captchaAppId.isNotEmpty) 'captchaAppId': captchaAppId,
+        if (baseUrl.isNotEmpty) 'baseUrl': baseUrl,
+        'method': method,
+        'passwordEncoding': passwordEncoding,
+        if (sessionPath.isNotEmpty) 'sessionPath': sessionPath,
+        if (sessionPath.isNotEmpty) 'sessionCookieName': sessionCookieName,
         'termsUrl': termsUrl,
         'privacyUrl': privacyUrl,
         'fields': fields,
+        if (extraFields.isNotEmpty) 'extraFields': extraFields,
       };
 }
 
@@ -765,7 +831,7 @@ class SourceManifest {
         rules == null ||
         rules!.statusField.isEmpty ||
         rules!.successValues.isEmpty ||
-        auth.mode != 'web_login' ||
+        !const {'web_login', 'native', 'native_only'}.contains(auth.mode) ||
         auth.cookieHeader.toLowerCase() != 'cookie' ||
         (auth.userInfoFields['userId'] ?? '').isEmpty ||
         !auth.checkEndpoint.startsWith('/') ||
@@ -778,13 +844,28 @@ class SourceManifest {
         base.hasFragment) {
       return null;
     }
-    for (final url in [auth.loginUrl, config.termsUrl, config.privacyUrl]) {
+    final authBase =
+        config.baseUrl.isEmpty ? base : Uri.tryParse(config.baseUrl);
+    if (authBase == null ||
+        authBase.scheme != 'https' ||
+        authBase.host.isEmpty ||
+        authBase.userInfo.isNotEmpty ||
+        authBase.hasQuery ||
+        authBase.hasFragment) {
+      return null;
+    }
+    final urls = <String>[
+      if (auth.mode == 'web_login') auth.loginUrl,
+      if (config.termsUrl.isNotEmpty) config.termsUrl,
+      if (config.privacyUrl.isNotEmpty) config.privacyUrl,
+    ];
+    for (final url in urls) {
       final uri = Uri.tryParse(url);
       if (uri == null ||
           uri.scheme != 'https' ||
           uri.host.isEmpty ||
           uri.userInfo.isNotEmpty ||
-          uri.origin != base.origin) {
+          (uri.origin != base.origin && uri.origin != authBase.origin)) {
         return null;
       }
     }

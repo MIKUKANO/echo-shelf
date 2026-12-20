@@ -119,7 +119,7 @@ class _SourceConfigState extends State<_SourceConfig> {
         if (!mounted) return;
         _replaceConfig(values);
         _profile = profile;
-      }, '登录未通过，请核对账号和密码，或使用网页登录');
+      }, '登录未通过，请核对账号和密码或稍后重试');
 
   Future<void> _openWeb(bool desktop) async {
     final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
@@ -230,8 +230,9 @@ class _SourceConfigState extends State<_SourceConfig> {
           segments: [
             if (_native)
               const GlassSegment(value: _Method.native, label: '账号密码'),
-            GlassSegment(
-                value: _Method.web, label: _native ? '网页登录' : 'App 内登录'),
+            if (_web)
+              GlassSegment(
+                  value: _Method.web, label: _native ? '网页登录' : 'App 内登录'),
             if (!_native)
               const GlassSegment(value: _Method.clipboard, label: '剪贴板导入'),
             GlassSegment(
@@ -360,8 +361,9 @@ class _SourceConfigState extends State<_SourceConfig> {
         children: [
           if (_busy) const LinearProgressIndicator(minHeight: 2),
           if (_profile != null) _account(_profile!),
-          if (_web && _profile == null && !(_busy && _hasSession)) _login(),
-          if (!_web)
+          if ((_web || _native) && _profile == null && !(_busy && _hasSession))
+            _login(),
+          if (!_web && !_native)
             for (final field in manifest.auth.fields) _formField(field),
           if (_message != null)
             Padding(

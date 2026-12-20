@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -379,30 +380,53 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
   }) async {
     final config = _manifest.nativeLogin;
     if (config == null) throw StateError('此音源未配置原生登录');
-    if (account.trim().isEmpty ||
-        password.isEmpty ||
-        ticket.trim().isEmpty ||
-        random.trim().isEmpty) {
+    if (account.trim().isEmpty || password.isEmpty) {
+      throw const SourceAuthExpiredException('请填写账号密码并完成安全验证');
+    }
+    if (config.captchaAppId.isNotEmpty &&
+        (ticket.trim().isEmpty || random.trim().isEmpty)) {
       throw const SourceAuthExpiredException('请填写账号密码并完成安全验证');
     }
     final fields = config.fields;
     final cookies = <String, String>{};
-    await _requestAndValidate(
-      method: 'POST',
+    final encodedPassword = switch (config.passwordEncoding) {
+      'md5' => md5.convert(utf8.encode(password)).toString(),
+      'base64' => base64Encode(utf8.encode(password)),
+      _ => password,
+    };
+    final values = <String, String>{
+      fields['account']!: account.trim(),
+      fields['password']!: encodedPassword,
+      fields['ticket']!: ticket,
+      fields['random']!: random,
+    };
+    for (final entry in config.extraFields.entries) {
+      var value = entry.value;
+      value = value.replaceAll('{account}', account.trim());
+      value = value.replaceAll('{password}', encodedPassword);
+      value = value.replaceAll('{ticket}', ticket);
+      value = value.replaceAll('{random}', random);
+      values[entry.key] = value;
+    }
+    final response = await _requestAndValidate(
+      method: config.method,
       path: config.path,
       requiresAuth: false,
       creds: const {},
       strict: true,
-      body: {
-        fields['account']!: account.trim(),
-        fields['password']!: base64Encode(utf8.encode(password)),
-        fields['ticket']!: ticket,
-        fields['random']!: random,
-      },
+      baseUrlOverride: config.baseUrl,
+      formBody: config.format.endsWith('_form') ? values : null,
+      body: config.format.endsWith('_form') ? null : values,
       receiveCookies: cookies,
     );
+    if (cookies.isEmpty && config.sessionPath.isNotEmpty) {
+      final session = extractWithFallback(response, config.sessionPath);
+      if (session.isNotEmpty) {
+        cookies[config.sessionCookieName] = session;
+      }
+    }
     if (cookies.isEmpty) {
-      throw const SourceAuthExpiredException('未收到登录信息，请尝试网页登录');
+      throw const SourceAuthExpiredException('登录接口未返回有效会话信息');
     }
     final cookie = cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
     final profile = await checkAuth(candidate: {'cookie': cookie});
@@ -587,7 +611,9 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
     required bool requiresAuth,
     required Map<String, String> creds,
     Map<String, Object>? body,
+    Map<String, String>? formBody,
     Map<String, String>? receiveCookies,
+    String? baseUrlOverride,
     bool strict = false,
   }) async {
     final authValue = _extractAuthHeaderValue(creds);
@@ -595,8 +621,14 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
       throw const SourceAuthExpiredException('当前操作需要先登录或配置音源凭据');
     }
 
-    final uri = _resolveUri(path);
-    final base = Uri.parse(_manifest.baseUrl);
+    if (body != null && formBody != null) {
+      throw const FormatException('账号请求不能同时使用 JSON 和表单体');
+    }
+    final uri = _resolveUri(path, baseUrlOverride: baseUrlOverride);
+    final base = Uri.parse((baseUrlOverride?.trim().isNotEmpty == true
+            ? baseUrlOverride!.trim()
+            : _manifest.baseUrl)
+        .replaceAll(RegExp(r'/+$'), ''));
     if (!['http', 'https'].contains(uri.scheme) ||
         uri.origin != base.origin ||
         uri.userInfo.isNotEmpty) {
@@ -620,6 +652,15 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
       request.headers['Content-Type'] = 'application/json; charset=utf-8';
       request.headers['Origin'] = base.origin;
       request.bodyBytes = utf8.encode(jsonEncode(body));
+    }
+    if (formBody != null) {
+      if (uri.scheme != 'https' || method != 'POST') {
+        throw const FormatException('账号请求仅支持 HTTPS POST');
+      }
+      request.headers['Content-Type'] =
+          'application/x-www-form-urlencoded; charset=utf-8';
+      request.headers['Origin'] = base.origin;
+      request.body = Uri(queryParameters: formBody).query;
     }
     final response = await _httpClient
         .send(request)
@@ -703,12 +744,15 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
     }
   }
 
-  Uri _resolveUri(String rawPath) {
+  Uri _resolveUri(String rawPath, {String? baseUrlOverride}) {
     final trimmed = rawPath.trim();
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return Uri.parse(trimmed);
     }
-    final base = _manifest.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final base = (baseUrlOverride?.trim().isNotEmpty == true
+            ? baseUrlOverride!.trim()
+            : _manifest.baseUrl.trim())
+        .replaceAll(RegExp(r'/+$'), '');
     final suffix = trimmed.startsWith('/') ? trimmed : '/$trimmed';
     return Uri.parse('$base$suffix');
   }
