@@ -723,4 +723,52 @@ void main() {
     expect(await file.readAsBytes(), plain);
     expect(root.listSync(recursive: true).whereType<File>(), hasLength(1));
   });
+
+  test('declarative POST actions render placeholders into a JSON body',
+      () async {
+    late http.Request captured;
+    final client = MockClient((request) async {
+      captured = request;
+      return http.Response(jsonEncode({'status': 0, 'list': []}), 200,
+          headers: {'content-type': 'application/json'});
+    });
+    final manifest = SourceManifest.fromJson({
+      'id': 'post-source',
+      'name': 'POST 测试源',
+      'version': '1.0.0',
+      'lang': 'zh',
+      'type': 'api_json',
+      'description': '',
+      'baseUrl': 'https://api.example.com',
+      'rules': {
+        'statusField': 'status',
+        'successValues': [0],
+        'categories': [
+          {
+            'id': 'history',
+            'title': '历史',
+            'action': {
+              'method': 'POST',
+              'path': '/books',
+              'body': {'genre': '{id}', 'page': '{page}', 'size': '{pageSize}'},
+              'itemsPath': 'list',
+              'fields': {'id': 'id', 'title': 'title'},
+            },
+          }
+        ],
+      },
+    });
+    final provider = DeclarativeApiSourceProvider(
+      manifest: manifest,
+      credentialStore: _MemoryCredStore(),
+      httpClient: client,
+    );
+    await provider.browseFeed(provider.categories.single, page: 2);
+    expect(captured.method, 'POST');
+    expect(jsonDecode(captured.body), {
+      'genre': 'history',
+      'page': '2',
+      'size': '20',
+    });
+  });
 }
