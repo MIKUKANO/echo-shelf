@@ -685,6 +685,28 @@ class AppController extends ChangeNotifier {
     return added;
   }
 
+  /// Adds a batch of source books to the local bookshelf in one persistence
+  /// operation. This keeps an account feed useful offline without coupling the
+  /// bookshelf to a particular source implementation.
+  Future<int> addBooksToBookshelf(Iterable<Audiobook> books) async {
+    final next = List<Audiobook>.from(_bookshelf);
+    var added = 0;
+    for (final book in books) {
+      if (next.any(
+          (item) => item.id == book.id && item.sourceId == book.sourceId)) {
+        continue;
+      }
+      unawaited(bookAssets.remember(book));
+      next.insert(0, bookAssets.describe(book));
+      added++;
+    }
+    if (added == 0) return 0;
+    _bookshelf = next;
+    notifyListeners();
+    await _prefs?.saveBookshelf(_bookshelf);
+    return added;
+  }
+
   Future<int?> pickAndImportLocalFolder() async {
     final picked = await _folderPicker.pickAudioDirectory();
     if (picked == null) return null;

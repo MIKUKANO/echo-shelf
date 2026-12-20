@@ -287,13 +287,24 @@ class _DiscoverPageState extends State<DiscoverPage> {
         if (category != null)
           ArchiveSectionHeader(
               title: category.title,
-              trailing: _personal || _hasLatest || _ranking != null
-                  ? TextButton.icon(
-                      onPressed: () =>
-                          _selectCategory(_personal ? _previousCategory : null),
-                      icon: const Icon(CupertinoIcons.xmark, size: 14),
-                      label: Text(_personal ? '返回书目' : '退出分类'))
-                  : _count())
+              trailing: _personal
+                  ? Wrap(spacing: 2, children: [
+                      if (_books.isNotEmpty)
+                        TextButton.icon(
+                            onPressed: _addPersonalToBookshelf,
+                            icon: const Icon(CupertinoIcons.bookmark, size: 14),
+                            label: const Text('加入书架')),
+                      TextButton.icon(
+                          onPressed: () => _selectCategory(_previousCategory),
+                          icon: const Icon(CupertinoIcons.xmark, size: 14),
+                          label: const Text('返回书目'))
+                    ])
+                  : _hasLatest || _ranking != null
+                      ? TextButton.icon(
+                          onPressed: () => _selectCategory(null),
+                          icon: const Icon(CupertinoIcons.xmark, size: 14),
+                          label: const Text('退出分类'))
+                      : _count())
         else if (_rankings.isNotEmpty)
           DiscoveryTabs(
               rankings: _rankings,
@@ -317,6 +328,13 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   Widget _playButton(Audiobook book, bool inList) =>
       BookPlayButton(controller: widget.controller, book: book, inList: inList);
+
+  Future<void> _addPersonalToBookshelf() async {
+    final count = await widget.controller.addBooksToBookshelf(_books);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(count == 0 ? '这些书已在书架中' : '已加入书架 $count 本')));
+  }
 
   void _openDownloads() => Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => DownloadsPage(controller: widget.controller)));
