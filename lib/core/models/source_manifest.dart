@@ -88,13 +88,15 @@ class NativeLoginConfig {
       this.passwordEncoding,
       this.baseUrl,
       this.sessionPath,
-      this.sessionCookieName);
+      this.sessionCookieName,
+      this.phoneCode);
 
   final String path, captchaAppId, termsUrl, privacyUrl;
   final Map<String, String> fields;
   final Map<String, String> extraFields;
   final String format, method, passwordEncoding, baseUrl;
   final String sessionPath, sessionCookieName;
+  final NativePhoneCodeConfig? phoneCode;
 
   static NativeLoginConfig? parse(Object? raw) {
     if (raw is! Map) return null;
@@ -118,6 +120,8 @@ class NativeLoginConfig {
     final sessionPath = (raw['sessionPath'] ?? '').toString().trim();
     final sessionCookieName =
         (raw['sessionCookieName'] ?? 'token').toString().trim();
+    final phoneCode = NativePhoneCodeConfig.parse(raw['phoneCode']);
+    if (raw['phoneCode'] != null && phoneCode == null) return null;
     if (path is! String ||
         !RegExp(r'^/[a-zA-Z0-9_/-]+$').hasMatch(path) ||
         path.startsWith('//') ||
@@ -167,7 +171,8 @@ class NativeLoginConfig {
         passwordEncoding,
         baseUrl,
         sessionPath,
-        sessionCookieName.isEmpty ? 'token' : sessionCookieName);
+        sessionCookieName.isEmpty ? 'token' : sessionCookieName,
+        phoneCode);
   }
 
   Map<String, dynamic> toJson() => {
@@ -183,6 +188,130 @@ class NativeLoginConfig {
         'privacyUrl': privacyUrl,
         'fields': fields,
         if (extraFields.isNotEmpty) 'extraFields': extraFields,
+        if (phoneCode != null) 'phoneCode': phoneCode!.toJson(),
+      };
+}
+
+/// Declarative phone verification-code login. The request and login endpoints
+/// are both fixed by the source manifest and never execute source code.
+class NativePhoneCodeConfig {
+  const NativePhoneCodeConfig._({
+    required this.requestPath,
+    required this.requestBaseUrl,
+    required this.requestMethod,
+    required this.requestFields,
+    required this.requestExtraFields,
+    required this.path,
+    required this.fields,
+    required this.extraFields,
+    required this.method,
+    required this.format,
+    required this.captchaAppId,
+    required this.sessionPath,
+    required this.sessionCookieName,
+  });
+
+  final String requestPath, requestBaseUrl, requestMethod;
+  final Map<String, String> requestFields, requestExtraFields;
+  final String path, method, format, captchaAppId;
+  final Map<String, String> fields, extraFields;
+  final String sessionPath, sessionCookieName;
+
+  static NativePhoneCodeConfig? parse(Object? raw) {
+    if (raw is! Map) return null;
+    String text(String key, [String fallback = '']) =>
+        (raw[key] ?? fallback).toString().trim();
+    bool validPath(Object? value) => value is String &&
+        RegExp(r'^/[a-zA-Z0-9_./-]+$').hasMatch(value);
+    Map<String, String>? names(Object? value, List<String> required) {
+      if (value is! Map) return null;
+      final result = <String, String>{};
+      for (final key in required) {
+        final name = value[key];
+        if (name is! String ||
+            !RegExp(r'^[a-zA-Z][a-zA-Z0-9_]*$').hasMatch(name)) return null;
+        result[key] = name;
+      }
+      return result;
+    }
+    Map<String, String>? extras(Object? value) {
+      if (value == null) return <String, String>{};
+      if (value is! Map) return null;
+      final result = <String, String>{};
+      for (final entry in value.entries) {
+        final key = entry.key.toString();
+        final val = entry.value;
+        if (!RegExp(r'^[a-zA-Z][a-zA-Z0-9_]*$').hasMatch(key) ||
+            val is! String || val.length > 256) return null;
+        result[key] = val;
+      }
+      return result;
+    }
+
+    final requestFields = names(raw['requestFields'],
+        const ['phone', 'ticket', 'random', 'loginKey']);
+    final loginFields = names(
+        raw['fields'], const ['phone', 'code', 'loginKey']);
+    final requestExtra = extras(raw['requestExtraFields']);
+    final loginExtra = extras(raw['extraFields']);
+    final requestMethod = text('requestMethod', 'GET').toUpperCase();
+    final method = text('method', 'POST').toUpperCase();
+    final format = text('format', 'form').toLowerCase();
+    final requestBaseUrl = text('requestBaseUrl');
+    final captchaAppId = text('captchaAppId');
+    if (!validPath(raw['requestPath']) ||
+        !validPath(raw['path']) ||
+        requestFields == null ||
+        loginFields == null ||
+        requestExtra == null ||
+        loginExtra == null ||
+        !const {'GET', 'POST'}.contains(requestMethod) ||
+        method != 'POST' ||
+        !const {'form', 'json'}.contains(format) ||
+        (captchaAppId.isNotEmpty &&
+            !RegExp(r'^\d{6,15}$').hasMatch(captchaAppId))) return null;
+    final requestBase = Uri.tryParse(requestBaseUrl);
+    if (requestBaseUrl.isNotEmpty &&
+        (requestBase == null ||
+            requestBase.scheme != 'https' ||
+            requestBase.host.isEmpty ||
+            requestBase.userInfo.isNotEmpty ||
+            requestBase.hasQuery ||
+            requestBase.hasFragment)) return null;
+    return NativePhoneCodeConfig._(
+      requestPath: text('requestPath'),
+      requestBaseUrl: requestBaseUrl,
+      requestMethod: requestMethod,
+      requestFields: Map.unmodifiable(requestFields),
+      requestExtraFields: Map.unmodifiable(requestExtra),
+      path: text('path'),
+      fields: Map.unmodifiable(loginFields),
+      extraFields: Map.unmodifiable(loginExtra),
+      method: method,
+      format: format,
+      captchaAppId: captchaAppId,
+      sessionPath: text('sessionPath'),
+      sessionCookieName: text('sessionCookieName', 'token').isEmpty
+          ? 'token'
+          : text('sessionCookieName', 'token'),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'requestPath': requestPath,
+        if (requestBaseUrl.isNotEmpty) 'requestBaseUrl': requestBaseUrl,
+        'requestMethod': requestMethod,
+        'requestFields': requestFields,
+        if (requestExtraFields.isNotEmpty)
+          'requestExtraFields': requestExtraFields,
+        'path': path,
+        'method': method,
+        'format': format,
+        if (captchaAppId.isNotEmpty) 'captchaAppId': captchaAppId,
+        'fields': fields,
+        if (extraFields.isNotEmpty) 'extraFields': extraFields,
+        if (sessionPath.isNotEmpty) 'sessionPath': sessionPath,
+        if (sessionPath.isNotEmpty) 'sessionCookieName': sessionCookieName,
       };
 }
 

@@ -563,6 +563,47 @@ class AppController extends ChangeNotifier {
     return session.profile;
   }
 
+  Future<void> requestSourcePhoneCode(
+    SourceManifest manifest, {
+    required String phone,
+    required String ticket,
+    required String random,
+  }) async {
+    final provider = providerFor(manifest.id);
+    if (provider is! DeclarativeApiSourceProvider ||
+        provider.manifest.baseUrl != manifest.baseUrl ||
+        provider.manifest.version != manifest.version) {
+      throw StateError('请重新打开已安装音源的配置');
+    }
+    await provider.requestPhoneCode(
+        phone: phone, ticket: ticket, random: random);
+  }
+
+  Future<Map<String, String>> signInToSourceWithPhoneCode(
+    SourceManifest manifest, {
+    required String phone,
+    required String code,
+  }) async {
+    final provider = providerFor(manifest.id);
+    if (provider is! DeclarativeApiSourceProvider ||
+        provider.manifest.baseUrl != manifest.baseUrl ||
+        provider.manifest.version != manifest.version) {
+      throw StateError('请重新打开已安装音源的配置');
+    }
+    final previous = await readSourceConfig(manifest.id);
+    final session = await provider.signInWithPhoneCode(phone: phone, code: code);
+    final current = await readSourceConfig(manifest.id);
+    if (!identical(providerFor(manifest.id), provider) ||
+        current['cookie'] != previous['cookie']) {
+      throw StateError('音源或账号已切换，请重新登录');
+    }
+    await saveSourceConfig(manifest.id, {
+      if (current.containsKey('_quality')) '_quality': current['_quality']!,
+      'cookie': session.cookie,
+    });
+    return session.profile;
+  }
+
   String selectedSourceQuality(SourceManifest manifest) {
     final saved =
         (_prefs?.readSourceCredentials(manifest.id)['_quality'] ?? '').trim();

@@ -40,7 +40,7 @@ class _SourceConfig extends StatefulWidget {
   State<_SourceConfig> createState() => _SourceConfigState();
 }
 
-enum _Method { native, web, clipboard, manual }
+enum _Method { native, phone, web, clipboard, manual }
 
 class _SourceConfigState extends State<_SourceConfig> {
   AppController get controller => widget.controller;
@@ -48,6 +48,7 @@ class _SourceConfigState extends State<_SourceConfig> {
   bool get _web =>
       manifest.auth.mode == 'web_login' && manifest.auth.loginUrl.isNotEmpty;
   bool get _native => manifest.nativeLogin != null;
+  bool get _phone => manifest.nativeLogin?.phoneCode != null;
   bool get _hasSession => (_saved['cookie'] ?? '').isNotEmpty;
   late Map<String, String> _saved = widget.values;
   late final _fields = {
@@ -120,6 +121,34 @@ class _SourceConfigState extends State<_SourceConfig> {
         _replaceConfig(values);
         _profile = profile;
       }, '登录未通过，请核对账号和密码或稍后重试');
+
+  Future<void> _requestPhoneCode(
+      String phone, String ticket, String random) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
+    try {
+      await controller.requestSourcePhoneCode(manifest,
+          phone: phone, ticket: ticket, random: random);
+      if (mounted) _message = '验证码已发送，请查看短信';
+    } catch (_) {
+      if (mounted) _message = '验证码发送失败，请稍后重试';
+      rethrow;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _signInPhone(String phone, String code) => _run(() async {
+        final profile = await controller.signInToSourceWithPhoneCode(manifest,
+            phone: phone, code: code);
+        final values = await controller.readSourceConfig(manifest.id);
+        if (!mounted) return;
+        _replaceConfig(values);
+        _profile = profile;
+      }, '短信登录未通过，请核对验证码或稍后重试');
 
   Future<void> _openWeb(bool desktop) async {
     final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
@@ -230,18 +259,27 @@ class _SourceConfigState extends State<_SourceConfig> {
           segments: [
             if (_native)
               const GlassSegment(value: _Method.native, label: '账号密码'),
+            if (_phone)
+              const GlassSegment(value: _Method.phone, label: '短信登录'),
             if (_web)
               GlassSegment(
-                  value: _Method.web, label: _native ? '网页登录' : 'App 内登录'),
+                  value: _Method.web,
+                  label: _native ? '网页登录/第三方' : 'App 内登录'),
             if (!_native)
               const GlassSegment(value: _Method.clipboard, label: '剪贴板导入'),
             GlassSegment(
-                value: _Method.manual, label: _native ? '其他方式' : '手动凭据'),
+                value: _Method.manual, label: _native ? 'Cookie 导入' : '手动凭据'),
           ],
         ),
         const SizedBox(height: 12),
         if (_method == _Method.native)
           NativeLoginForm(manifest: manifest, busy: _busy, onSubmit: _signIn),
+        if (_method == _Method.phone)
+          PhoneCodeLoginForm(
+              manifest: manifest,
+              busy: _busy,
+              onRequestCode: _requestPhoneCode,
+              onSubmit: _signInPhone),
         if (_method == _Method.web)
           Wrap(spacing: 8, runSpacing: 8, children: [
             GlassPillButton(

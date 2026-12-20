@@ -433,6 +433,110 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
     return (cookie: cookie, profile: profile);
   }
 
+  /// Requests a one-time SMS code using only the declarative source fields.
+  Future<void> requestPhoneCode({
+    required String phone,
+    required String ticket,
+    required String random,
+  }) async {
+    final config = _manifest.nativeLogin?.phoneCode;
+    if (config == null) throw StateError('此音源未配置短信登录');
+    if (phone.trim().isEmpty) {
+      throw const SourceAuthExpiredException('请输入手机号');
+    }
+    if (config.captchaAppId.isNotEmpty &&
+        (ticket.trim().isEmpty || random.trim().isEmpty)) {
+      throw const SourceAuthExpiredException('请先完成安全验证');
+    }
+    final values = <String, String>{
+      config.requestFields['phone']!: phone.trim(),
+      config.requestFields['ticket']!: ticket,
+      config.requestFields['random']!: random,
+      config.requestFields['loginKey']!: '',
+    };
+    for (final entry in config.requestExtraFields.entries) {
+      values[entry.key] = _replaceLoginPlaceholders(
+          entry.value, phone: phone.trim(), ticket: ticket, random: random);
+    }
+    final path = config.requestMethod == 'GET'
+        ? _appendQuery(config.requestPath, values)
+        : config.requestPath;
+    await _requestAndValidate(
+      method: config.requestMethod,
+      path: path,
+      requiresAuth: false,
+      creds: const {},
+      strict: true,
+      baseUrlOverride:
+          config.requestBaseUrl.isEmpty ? null : config.requestBaseUrl,
+      formBody: config.requestMethod == 'POST' && config.format == 'form'
+          ? values
+          : null,
+      body: config.requestMethod == 'POST' && config.format == 'json'
+          ? values
+          : null,
+    );
+  }
+
+  /// Exchanges a phone number and SMS code for the same verified session used
+  /// by password login, then validates the returned account before persistence.
+  Future<({String cookie, Map<String, String> profile})> signInWithPhoneCode({
+    required String phone,
+    required String code,
+  }) async {
+    final config = _manifest.nativeLogin?.phoneCode;
+    if (config == null) throw StateError('此音源未配置短信登录');
+    if (phone.trim().isEmpty || code.trim().isEmpty) {
+      throw const SourceAuthExpiredException('请输入手机号和验证码');
+    }
+    final values = <String, String>{
+      config.fields['phone']!: phone.trim(),
+      config.fields['code']!: code.trim(),
+      config.fields['loginKey']!: '',
+    };
+    for (final entry in config.extraFields.entries) {
+      values[entry.key] = _replaceLoginPlaceholders(
+          entry.value, phone: phone.trim(), code: code.trim());
+    }
+    final cookies = <String, String>{};
+    final response = await _requestAndValidate(
+      method: config.method,
+      path: config.path,
+      requiresAuth: false,
+      creds: const {},
+      strict: true,
+      baseUrlOverride: _manifest.nativeLogin!.baseUrl,
+      formBody: config.format == 'form' ? values : null,
+      body: config.format == 'json' ? values : null,
+      receiveCookies: cookies,
+    );
+    if (cookies.isEmpty && config.sessionPath.isNotEmpty) {
+      final session = extractWithFallback(response, config.sessionPath);
+      if (session.isNotEmpty) cookies[config.sessionCookieName] = session;
+    }
+    if (cookies.isEmpty) {
+      throw const SourceAuthExpiredException('短信登录未返回有效会话信息');
+    }
+    final cookie = cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
+    final profile = await checkAuth(candidate: {'cookie': cookie});
+    return (cookie: cookie, profile: profile);
+  }
+
+  String _replaceLoginPlaceholders(String input,
+      {String phone = '', String code = '', String ticket = '', String random = ''}) {
+    return input
+        .replaceAll('{phone}', phone)
+        .replaceAll('{code}', code)
+        .replaceAll('{ticket}', ticket)
+        .replaceAll('{random}', random);
+  }
+
+  String _appendQuery(String path, Map<String, String> values) {
+    final uri = Uri.parse(path);
+    final query = <String, String>{...uri.queryParameters, ...values};
+    return uri.replace(queryParameters: query).toString();
+  }
+
   /// Calls `auth.logoutEndpoint` if configured and clears locally stored credentials.
   Future<void> logout() async {
     final endpoint = _manifest.auth.logoutEndpoint.trim();

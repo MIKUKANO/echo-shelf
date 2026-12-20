@@ -24,6 +24,17 @@
 | `extraFields` | 固定表单字段，支持 `{account}`、`{password}`、`{ticket}`、`{random}` |
 | `sessionPath` / `sessionCookieName` | 登录响应没有 `Set-Cookie` 时，从 JSON 提取会话令牌并按 Cookie 保存 |
 | `captchaAppId` | 腾讯滑块应用 ID。为空时不强制验证码票据 |
+| `phoneCode` | 可选的手机号验证码登录声明，包含发送验证码和换取会话的两个固定接口 |
+
+`phoneCode` 的 `requestPath` 用于发送验证码，`path` 用于手机号和验证码登录。两者都只能声明 HTTPS
+接口，客户端会在发送前展示同一套交互式滑块验证，并限制重新发送倒计时。字段只允许
+`phone`、`code`、`loginKey` 以及验证码所需的 `ticket`、`random` 映射。登录成功后仍会调用
+`checkEndpoint` 验证账号，再保存会话 Cookie。
+
+本体还支持把 `auth.mode` 设为 `web_login` 并同时保留 `nativeLogin`。这样登录面板会提供账号密码、短信登录和
+网页登录三个入口。网页登录适合 QQ、微信、微博、小米等需要官方 SDK 或 OAuth 回调产生令牌的方式，
+音源清单只声明官方登录页 URL，不在本体中伪造第三方 `accessToken` 或 `openId`。没有真实 SDK 回调时，
+这些第三方方式不会被误标为“原生接口”。
 
 例如：
 

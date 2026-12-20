@@ -147,15 +147,30 @@ class _SourceWebLoginPageState extends State<SourceWebLoginPage>
       }
       return NavigationDecision.navigate;
     }
-    if (_auth.methods.contains('qq') &&
-        (_auth.webView?.allowExternalSchemes ?? const [])
-            .any((s) => s.split(':').first == uri.scheme) &&
+    final allowedExternal = (_auth.webView?.allowExternalSchemes ?? const [])
+        .any((s) => s.split(':').first == uri.scheme);
+    final isThirdPartyScheme = const {
+      'qq',
+      'mqqapi',
+      'mqq',
+      'mqqopensdkapi',
+      'tim',
+      'weixin',
+      'wechat',
+      'sinaweibo',
+      'xiaomi',
+      'huawei',
+    }.contains(uri.scheme);
+    if (allowedExternal &&
+        isThirdPartyScheme &&
         !_desktopMode &&
         !_launching &&
         !_paused &&
         mounted &&
-        LoginNavigation.canOpenQQ(
-            _page, uri, Uri.parse(widget.manifest.baseUrl))) {
+        (uri.scheme != 'qq' && uri.scheme != 'mqq' &&
+                uri.scheme != 'mqqapi' && uri.scheme != 'tim' ||
+            LoginNavigation.canOpenQQ(
+                _page, uri, Uri.parse(widget.manifest.baseUrl)))) {
       _launching = true;
       _handoff = true;
       var opened = false;
@@ -168,7 +183,7 @@ class _SourceWebLoginPageState extends State<SourceWebLoginPage>
       }
       if (!opened && mounted) {
         _handoff = false;
-        setState(() => _statusBanner = '未能打开 QQ，请使用短信或扫码登录');
+        setState(() => _statusBanner = '未能打开第三方应用，请使用短信或网页账号登录');
       }
     }
     return NavigationDecision.prevent;

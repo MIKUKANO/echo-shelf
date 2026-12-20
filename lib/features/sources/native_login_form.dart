@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/cupertino.dart';
@@ -11,7 +12,7 @@ import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
 import '../../core/theme/glass_controls.dart';
 
-typedef _Verification = ({String ticket, String random});
+typedef LoginVerification = ({String ticket, String random});
 
 class NativeLoginForm extends StatefulWidget {
   const NativeLoginForm({
@@ -55,9 +56,9 @@ class _NativeLoginFormState extends State<NativeLoginForm> {
       _error = null;
     });
     try {
-      final proof = await Navigator.of(context).push<_Verification>(
+      final proof = await Navigator.of(context).push<LoginVerification>(
           MaterialPageRoute(
-              builder: (_) => _Challenge(manifest: widget.manifest)));
+              builder: (_) => NativeLoginChallenge(manifest: widget.manifest)));
       if (proof == null || !mounted) return;
       final password = _password.text;
       _password.clear();
@@ -144,16 +145,152 @@ class _NativeLoginFormState extends State<NativeLoginForm> {
   }
 }
 
+class PhoneCodeLoginForm extends StatefulWidget {
+  const PhoneCodeLoginForm({
+    super.key,
+    required this.manifest,
+    required this.busy,
+    required this.onRequestCode,
+    required this.onSubmit,
+  });
+
+  final SourceManifest manifest;
+  final bool busy;
+  final Future<void> Function(String phone, String ticket, String random)
+      onRequestCode;
+  final Future<void> Function(String phone, String code) onSubmit;
+
+  @override
+  State<PhoneCodeLoginForm> createState() => _PhoneCodeLoginFormState();
+}
+
+class _PhoneCodeLoginFormState extends State<PhoneCodeLoginForm> {
+  final _phone = TextEditingController();
+  final _code = TextEditingController();
+  Timer? _timer;
+  int _seconds = 0;
+  bool _verifying = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _phone.dispose();
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendCode() async {
+    if (_verifying || widget.busy || _seconds > 0) return;
+    final phone = _phone.text.trim();
+    if (phone.isEmpty) {
+      setState(() => _error = '请输入手机号');
+      return;
+    }
+    setState(() {
+      _verifying = true;
+      _error = null;
+    });
+    try {
+      final proof = await Navigator.of(context).push<LoginVerification>(
+          MaterialPageRoute(
+              builder: (_) => NativeLoginChallenge(manifest: widget.manifest)));
+      if (proof == null || !mounted) return;
+      await widget.onRequestCode(phone, proof.ticket, proof.random);
+      if (!mounted) return;
+      setState(() => _seconds = 60);
+      _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (!mounted) return timer.cancel();
+        if (_seconds <= 1) {
+          timer.cancel();
+          setState(() => _seconds = 0);
+        } else {
+          setState(() => _seconds--);
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _error = '验证码发送失败，请稍后重试');
+    } finally {
+      if (mounted) setState(() => _verifying = false);
+    }
+  }
+
+  Future<void> _login() async {
+    if (_verifying || widget.busy) return;
+    final phone = _phone.text.trim();
+    final code = _code.text.trim();
+    if (phone.isEmpty || code.isEmpty) {
+      setState(() => _error = '请输入手机号和验证码');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() => _error = null);
+    try {
+      await widget.onSubmit(phone, code);
+    } catch (_) {
+      if (mounted) setState(() => _error = '短信登录未通过，请核对验证码或稍后重试');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = widget.busy || _verifying;
+    return ArchivePanel(
+      padding: const EdgeInsets.all(14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('使用手机号接收验证码', style: AppTypography.caption(context)),
+        const SizedBox(height: 4),
+        Row(children: [
+          Expanded(
+              child: TextField(
+            enabled: !busy,
+            controller: _phone,
+            keyboardType: TextInputType.phone,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+                labelText: '手机号', prefixIcon: Icon(CupertinoIcons.phone)),
+          )),
+          const SizedBox(width: 8),
+          GlassPillButton(
+              label: _seconds > 0 ? '${_seconds}s' : '获取验证码',
+              onTap: busy || _seconds > 0 ? null : _sendCode),
+        ]),
+        const SizedBox(height: 10),
+        TextField(
+          enabled: !busy,
+          controller: _code,
+          keyboardType: TextInputType.number,
+          onSubmitted: (_) => _login(),
+          decoration: const InputDecoration(
+              labelText: '短信验证码',
+              prefixIcon: Icon(CupertinoIcons.number_circle)),
+        ),
+        if (_error != null)
+          Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(_error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error))),
+        const SizedBox(height: 10),
+        GlassPillButton(
+            label: busy ? '正在处理…' : '登录',
+            accent: true,
+            icon: CupertinoIcons.checkmark_shield,
+            onTap: busy ? null : _login),
+      ]),
+    );
+  }
+}
+
 /// Only the interactive challenge runs here. The form and POST are native.
-class _Challenge extends StatefulWidget {
-  const _Challenge({required this.manifest});
+class NativeLoginChallenge extends StatefulWidget {
+  const NativeLoginChallenge({required this.manifest});
   final SourceManifest manifest;
 
   @override
-  State<_Challenge> createState() => _ChallengeState();
+  State<NativeLoginChallenge> createState() => _ChallengeState();
 }
 
-class _ChallengeState extends State<_Challenge> {
+class _ChallengeState extends State<NativeLoginChallenge> {
   late final WebViewController _web;
   Timer? _timer;
   bool _failed = false;
@@ -195,7 +332,7 @@ class _ChallengeState extends State<_Challenge> {
           random.isNotEmpty) {
         _done = true;
         Navigator.of(context)
-            .pop<_Verification>((ticket: ticket, random: random));
+            .pop<LoginVerification>((ticket: ticket, random: random));
         return;
       }
     } catch (_) {
