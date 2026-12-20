@@ -73,7 +73,7 @@ class AppController extends ChangeNotifier {
       cacheRootResolver: _resolveEffectiveCacheRoot,
       folders: folders,
       documentTree: () => documentTree,
-      onStorageFallback: _usePrivateStorage,
+      onStorageFallback: _markStorageAccessLost,
       onTemporaryStorageFallback: () {
         storageNotice = '未能写入$storageLabel，部分章节已保存在应用专用目录。可稍后点「整理到当前目录」。';
         notifyListeners();
@@ -164,15 +164,19 @@ class AppController extends ChangeNotifier {
   List<PlaybackHistoryEntry> _history = [];
   final AudioFolders folders;
   String? _customCacheDir;
+  bool _storageAccessSuspended = false;
   String? storageNotice;
   String? get documentTree =>
-      AudioFolders.document(_customCacheDir) ? _customCacheDir : null;
+      !_storageAccessSuspended && AudioFolders.document(_customCacheDir)
+          ? _customCacheDir
+          : null;
   String get storageLabel => AudioFolders.label(_customCacheDir);
 
-  Future<void> _usePrivateStorage() async {
-    _customCacheDir = null;
-    storageNotice = '原目录不可用，已改用应用专用目录。请重新选择缓存文件夹并允许访问。';
-    await _prefs?.saveCustomCacheDir(null);
+  Future<void> _markStorageAccessLost() async {
+    if (_storageAccessSuspended) return;
+    _storageAccessSuspended = true;
+    storageNotice = '无法访问 $storageLabel，已暂存到应用专用目录。请重新选择文件夹后再整理缓存。';
+    await _prefs?.saveStorageAccessSuspended(true);
     notifyListeners();
   }
 
@@ -281,6 +285,8 @@ class AppController extends ChangeNotifier {
       moved = await downloads.migrateCacheTo(dest, tree: tree);
     }
     await _prefs?.saveCustomCacheDir(targetPath);
+    _storageAccessSuspended = false;
+    await _prefs?.saveStorageAccessSuspended(false);
     storageNotice = null;
     _customCacheDir = targetPath;
     if (AudioFolders.document(targetPath)) downloads.reauthorized(targetPath!);
@@ -362,6 +368,7 @@ class AppController extends ChangeNotifier {
     _localFolders = prefs.loadLocalFolders();
     _history = prefs.loadPlaybackHistory();
     _customCacheDir = prefs.loadCustomCacheDir();
+    _storageAccessSuspended = prefs.loadStorageAccessSuspended();
     if (_customCacheDir != null) {
       try {
         await _checkLocation(_customCacheDir!)
@@ -370,12 +377,12 @@ class AppController extends ChangeNotifier {
         storageNotice = '缓存目录响应较慢，已保留原位置';
       } on PlatformException catch (error) {
         if (error.code == 'access') {
-          await _usePrivateStorage();
+          await _markStorageAccessLost();
         } else {
           storageNotice = '缓存目录暂时无法访问，已保留原位置';
         }
       } catch (_) {
-        await _usePrivateStorage();
+        await _markStorageAccessLost();
       }
     }
     _ignoredUpdateTag = prefs.loadIgnoredUpdateTag();
@@ -950,6 +957,10 @@ class AppController extends ChangeNotifier {
     final key = record.bookKey;
     final split = key.indexOf('::');
     if (split < 1) throw StateError('无法识别离线书籍');
+    final snapshot = record.bookSnapshot;
+    if (snapshot != null && snapshot.id == key.substring(split + 2)) {
+      return bookAssets.describe(snapshot);
+    }
     return bookAssets.describe([
           ..._bookshelf,
           ..._history.map((entry) => entry.book)

@@ -743,6 +743,7 @@ class DownloadManager extends ChangeNotifier {
           section: chapter.index + 1,
           durationMs: chapter.durationMs,
           bookTitle: book.title,
+          bookSnapshot: book,
           chapterId: chapter.id,
           chapterTitle: chapter.title,
           localPath: '',
@@ -940,11 +941,30 @@ class DownloadManager extends ChangeNotifier {
         if (fromTree) {
           await folders.restore(rec.localPath, target, rec.fileSizeBytes);
         } else {
-          final dest = await old.copy(target);
-          if (await dest.length() != await old.length()) {
-            await dest.delete();
-            throw StateError('迁移未完成，原文件已保留');
+          // Copy through a sibling .part file so an interrupted migration
+          // cannot leave a filename that looks complete to the indexer.
+          final staged = File('$target.part');
+          try {
+            final dest = await old.copy(staged.path);
+            if (await dest.length() != await old.length()) {
+              throw StateError('迁移未完成，原文件已保留');
+            }
+            await dest.rename(target);
+          } finally {
+            try {
+              if (await staged.exists()) await staged.delete();
+            } on FileSystemException {
+              // The original remains the source of truth if cleanup fails.
+            }
           }
+        }
+      }
+      if (!AudioFolders.document(target)) {
+        final stat = await File(target).stat();
+        if (stat.type != FileSystemEntityType.file ||
+            rec.fileSizeBytes > 0 && stat.size != rec.fileSizeBytes) {
+          await folders.remove(target);
+          throw StateError('迁移校验失败，原文件已保留');
         }
       }
       if (_records[entry.key] != rec) {

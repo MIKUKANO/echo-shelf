@@ -270,11 +270,15 @@ class PlayerController extends ChangeNotifier {
   bool _retrying = false;
   bool get retrying => _retrying;
   Timer? _stall;
+  Timer? _recoveryTimer;
+  int _recoveryAttempts = 0;
   Completer<void>? _cancelLoad;
 
   void _invalidateLoad() {
     _stall?.cancel();
     _stall = null;
+    _recoveryTimer?.cancel();
+    _recoveryTimer = null;
     _retrying = false;
     _cancelLoad?.complete();
     _cancelLoad = null;
@@ -282,25 +286,65 @@ class PlayerController extends ChangeNotifier {
 
   Future<AudioStreamSource> _resolve(
       AudioSourceProvider provider, AudioChapter chapter, int token) async {
-    try {
-      return await provider.resolveStream(chapter);
-    } catch (error) {
-      if (_disposed ||
-          token != _loadToken ||
-          !(error is SocketException ||
-              error is TimeoutException ||
-              error is http.ClientException ||
-              error is TemporarySourceException)) {
-        rethrow;
+    const maxAttempts = 5;
+    for (var attempt = 0;; attempt++) {
+      try {
+        final resolved = await provider.resolveStream(chapter);
+        _retrying = false;
+        return resolved;
+      } catch (error) {
+        final transient = error is SocketException ||
+            error is TimeoutException ||
+            error is http.ClientException ||
+            error is TemporarySourceException;
+        if (_disposed || token != _loadToken || !transient) rethrow;
+        if (attempt >= maxAttempts - 1) rethrow;
+
+        _retrying = true;
+        notifyListeners();
+        const backoffSeconds = [1, 2, 4, 8];
+        final seconds = backoffSeconds[attempt.clamp(0, 3)];
+        final wait = Future<void>.delayed(Duration(seconds: seconds));
+        final cancel = _cancelLoad?.future;
+        if (cancel == null) {
+          await wait;
+        } else {
+          await Future.any<void>([wait, cancel]);
+        }
+        if (_disposed || token != _loadToken) rethrow;
       }
-      _retrying = true;
-      notifyListeners();
-      await Future<void>.delayed(const Duration(milliseconds: 900));
-      if (_disposed || token != _loadToken) rethrow;
-      _retrying = false;
-      notifyListeners();
-      return provider.resolveStream(chapter);
     }
+  }
+
+  void _schedulePlaybackRecovery() {
+    if (_disposed ||
+        _paused ||
+        _interrupted ||
+        _isPlayingFromCache ||
+        offlineOnly ||
+        _recoveryTimer != null ||
+        _recoveryAttempts >= 3 ||
+        networkOffline?.call() == true) {
+      return;
+    }
+    final token = _loadToken;
+    final delay = Duration(seconds: [2, 5, 10][_recoveryAttempts]);
+    _recoveryAttempts++;
+    _retrying = true;
+    _errorMessage = '网络不佳，正在重试…';
+    notifyListeners();
+    _recoveryTimer = Timer(delay, () async {
+      _recoveryTimer = null;
+      if (_disposed || token != _loadToken || _paused || _interrupted) return;
+      await _loadCurrentChapter(initialPosition: _position);
+      if (_errorMessage == null) {
+        _recoveryAttempts = 0;
+        _retrying = false;
+        notifyListeners();
+      } else {
+        _schedulePlaybackRecovery();
+      }
+    });
   }
 
   Future<void> _cancelPlaybackLoad({String? message}) async {
@@ -550,6 +594,8 @@ class PlayerController extends ChangeNotifier {
       ]).timeout(bufferTimeout);
       if (token != _loadToken || _disposed) return;
       _loadingEngine = false;
+      _recoveryAttempts = 0;
+      _retrying = false;
       _watchBuffer();
       await _persistCurrentProgress(force: true);
     } catch (err) {
@@ -823,6 +869,7 @@ class PlayerController extends ChangeNotifier {
     if (snapshot.errorMessage != null) {
       _resumeLoad = null;
       _errorMessage = snapshot.errorMessage;
+      _schedulePlaybackRecovery();
     }
 
     if (!_loadingEngine) unawaited(_persistCurrentProgress(force: paused));

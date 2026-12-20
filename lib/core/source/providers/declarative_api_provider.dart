@@ -554,6 +554,21 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
       path = path.replaceAll('{$key}', value);
     });
 
+    Map<String, Object>? body;
+    if (action.method == 'POST') {
+      final values = <String, Object>{};
+      for (final entry in action.body.entries) {
+        var value = entry.value
+            .replaceAll('{pageSize}', '$size')
+            .replaceAll('{offset}', '${(page - 1) * size}');
+        params.forEach((key, replacement) {
+          value = value.replaceAll('{$key}', replacement);
+        });
+        values[entry.key] = value;
+      }
+      body = values;
+    }
+
     final loadedCreds = action.requiresAuth
         ? creds ?? await _credentialStore.readCredentials(_manifest.id)
         : const <String, String>{};
@@ -562,6 +577,7 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
       path: path,
       requiresAuth: action.requiresAuth,
       creds: loadedCreds,
+      body: body,
     );
   }
 

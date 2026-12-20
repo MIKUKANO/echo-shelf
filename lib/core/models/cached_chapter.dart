@@ -1,5 +1,7 @@
 import 'package:path/path.dart' as p;
 
+import 'audiobook.dart';
+
 /// Persisted metadata for an offline-cached audio chapter file.
 class CachedChapterRecord {
   const CachedChapterRecord({
@@ -14,6 +16,7 @@ class CachedChapterRecord {
     this.section = 0,
     this.durationMs = 0,
     this.mediaExtension = '',
+    this.bookSnapshot,
   });
 
   final String bookKey;
@@ -27,11 +30,16 @@ class CachedChapterRecord {
   final int section;
   final int durationMs;
   final String mediaExtension;
+
+  /// Metadata captured when the chapter was downloaded. It lets the offline
+  /// library render a book after its source has been removed or is unreachable.
+  final Audiobook? bookSnapshot;
   String get extension =>
       mediaExtension.isEmpty ? p.extension(localPath) : mediaExtension;
 
   factory CachedChapterRecord.fromJson(Map<String, dynamic> json) {
     final rawDate = json['downloadedAt']?.toString();
+    final rawBook = json['bookSnapshot'];
     return CachedChapterRecord(
       bookKey: (json['bookKey'] ?? '').toString(),
       bookTitle: (json['bookTitle'] ?? '').toString(),
@@ -47,6 +55,9 @@ class CachedChapterRecord {
           ? (DateTime.tryParse(rawDate) ??
               DateTime.fromMillisecondsSinceEpoch(0))
           : DateTime.fromMillisecondsSinceEpoch(0),
+      bookSnapshot: rawBook is Map
+          ? Audiobook.fromJson(Map<String, dynamic>.from(rawBook))
+          : null,
     );
   }
 
@@ -61,7 +72,8 @@ class CachedChapterRecord {
       downloadedAt: downloadedAt,
       qualityId: qualityId,
       durationMs: durationMs,
-      section: section);
+      section: section,
+      bookSnapshot: bookSnapshot);
 
   Map<String, dynamic> toJson() {
     return {
@@ -76,6 +88,7 @@ class CachedChapterRecord {
       'qualityId': qualityId,
       'section': section,
       if (durationMs > 0) 'durationMs': durationMs,
+      if (bookSnapshot != null) 'bookSnapshot': bookSnapshot!.toJson(),
     };
   }
 }

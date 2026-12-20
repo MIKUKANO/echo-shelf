@@ -33,7 +33,7 @@
 
 ## 本地开发
 
-客户端可独立构建。音源清单、协议和调试步骤见[音源开发指南](https://github.com/MIKUKANO/echo-shelf-sources/blob/main/docs/DECLARATIVE_SOURCE_SPEC.md)。
+客户端可独立构建。客户端支持的音源接口见[音源接口契约](docs/SOURCE_SPEC.md)，音源仓库的清单、协议和调试步骤见[音源开发指南](https://github.com/MIKUKANO/echo-shelf-sources/blob/main/docs/DECLARATIVE_SOURCE_SPEC.md)。
 
 使用 Flutter stable、Android SDK 和 JDK 21。Windows 下建议将工程放在纯英文路径，避免 Android Gradle 插件拒绝构建。
 

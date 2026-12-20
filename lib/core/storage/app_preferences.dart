@@ -52,6 +52,7 @@ class AppPreferences {
   static const _rewindSecKey = 'echo_seek_rewind_sec_v1';
   static const _forwardSecKey = 'echo_seek_forward_sec_v1';
   static const _customCacheDirKey = 'echo_custom_cache_dir_v1';
+  static const _storageAccessSuspendedKey = 'echo_storage_access_suspended_v1';
   static const _ignoredUpdateTagKey = 'echo_ignored_update_tag_v1';
   static const _bookshelfViewModeKey = 'echo_bookshelf_view_mode_v1';
   static const _gridColumnsKey = 'echo_grid_columns_v1';
@@ -365,6 +366,15 @@ class AppPreferences {
         ? await _prefs.remove(_customCacheDirKey)
         : await _prefs.setString(_customCacheDirKey, trimmed);
     if (!saved) throw StateError('缓存位置保存失败，请重试');
+  }
+
+  bool loadStorageAccessSuspended() =>
+      _prefs.getBool(_storageAccessSuspendedKey) ?? false;
+
+  Future<void> saveStorageAccessSuspended(bool value) async {
+    if (!await _prefs.setBool(_storageAccessSuspendedKey, value)) {
+      throw StateError('缓存目录状态保存失败，请重试');
+    }
   }
 
   String? loadIgnoredUpdateTag() {

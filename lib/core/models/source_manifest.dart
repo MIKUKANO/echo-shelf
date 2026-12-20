@@ -401,6 +401,7 @@ class SourceRuleAction {
     this.dataPath = '',
     this.totalPath = '',
     this.fields = const {},
+    this.body = const {},
     this.rejectIfNonEmpty = const [],
   });
 
@@ -418,11 +419,16 @@ class SourceRuleAction {
   final String dataPath;
   final String totalPath;
   final Map<String, String> fields;
+
+  /// Optional JSON body fields for POST actions. Values may contain the same
+  /// placeholders as [path], such as `{bookId}` or `{page}`.
+  final Map<String, String> body;
   final List<String> rejectIfNonEmpty;
 
   factory SourceRuleAction.fromJson(Map<String, dynamic> json) {
     final rawFields = json['fields'];
     final rawReject = json['rejectIfNonEmpty'];
+    final rawBody = json['body'];
     return SourceRuleAction(
       method: (json['method'] ?? 'GET').toString().toUpperCase(),
       path: (json['path'] ?? '').toString(),
@@ -434,6 +440,9 @@ class SourceRuleAction {
       totalPath: (json['totalPath'] ?? '').toString(),
       fields: rawFields is Map
           ? rawFields.map((k, v) => MapEntry(k.toString(), v.toString()))
+          : const {},
+      body: rawBody is Map
+          ? rawBody.map((k, v) => MapEntry(k.toString(), v.toString()))
           : const {},
       rejectIfNonEmpty: rawReject is List
           ? rawReject.map((e) => e.toString()).toList()
@@ -452,6 +461,7 @@ class SourceRuleAction {
       'dataPath': dataPath,
       'totalPath': totalPath,
       'fields': fields,
+      if (body.isNotEmpty) 'body': body,
       'rejectIfNonEmpty': rejectIfNonEmpty,
     };
   }
