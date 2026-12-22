@@ -708,6 +708,38 @@ class AppController extends ChangeNotifier {
     return _bookshelf.any((b) => b.id == bookId && b.sourceId == sourceId);
   }
 
+  /// Removing a shelf entry never deletes its files, history or playback position.
+  Future<int?> removeShelfBook(Audiobook book) async {
+    final index = _bookshelf.indexWhere(
+        (b) => b.id == book.id && b.sourceId == book.sourceId);
+    if (index < 0) return null;
+    final previous = _bookshelf;
+    final next = List<Audiobook>.of(previous)..removeAt(index);
+    await _replaceShelf(previous, next);
+    return index;
+  }
+
+  Future<void> restoreShelfBook(Audiobook book, int index) async {
+    if (isInBookshelf(book.id, book.sourceId)) return;
+    final next = List<Audiobook>.of(_bookshelf)
+      ..insert(index.clamp(0, _bookshelf.length), bookAssets.describe(book));
+    await _replaceShelf(_bookshelf, next);
+  }
+
+  Future<void> _replaceShelf(List<Audiobook> previous, List<Audiobook> next) async {
+    _bookshelf = next;
+    notifyListeners();
+    try {
+      await _prefs?.saveBookshelf(next);
+    } catch (_) {
+      if (identical(_bookshelf, next)) {
+        _bookshelf = previous;
+        notifyListeners();
+      }
+      rethrow;
+    }
+  }
+
   Future<bool> toggleBookshelf(Audiobook book) async {
     final existingIndex = _bookshelf.indexWhere(
       (b) => b.id == book.id && b.sourceId == book.sourceId,

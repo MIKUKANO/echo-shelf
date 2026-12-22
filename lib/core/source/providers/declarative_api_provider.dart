@@ -420,18 +420,47 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
       body: asForm ? null : values,
       receiveCookies: cookies,
     );
-    if (cookies.isEmpty && config.sessionPath.isNotEmpty) {
-      final session = extractWithFallback(response, config.sessionPath);
-      if (session.isNotEmpty) {
-        cookies[config.sessionCookieName] = session;
+    return _verifyLogin(response, cookies,
+        loginBase: config.baseUrl,
+        sessionPath: config.sessionPath,
+        cookieName: config.sessionCookieName);
+  }
+
+  Future<({String cookie, Map<String, String> profile})> _verifyLogin(
+    Map<String, dynamic> response,
+    Map<String, String> cookies, {
+    required String loginBase,
+    required String sessionPath,
+    required String cookieName,
+  }) async {
+    final api = Uri.parse(_manifest.baseUrl);
+    // Cookies scoped to the login host are not valid on a different API host.
+    if (loginBase.isNotEmpty && Uri.parse(loginBase).origin != api.origin) {
+      cookies.clear();
+    }
+    if (!cookies.containsKey(cookieName) && sessionPath.isNotEmpty) {
+      final value = extractWithFallback(response, sessionPath);
+      if (value.isNotEmpty &&
+          value != 'null' &&
+          RegExp(r'^[A-Za-z][A-Za-z0-9_-]*$').hasMatch(cookieName) &&
+          !RegExp(r'[\s;,\x00-\x1f\x7f]').hasMatch(value)) {
+        cookies[cookieName] = value;
       }
     }
     if (cookies.isEmpty) {
-      throw const SourceAuthExpiredException('登录接口未返回有效会话信息');
+      throw const SourceLoginFailure('登录接口没有返回可用的会话，请更新音源或使用网页登录');
     }
     final cookie = cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
-    final profile = await checkAuth(candidate: {'cookie': cookie});
-    return (cookie: cookie, profile: profile);
+    try {
+      final profile = await checkAuth(candidate: {'cookie': cookie});
+      return (cookie: cookie, profile: profile);
+    } on SourceAuthExpiredException {
+      throw const SourceLoginFailure('已收到登录结果，但音源未确认账号，请使用网页登录');
+    } on FormatException {
+      throw const SourceLoginFailure('账号信息格式不匹配，请更新音源');
+    } on Exception {
+      throw const SourceLoginFailure('暂时无法核对账号信息，请检查网络后重试');
+    }
   }
 
   /// Requests a one-time SMS code using only the declarative source fields.
@@ -456,8 +485,8 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
       config.requestFields['loginKey']!: '',
     };
     for (final entry in config.requestExtraFields.entries) {
-      values[entry.key] = _replaceLoginPlaceholders(
-          entry.value, phone: phone.trim(), ticket: ticket, random: random);
+      values[entry.key] = _replaceLoginPlaceholders(entry.value,
+          phone: phone.trim(), ticket: ticket, random: random);
     }
     final path = config.requestMethod == 'GET'
         ? _appendQuery(config.requestPath, values)
@@ -485,8 +514,10 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
     required String phone,
     required String code,
   }) async {
-    final config = _manifest.nativeLogin?.phoneCode;
+    final native = _manifest.nativeLogin;
+    final config = native?.phoneCode;
     if (config == null) throw StateError('此音源未配置短信登录');
+    final loginBase = config.baseUrl.isEmpty ? native!.baseUrl : config.baseUrl;
     if (phone.trim().isEmpty || code.trim().isEmpty) {
       throw const SourceAuthExpiredException('请输入手机号和验证码');
     }
@@ -496,8 +527,8 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
       config.fields['loginKey']!: '',
     };
     for (final entry in config.extraFields.entries) {
-      values[entry.key] = _replaceLoginPlaceholders(
-          entry.value, phone: phone.trim(), code: code.trim());
+      values[entry.key] = _replaceLoginPlaceholders(entry.value,
+          phone: phone.trim(), code: code.trim());
     }
     final cookies = <String, String>{};
     final response = await _requestAndValidate(
@@ -506,25 +537,22 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
       requiresAuth: false,
       creds: const {},
       strict: true,
-      baseUrlOverride: _manifest.nativeLogin!.baseUrl,
+      baseUrlOverride: loginBase,
       formBody: config.format == 'form' ? values : null,
       body: config.format == 'json' ? values : null,
       receiveCookies: cookies,
     );
-    if (cookies.isEmpty && config.sessionPath.isNotEmpty) {
-      final session = extractWithFallback(response, config.sessionPath);
-      if (session.isNotEmpty) cookies[config.sessionCookieName] = session;
-    }
-    if (cookies.isEmpty) {
-      throw const SourceAuthExpiredException('短信登录未返回有效会话信息');
-    }
-    final cookie = cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
-    final profile = await checkAuth(candidate: {'cookie': cookie});
-    return (cookie: cookie, profile: profile);
+    return _verifyLogin(response, cookies,
+        loginBase: loginBase,
+        sessionPath: config.sessionPath,
+        cookieName: config.sessionCookieName);
   }
 
   String _replaceLoginPlaceholders(String input,
-      {String phone = '', String code = '', String ticket = '', String random = ''}) {
+      {String phone = '',
+      String code = '',
+      String ticket = '',
+      String random = ''}) {
     return input
         .replaceAll('{phone}', phone)
         .replaceAll('{code}', code)
@@ -776,6 +804,9 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
       if (const {408, 502, 503, 504}.contains(response.statusCode)) {
         throw TemporarySourceException(response.statusCode);
       }
+      if (strict && !requiresAuth) {
+        throw SourceLoginFailure('登录服务请求失败（HTTP ${response.statusCode}）');
+      }
       throw Exception('音源请求失败 (HTTP ${response.statusCode})');
     }
 
@@ -796,6 +827,15 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
             ? extractWithFallback(decoded, _rules.messageField)
             : '';
 
+        if (strict &&
+            !requiresAuth &&
+            _rules.successValues.isNotEmpty &&
+            !_rules.successValues.contains(statusStr)) {
+          final hint = RegExp(r'^-?\d{1,6}$').hasMatch(statusStr)
+              ? '（状态码 $statusStr）'
+              : '';
+          throw SourceLoginFailure('音源未接受本次验证$hint，请核对登录信息或使用网页登录');
+        }
         if (_manifest.auth.expiredStatuses.contains(statusStr)) {
           throw SourceAuthExpiredException(
             msg.isNotEmpty ? msg : '登录态已失效，请重新登录（状态码 $statusStr）',

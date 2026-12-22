@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -40,7 +42,9 @@ class _SourceWebLoginPageState extends State<SourceWebLoginPage>
   Timer? _pollTimer;
   bool _loading = true;
   bool _checking = false;
+  static const _appLogin = MethodChannel('com.echoshelf.echo_shelf/login');
   bool _handoff = false;
+  bool _recheckOnReturn = false;
   bool _launching = false;
   bool _paused = false;
   late bool _desktopMode = widget.desktopMode;
@@ -104,7 +108,11 @@ class _SourceWebLoginPageState extends State<SourceWebLoginPage>
     if (!_paused && _handoff) {
       _handoff = false;
       _lastChecked = null;
-      unawaited(_check());
+      if (_checking) {
+        _recheckOnReturn = true;
+      } else {
+        unawaited(_check());
+      }
     }
   }
 
@@ -159,11 +167,19 @@ class _SourceWebLoginPageState extends State<SourceWebLoginPage>
           methods: _auth.methods,
           schemes: _auth.webView?.allowExternalSchemes ?? const [],
         )) {
+      final partner = LoginNavigation.partner(uri.scheme)!;
+      final name = LoginNavigation.partnerNames[partner]!;
       _launching = true;
       _handoff = true;
       var opened = false;
       try {
-        opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        opened = defaultTargetPlatform == TargetPlatform.android
+            ? await _appLogin.invokeMethod<bool>('openPartner', {
+                  'partner': partner,
+                  'url': uri.toString(),
+                }) ==
+                true
+            : await launchUrl(uri, mode: LaunchMode.externalApplication);
       } catch (_) {
         opened = false;
       } finally {
@@ -171,7 +187,7 @@ class _SourceWebLoginPageState extends State<SourceWebLoginPage>
       }
       if (!opened && mounted) {
         _handoff = false;
-        setState(() => _statusBanner = '未能打开第三方应用，请使用短信或网页账号登录');
+        setState(() => _statusBanner = '未能打开$name，请确认已安装或改用网页提供的其他方式');
       }
     }
     return NavigationDecision.prevent;
@@ -231,6 +247,11 @@ class _SourceWebLoginPageState extends State<SourceWebLoginPage>
       if (manual && mounted) setState(() => _statusBanner = '尚未确认登录，请重试');
     } finally {
       _checking = false;
+      if (_recheckOnReturn && mounted) {
+        _recheckOnReturn = false;
+        _lastChecked = null;
+        unawaited(_check());
+      }
     }
   }
 

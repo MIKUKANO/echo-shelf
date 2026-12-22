@@ -19,6 +19,28 @@ abstract final class LoginNavigation {
     'tim'
   };
 
+  static String? partner(String scheme) {
+    if (qqSchemes.contains(scheme)) return 'qq';
+    return switch (scheme) {
+      'weixin' || 'wechat' => 'wechat',
+      'sinaweibo' => 'weibo',
+      _ => null,
+    };
+  }
+
+  static const partnerNames = {'qq': 'QQ', 'wechat': '微信', 'weibo': '微博'};
+
+  static List<String> availablePartners(
+          List<String> methods, List<String> schemes) =>
+      [
+        for (final entry in partnerNames.entries)
+          if (methods.contains(entry.key) &&
+              schemes.any((s) =>
+                  s.endsWith('://') &&
+                  partner(s.split(':').first) == entry.key))
+            entry.value
+      ];
+
   static bool canOpenExternal({
     required Uri? page,
     required Uri target,
@@ -37,17 +59,11 @@ abstract final class LoginNavigation {
         !schemes.contains('${target.scheme}://')) {
       return false;
     }
-    if (qqSchemes.contains(target.scheme)) {
-      return methods.contains('qq') && canOpenQQ(page, target, base);
-    }
-    final (method, host) = switch (target.scheme) {
-      'weixin' || 'wechat' => ('wechat', 'open.weixin.qq.com'),
-      'sinaweibo' => ('weibo', 'api.weibo.com'),
-      _ => ('', ''),
-    };
-    return method.isNotEmpty &&
-        methods.contains(method) &&
-        (sameSite(page, base) || page.host == host);
+    final method = partner(target.scheme);
+    if (method == null || !methods.contains(method)) return false;
+    if (method == 'qq') return canOpenQQ(page, target, base);
+    final host = method == 'wechat' ? 'open.weixin.qq.com' : 'api.weibo.com';
+    return sameSite(page, base) || page.host == host;
   }
 
   static bool canOpenQQ(Uri? page, Uri target, Uri base) {

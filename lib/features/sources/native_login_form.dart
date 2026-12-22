@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/models/source_manifest.dart';
+import '../../core/source/audio_source_provider.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
 import '../../core/theme/glass_controls.dart';
@@ -233,6 +234,8 @@ class _PhoneCodeLoginFormState extends State<PhoneCodeLoginForm> {
           setState(() => _seconds--);
         }
       });
+    } on SourceLoginFailure catch (failure) {
+      if (mounted) setState(() => _error = failure.message);
     } catch (_) {
       if (mounted) setState(() => _error = '验证码发送失败，请稍后重试');
     } finally {
@@ -306,7 +309,7 @@ class _PhoneCodeLoginFormState extends State<PhoneCodeLoginForm> {
                       TextStyle(color: Theme.of(context).colorScheme.error))),
         const SizedBox(height: 10),
         GlassPillButton(
-            label: busy ? '正在处理…' : '登录',
+            label: busy ? '正在处理…' : '验证码登录',
             accent: true,
             icon: CupertinoIcons.checkmark_shield,
             onTap: busy ? null : _login),

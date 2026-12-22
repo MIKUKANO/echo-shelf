@@ -27,6 +27,119 @@ class BookshelfPage extends StatefulWidget {
 }
 
 class _BookshelfPageState extends State<BookshelfPage> {
+  Future<void> _showBookMenu(Audiobook book) async {
+    final remove = await showModalBottomSheet<bool>(
+        context: context,
+        showDragHandle: true,
+        useSafeArea: true,
+        builder: (context) => SafeArea(
+            child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 18),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: SizedBox(
+                          width: 41,
+                          height: 56,
+                          child: BookCoverImage(book: book)),
+                      title: Text(book.title,
+                          maxLines: 2, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(
+                          [
+                            _sourceTagFor(book),
+                            if (book.author.isNotEmpty) book.author
+                          ].join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis),
+                      trailing:
+                          const Icon(CupertinoIcons.chevron_right, size: 16),
+                      onTap: () => Navigator.pop(context, false)),
+                  const SizedBox(height: 12),
+                  const ArchiveRule(),
+                  ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(CupertinoIcons.minus_circle,
+                          color: Theme.of(context).colorScheme.error),
+                      title: const Text('移出书架'),
+                      subtitle: const Text('保留本地文件、缓存和收听进度'),
+                      onTap: () => Navigator.pop(context, true)),
+                ]))));
+    if (!mounted || remove == null) return;
+    if (remove) {
+      await _removeBook(book);
+    } else {
+      _openDetail(book);
+    }
+  }
+
+  Future<void> _removeBook(Audiobook book) async {
+    final app = widget.controller;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final index = await app.removeShelfBook(book);
+      if (!mounted || index == null) return;
+      messenger
+        ..removeCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+            behavior: SnackBarBehavior.floating,
+            margin: EdgeInsets.fromLTRB(
+                16, 0, 16, MediaQuery.sizeOf(context).height > 480 ? 146 : 12),
+            content: Text('已移出《${book.title}》',
+                maxLines: 2, overflow: TextOverflow.ellipsis),
+            action: SnackBarAction(
+                label: '撤销',
+                onPressed: () async {
+                  try {
+                    await app.restoreShelfBook(book, index);
+                  } catch (_) {
+                    if (mounted) {
+                      messenger.showSnackBar(
+                          const SnackBar(content: Text('恢复失败，请重试')));
+                    }
+                  }
+                })));
+    } catch (_) {
+      if (mounted) {
+        messenger.showSnackBar(const SnackBar(content: Text('移出失败，请重试')));
+      }
+    }
+  }
+
+  Widget _listBook(Audiobook book) {
+    final colors = Theme.of(context).colorScheme;
+    return Dismissible(
+        key: ValueKey((book.sourceId, book.id)),
+        direction: DismissDirection.endToStart,
+        dismissThresholds: const {DismissDirection.endToStart: .45},
+        onDismissed: (_) => _removeBook(book),
+        background: Container(
+            padding: const EdgeInsets.only(right: 18),
+            alignment: Alignment.centerRight,
+            decoration: BoxDecoration(
+                color: colors.errorContainer,
+                borderRadius: BorderRadius.circular(14)),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(CupertinoIcons.minus_circle, color: colors.onErrorContainer),
+              const SizedBox(height: 4),
+              Text('移出书架',
+                  style:
+                      TextStyle(color: colors.onErrorContainer, fontSize: 12)),
+            ])),
+        child: GestureDetector(
+            onLongPress: () => _showBookMenu(book),
+            child: BookCoverListTile(
+                book: book,
+                onTap: () => _openDetail(book),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  BookPlayButton(
+                      controller: widget.controller, book: book, inList: true),
+                  IconButton(
+                      tooltip: '管理 · ${book.title}',
+                      onPressed: () => _showBookMenu(book),
+                      icon: const Icon(CupertinoIcons.ellipsis, size: 20)),
+                ]))));
+  }
+
   Widget _libraryLinks() {
     final links = <Widget>[];
     for (final source in widget.controller.installedSources) {
@@ -37,6 +150,9 @@ class _BookshelfPageState extends State<BookshelfPage> {
       links.add(Text(source.name, style: AppTypography.caption(context)));
       for (final feed in feeds) {
         links.add(ActionChip(
+          side: BorderSide.none,
+          backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+          shape: const StadiumBorder(),
           avatar: Icon(
               feed.id == 'collection'
                   ? CupertinoIcons.heart
@@ -253,8 +369,8 @@ class _BookshelfPageState extends State<BookshelfPage> {
                       child: Row(
                         children: [
                           SizedBox(
-                            width: 44,
-                            height: 58,
+                            width: 54,
+                            height: 72,
                             child: BookCoverImage(book: recent.book),
                           ),
                           const SizedBox(width: 12),
@@ -262,12 +378,18 @@ class _BookshelfPageState extends State<BookshelfPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
+                                Text('继续收听',
+                                    style: AppTypography.caption(context)
+                                        .copyWith(
+                                            color: colorScheme.primary,
+                                            fontWeight: FontWeight.w600)),
+                                const SizedBox(height: 4),
                                 Text(
-                                  '继续收听 · ${recent.book.title}',
+                                  recent.book.title,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                    fontSize: 13.5,
+                                    fontSize: 16,
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
@@ -283,11 +405,15 @@ class _BookshelfPageState extends State<BookshelfPage> {
                               ],
                             ),
                           ),
-                          Icon(
-                            CupertinoIcons.chevron_right,
-                            size: 18,
-                            color: colorScheme.primary,
-                          ),
+                          const SizedBox(width: 8),
+                          DecoratedBox(
+                              decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: colorScheme.primaryContainer),
+                              child: BookPlayButton(
+                                  controller: widget.controller,
+                                  book: recent.book,
+                                  inList: true)),
                         ],
                       ),
                     ),
@@ -315,6 +441,13 @@ class _BookshelfPageState extends State<BookshelfPage> {
                       padding: const EdgeInsets.symmetric(vertical: 96),
                       child: Column(children: [
                         const ArchiveShelfEmptyArt(size: 90),
+                        const SizedBox(height: 16),
+                        Text('书架还是空的',
+                            style: Theme.of(context).textTheme.titleMedium),
+                        const SizedBox(height: 6),
+                        Text('从发现页加入喜欢的书，或导入本地音频',
+                            style: AppTypography.caption(context),
+                            textAlign: TextAlign.center),
                         const SizedBox(height: 20),
                         GlassPillButton(
                             label: '导入本地音频库',
@@ -329,6 +462,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
                         child: ArchiveWaveShelf(
                             books: books,
                             onOpen: _openDetail,
+                            onBookMenu: _showBookMenu,
                             progressLabel: _progressLabelFor,
                             sourceLabel: _sourceTagFor))),
                 ArchiveListLink(inset: 24, count: books.length),
@@ -341,15 +475,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
                   sliver: SliverList.builder(
                     itemCount: books.length,
                     itemBuilder: (context, index) {
-                      final book = books[index];
-                      return BookCoverListTile(
-                        book: book,
-                        onTap: () => _openDetail(book),
-                        trailing: BookPlayButton(
-                            controller: widget.controller,
-                            book: book,
-                            inList: true),
-                      );
+                      return _listBook(books[index]);
                     },
                   ),
                 ),
@@ -380,17 +506,20 @@ class _BookshelfPageState extends State<BookshelfPage> {
         delegate: SliverChildBuilderDelegate(
           (context, index) {
             final book = books[index];
-            return BookCoverGridTile(
-              coverAction: BookPlayButton(
-                  controller: widget.controller,
+            return GestureDetector(
+                key: ValueKey((book.sourceId, book.id)),
+                onLongPress: () => _showBookMenu(book),
+                child: BookCoverGridTile(
+                  coverAction: BookPlayButton(
+                      controller: widget.controller,
+                      book: book,
+                      compact: tileWidth < 90),
                   book: book,
-                  compact: tileWidth < 90),
-              book: book,
-              sourceLabel: tileWidth < media.textScaler.scale(72)
-                  ? null
-                  : _sourceTagFor(book),
-              onTap: () => _openDetail(book),
-            );
+                  sourceLabel: tileWidth < media.textScaler.scale(72)
+                      ? null
+                      : _sourceTagFor(book),
+                  onTap: () => _openDetail(book),
+                ));
           },
           childCount: books.length,
         ),

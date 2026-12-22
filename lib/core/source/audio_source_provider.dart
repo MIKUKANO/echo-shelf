@@ -55,6 +55,11 @@ class SourceAuthExpiredException implements Exception {
   String toString() => message;
 }
 
+/// Safe, client-authored diagnostics for an interactive login attempt.
+class SourceLoginFailure extends SourceAuthExpiredException {
+  const SourceLoginFailure(super.message);
+}
+
 /// Optional catalog capabilities, independent of the transport and source ID.
 abstract interface class DiscoveryProvider implements AudioSourceProvider {
   bool get hasLatest;

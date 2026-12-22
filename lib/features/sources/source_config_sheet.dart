@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5,10 +7,12 @@ import 'package:flutter/services.dart';
 import '../../app/app_controller.dart';
 import '../../core/models/quality_formatter.dart';
 import '../../core/models/source_manifest.dart';
+import '../../core/source/audio_source_provider.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
 import '../../core/theme/glass_controls.dart';
 import '../../core/theme/glass_surface.dart';
+import 'login_navigation.dart';
 import 'native_login_form.dart';
 import 'source_web_login_page.dart';
 
@@ -40,7 +44,7 @@ class _SourceConfig extends StatefulWidget {
   State<_SourceConfig> createState() => _SourceConfigState();
 }
 
-enum _Method { native, phone, web, clipboard, manual }
+enum _Method { native, web, clipboard, manual }
 
 class _SourceConfigState extends State<_SourceConfig> {
   AppController get controller => widget.controller;
@@ -60,6 +64,7 @@ class _SourceConfigState extends State<_SourceConfig> {
   late bool _sync = _saved[AppController.syncProgressKey] == 'true';
   late bool _report = _saved[AppController.reportTimeKey] == 'true';
   late _Method _method = _native ? _Method.native : _Method.web;
+  bool _useSms = false;
   bool _busy = false;
   String? _message;
   Map<String, String>? _profile;
@@ -88,7 +93,8 @@ class _SourceConfigState extends State<_SourceConfig> {
     _revealed.clear();
   }
 
-  Future<void> _run(Future<void> Function() task, String error) async {
+  Future<void> _run(Future<void> Function() task, String error,
+      {bool login = false}) async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -96,8 +102,15 @@ class _SourceConfigState extends State<_SourceConfig> {
     });
     try {
       await task();
-    } catch (_) {
-      if (mounted) _message = error;
+    } catch (failure) {
+      if (mounted) {
+        _message = switch (failure) {
+          SourceLoginFailure() => failure.message,
+          TimeoutException() || TemporarySourceException() => '服务暂时不可用，请稍后重试',
+          FormatException() when login => '登录接口返回格式不匹配，请更新音源或使用网页登录',
+          _ => error,
+        };
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -120,7 +133,7 @@ class _SourceConfigState extends State<_SourceConfig> {
         if (!mounted) return;
         _replaceConfig(values);
         _profile = profile;
-      }, '登录未通过，请核对账号和密码或稍后重试');
+      }, '登录未通过，请核对账号和密码或稍后重试', login: true);
 
   Future<void> _requestPhoneCode(
       String phone, String ticket, String random) async {
@@ -145,9 +158,10 @@ class _SourceConfigState extends State<_SourceConfig> {
         if (!mounted) return;
         _replaceConfig(values);
         _profile = profile;
-      }, '短信登录未通过，请核对验证码或稍后重试');
+      }, '短信登录未通过，请核对验证码或稍后重试', login: true);
 
   Future<void> _openWeb(bool desktop) async {
+    FocusScope.of(context).unfocus();
     final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
       builder: (_) => SourceWebLoginPage(
           controller: controller, manifest: manifest, desktopMode: desktop),
@@ -239,42 +253,86 @@ class _SourceConfigState extends State<_SourceConfig> {
         ),
       );
 
+  Widget _partnerLogin() {
+    final names = LoginNavigation.availablePartners(manifest.auth.methods,
+        manifest.auth.webView?.allowExternalSchemes ?? const []);
+    return TextButton.icon(
+        icon: const Icon(CupertinoIcons.arrow_up_right_square, size: 17),
+        label: Text(
+            names.isEmpty ? '其他方式登录 · 官方授权页' : '${names.join('、')} · 官方授权页'),
+        onPressed: _busy ? null : () => _openWeb(false));
+  }
+
   Widget _login() =>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const ArchiveSectionHeader(title: '账号登录'),
-        const SizedBox(height: 10),
+        if (!_native) const ArchiveSectionHeader(title: '账号登录'),
         GlassSegmentedControl<_Method>(
           selected: _method,
           onChanged: (method) {
             if (!_busy) {
               setState(() {
+                FocusScope.of(context).unfocus();
                 _method = method;
                 _message = null;
               });
             }
           },
           segments: [
-            if (_native)
-              const GlassSegment(value: _Method.native, label: '账号密码'),
-            if (_phone) const GlassSegment(value: _Method.phone, label: '短信登录'),
+            if (_native) const GlassSegment(value: _Method.native, label: '登录'),
             if (_web)
               GlassSegment(
                   value: _Method.web, label: _native ? '网页登录' : 'App 内登录'),
             if (!_native)
               const GlassSegment(value: _Method.clipboard, label: '剪贴板导入'),
             GlassSegment(
-                value: _Method.manual, label: _native ? 'Cookie 导入' : '手动凭据'),
+                value: _Method.manual, label: _native ? '手动导入' : '手动凭据'),
           ],
         ),
         const SizedBox(height: 12),
-        if (_method == _Method.native)
-          NativeLoginForm(manifest: manifest, busy: _busy, onSubmit: _signIn),
-        if (_method == _Method.phone)
-          PhoneCodeLoginForm(
-              manifest: manifest,
-              busy: _busy,
-              onRequestCode: _requestPhoneCode,
-              onSubmit: _signInPhone),
+        if (_native)
+          Offstage(
+              offstage: _method != _Method.native,
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_phone)
+                      Row(children: [
+                        Expanded(
+                            child: Text(_useSms ? '短信登录' : '账号密码',
+                                style:
+                                    Theme.of(context).textTheme.titleMedium)),
+                        TextButton.icon(
+                            icon: const Icon(
+                                CupertinoIcons.arrow_right_arrow_left,
+                                size: 16),
+                            onPressed: _busy
+                                ? null
+                                : () {
+                                    FocusScope.of(context).unfocus();
+                                    setState(() {
+                                      _useSms = !_useSms;
+                                      _message = null;
+                                    });
+                                  },
+                            label: Text(_useSms ? '账号密码' : '短信登录')),
+                      ]),
+                    Offstage(
+                        offstage: _useSms,
+                        child: NativeLoginForm(
+                            manifest: manifest,
+                            busy: _busy,
+                            onSubmit: _signIn)),
+                    if (_phone)
+                      Offstage(
+                          offstage: !_useSms,
+                          child: PhoneCodeLoginForm(
+                              manifest: manifest,
+                              busy: _busy,
+                              onRequestCode: _requestPhoneCode,
+                              onSubmit: _signInPhone)),
+                    if (_web && manifest.auth.methods.contains('web_oauth'))
+                      _partnerLogin(),
+                  ])),
         if (_method == _Method.web &&
             manifest.auth.methods.contains('web_oauth'))
           const Padding(
@@ -389,7 +447,8 @@ class _SourceConfigState extends State<_SourceConfig> {
         : QualityDisplayFormatter.formatAll(playback.qualities,
             fallbackFormat: playback.mediaFormat);
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    final simple = !_web &&
+    final simple = !_native &&
+        !_web &&
         !_hasSession &&
         manifest.auth.fields.length <= 1 &&
         qualities.length < 2;

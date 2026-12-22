@@ -180,6 +180,8 @@ void main() {
   test('invalid optional SMS declarations leave password login available', () {
     final sms = manifest.nativeLogin!.phoneCode!;
     for (final changes in [
+      {'baseUrl': 'https://name@example.org'},
+      {'baseUrl': 'http://example.org'},
       {'requestPath': '//example.org/send'},
       {'path': '/a/../login'},
       {'path': '/a//login'},
@@ -235,6 +237,57 @@ void main() {
     expect(requests, ['/send.action', '/api/sms', '/api/me']);
     expect(
         await app.readSourceConfig('sample'), {'cookie': 'session=verified'});
+  });
+
+  test('SMS and password use independent hosts and ignore unrelated cookies',
+      () async {
+    final spec = _spec();
+    spec['auth']['nativeLogin']['phoneCode'].addAll({
+      'baseUrl': 'https://auth.example.org',
+      'sessionPath': 'data.session',
+      'sessionCookieName': 'sid',
+    });
+    final source = SourceManifest.fromJson(spec);
+    final restored =
+        SourceManifest.fromJson(jsonDecode(jsonEncode(source.toJson())));
+    expect(
+        restored.nativeLogin!.phoneCode!.baseUrl, 'https://auth.example.org');
+    final requests = <String>[];
+    final app = await _controller(restored, (request) async {
+      requests.add(request.url.toString());
+      if (request.url.host == 'auth.example.org') {
+        return _json({
+          'status': 0,
+          'data': {'session': 'example'}
+        }, headers: {
+          'set-cookie': 'theme=dark; Secure'
+        });
+      }
+      expect(request.headers['cookie'], 'sid=example');
+      return _json({'status': 0, 'id': 42, 'name': '读者'});
+    });
+    await app.signInToSourceWithPhoneCode(restored,
+        phone: '123456', code: '0123');
+    expect(requests,
+        ['https://auth.example.org/sms', 'https://audio.example.org/api/me']);
+    expect((await app.readSourceConfig('sample'))['cookie'], 'sid=example');
+  });
+
+  test('a challenge result cannot turn a rejected login into a session',
+      () async {
+    final app = await _controller(
+        manifest,
+        (request) async =>
+            _json({'status': 410, 'msg': 'sensitive server reply'}));
+    await expectLater(
+        app.signInToSource(manifest,
+            account: 'reader',
+            password: 'sample',
+            ticket: 'interactive',
+            random: 'value'),
+        throwsA(isA<SourceAuthExpiredException>().having((e) => e.message,
+            'message', allOf(contains('410'), isNot(contains('sensitive'))))));
+    expect(await app.readSourceConfig('sample'), isEmpty);
   });
 
   test(
@@ -452,10 +505,14 @@ void main() {
     expect(find.text('密码'), findsOneWidget);
     await tap('验证并登录');
     expect(find.text('请先阅读并同意协议'), findsOneWidget);
+    expect(find.text('登录'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, '手机号或邮箱'), 'reader');
     await tap('短信登录');
     await tap('获取验证码');
     expect(find.text('请先阅读并同意协议'), findsOneWidget);
     expect(find.text('短信验证码'), findsOneWidget);
+    await tap('账号密码');
+    expect(find.text('reader'), findsOneWidget);
     await tap('网页登录');
     expect(find.text('打开网页登录'), findsOneWidget);
     expect(find.text('密码'), findsNothing);

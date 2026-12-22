@@ -73,6 +73,14 @@ void main() {
     expect(allow(login, 'intent'), isFalse);
   });
 
+  test('partner shortcuts only list methods with a supported app link', () {
+    expect(
+        LoginNavigation.availablePartners(['qq', 'wechat', 'weibo'],
+            ['mqqapi://', 'mqq://', 'weixin://', 'other://']),
+        ['QQ', '微信']);
+    expect(LoginNavigation.availablePartners([], ['weixin://']), isEmpty);
+  });
+
   test('guest replies cannot be saved as completed sign-ins', () async {
     const manifest = SourceManifest(
         id: 'demo-api',

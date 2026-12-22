@@ -14,11 +14,13 @@ class ArchiveWaveShelf extends StatefulWidget {
       {super.key,
       required this.books,
       required this.onOpen,
+      this.onBookMenu,
       this.hasRankBar = false,
       this.progressLabel,
       this.sourceLabel});
   final List<Audiobook> books;
   final bool hasRankBar;
+  final ValueChanged<Audiobook>? onBookMenu;
   final ValueChanged<Audiobook> onOpen;
   final String? Function(Audiobook)? progressLabel, sourceLabel;
   @override
@@ -115,7 +117,18 @@ class _ArchiveWaveShelfState extends State<ArchiveWaveShelf>
                         slots[i] = p;
                       }
                     }
+                    final menu = widget.onBookMenu;
+                    int? laneAt(Offset position) {
+                      for (final lane in slots.keys.toList().reversed) {
+                        if (g.outline.contains(position - slots[lane]!)) {
+                          return lane;
+                        }
+                      }
+                      return null;
+                    }
+
                     final details = InkWell(
+                        onLongPress: menu == null ? null : () => menu(book),
                         onTap: () => widget.onOpen(book),
                         child: ConstrainedBox(
                             constraints: const BoxConstraints(minHeight: 60),
@@ -144,7 +157,12 @@ class _ArchiveWaveShelfState extends State<ArchiveWaveShelf>
                                                   ink.withValues(alpha: .8))),
                                   ])),
                               const SizedBox(width: 12),
-                              if (!compact)
+                              if (menu != null)
+                                IconButton(
+                                    tooltip: '管理 · ${book.title}',
+                                    icon: const Icon(CupertinoIcons.ellipsis),
+                                    onPressed: () => menu(book))
+                              else if (!compact)
                                 const Icon(CupertinoIcons.arrow_up_right,
                                     size: 19),
                             ])));
@@ -205,19 +223,21 @@ class _ArchiveWaveShelfState extends State<ArchiveWaveShelf>
                                     : null,
                                 onHorizontalDragCancel:
                                     multiple ? () => _snap(_lane) : null,
+                                onLongPressStart: menu == null
+                                    ? null
+                                    : (d) {
+                                        final lane = laneAt(d.localPosition);
+                                        if (lane != null) {
+                                          menu(books[lane % books.length]);
+                                        }
+                                      },
                                 onTapUp: (d) {
-                                  for (final lane
-                                      in slots.keys.toList().reversed) {
-                                    if (!g.outline.contains(
-                                        d.localPosition - slots[lane]!)) {
-                                      continue;
-                                    }
-                                    if (lane == _lane) {
-                                      widget.onOpen(book);
-                                    } else {
-                                      _snap(lane);
-                                    }
-                                    break;
+                                  final lane = laneAt(d.localPosition);
+                                  if (lane == null) return;
+                                  if (lane == _lane) {
+                                    widget.onOpen(book);
+                                  } else {
+                                    _snap(lane);
                                   }
                                 },
                                 child: SizedBox(

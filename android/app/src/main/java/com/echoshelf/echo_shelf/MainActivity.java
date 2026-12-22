@@ -20,6 +20,7 @@ public class MainActivity extends AudioServiceActivity {
     private MethodChannel updates;
     private MethodChannel exports;
     private MethodChannel folders;
+    private MethodChannel login;
     private AudioFolders audioFolders;
     private MethodChannel.Result pending;
 
@@ -28,6 +29,15 @@ public class MainActivity extends AudioServiceActivity {
         if (!engine.getPlugins().has(DownloadNetwork.class)) {
             engine.getPlugins().add(new DownloadNetwork());
         }
+        login = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(),
+                "com.echoshelf.echo_shelf/login");
+        login.setMethodCallHandler((call, result) -> {
+            if (!"openPartner".equals(call.method)) {
+                result.notImplemented();
+                return;
+            }
+            result.success(openPartner(call.argument("partner"), call.argument("url")));
+        });
         folders = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(),
                 "com.echoshelf.echo_shelf/folders");
         audioFolders = new AudioFolders(this);
@@ -58,7 +68,46 @@ public class MainActivity extends AudioServiceActivity {
         });
     }
 
+    // The login page supplies a validated authorization URI. Never dispatch
+    // it to an arbitrary handler registered for the same scheme.
+    private boolean openPartner(String partner, String url) {
+        if (partner == null || url == null) return false;
+        Uri uri = Uri.parse(url);
+        String scheme = uri.getScheme();
+        if (scheme == null || uri.getHost() == null || uri.getUserInfo() != null) return false;
+        String[] packages;
+        switch (partner) {
+            case "qq":
+                if (!Arrays.asList("qq", "mqqapi", "mqq", "mqqopensdkapi", "wtloginmqq2", "tim").contains(scheme)) return false;
+                packages = scheme.equals("tim")
+                        ? new String[]{"com.tencent.tim"}
+                        : new String[]{"com.tencent.mobileqq", "com.tencent.tim"};
+                break;
+            case "wechat":
+                if (!scheme.equals("weixin") && !scheme.equals("wechat")) return false;
+                packages = new String[]{"com.tencent.mm"};
+                break;
+            case "weibo":
+                if (!scheme.equals("sinaweibo")) return false;
+                packages = new String[]{"com.sina.weibo"};
+                break;
+            default:
+                return false;
+        }
+        for (String target : packages) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, uri)
+                        .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(target));
+                return true;
+            } catch (android.content.ActivityNotFoundException | SecurityException ignored) {
+                // No installed partner handles this link. Keep the login page open.
+            }
+        }
+        return false;
+    }
+
     @Override public void cleanUpFlutterEngine(@NonNull FlutterEngine engine) {
+        if (login != null) login.setMethodCallHandler(null);
         if (folders != null) folders.setMethodCallHandler(null);
         if (audioFolders != null) audioFolders.close();
         if (exports != null) exports.setMethodCallHandler(null);

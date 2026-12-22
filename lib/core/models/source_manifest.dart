@@ -197,6 +197,7 @@ class NativePhoneCodeConfig {
   const NativePhoneCodeConfig._({
     required this.requestPath,
     required this.requestBaseUrl,
+    required this.baseUrl,
     required this.requestMethod,
     required this.requestFields,
     required this.requestExtraFields,
@@ -210,7 +211,7 @@ class NativePhoneCodeConfig {
     required this.sessionCookieName,
   });
 
-  final String requestPath, requestBaseUrl, requestMethod;
+  final String requestPath, requestBaseUrl, baseUrl, requestMethod;
   final Map<String, String> requestFields, requestExtraFields;
   final String path, method, format, captchaAppId;
   final Map<String, String> fields, extraFields;
@@ -299,18 +300,22 @@ class NativePhoneCodeConfig {
             !RegExp(r'^\d{6,15}$').hasMatch(captchaAppId))) {
       return null;
     }
-    final requestBase = Uri.tryParse(requestBaseUrl);
-    if (requestBaseUrl.isNotEmpty &&
-        (requestBase == null ||
-            requestBase.scheme != 'https' ||
-            requestBase.host.isEmpty ||
-            requestBase.userInfo.isNotEmpty ||
-            requestBase.hasQuery ||
-            requestBase.hasFragment)) {
-      return null;
+    for (final key in ['requestBaseUrl', 'baseUrl']) {
+      if (!raw.containsKey(key)) continue;
+      final uri = Uri.tryParse(text(key));
+      if (raw[key] is! String ||
+          uri == null ||
+          uri.scheme != 'https' ||
+          uri.host.isEmpty ||
+          uri.userInfo.isNotEmpty ||
+          uri.hasQuery ||
+          uri.hasFragment) {
+        return null;
+      }
     }
     return NativePhoneCodeConfig._(
       requestPath: text('requestPath'),
+      baseUrl: text('baseUrl'),
       requestBaseUrl: requestBaseUrl,
       requestMethod: requestMethod,
       requestFields: Map.unmodifiable(requestFields),
@@ -328,6 +333,7 @@ class NativePhoneCodeConfig {
 
   Map<String, dynamic> toJson() => {
         'requestPath': requestPath,
+        if (baseUrl.isNotEmpty) 'baseUrl': baseUrl,
         if (requestBaseUrl.isNotEmpty) 'requestBaseUrl': requestBaseUrl,
         'requestMethod': requestMethod,
         'requestFields': requestFields,

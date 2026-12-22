@@ -426,6 +426,55 @@ void main() {
     expect(requests, 2);
   });
 
+  testWidgets(
+      'shelf swipe and long press remove a single source and undo in order',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final root = Directory.systemTemp.createTempSync('tingyu-shelf-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final app = AppController(
+        audioEngine: _TestAudioEngine(),
+        cacheRootResolver: () async => root,
+        autoSyncOnInit: false);
+    await app.init();
+    addTearDown(app.dispose);
+    const a = Audiobook(id: 'same', sourceId: 'one', title: '第一本');
+    const b = Audiobook(id: 'same', sourceId: 'two', title: '第二本');
+    await app.addBooksToBookshelf([b, a]);
+    await app.setBookshelfViewMode('list');
+    await tester.pumpWidget(EchoShelfApp(controller: app));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('书架'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('第二本'), const Offset(-620, 0));
+    await tester.pumpAndSettle();
+    expect(app.bookshelf.map((it) => it.sourceId), ['one']);
+    expect(await app.removeShelfBook(b), isNull);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(app.bookshelf.map((it) => it.sourceId), ['one', 'two']);
+    await app.restoreShelfBook(b, 0);
+    expect(app.bookshelf.length, 2);
+    await app.setBookshelfViewMode('grid');
+    await tester.pumpAndSettle();
+    await tester.longPress(find.byType(BookCoverGridTile).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移出书架'));
+    await tester.pumpAndSettle();
+    expect(app.bookshelf.single.sourceId, 'two');
+    await app.setBookshelfViewMode('wave');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('管理 · 第二本').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移出书架'));
+    await tester.pumpAndSettle();
+    expect(app.bookshelf, isEmpty);
+    expect(find.text('书架还是空的'), findsOneWidget);
+    await tester.tap(find.text('撤销'));
+    await tester.pumpAndSettle();
+    expect(app.bookshelf.single.sourceId, 'two');
+  });
+
   testWidgets('personal feeds are opt-in, refresh on login and clear on logout',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
