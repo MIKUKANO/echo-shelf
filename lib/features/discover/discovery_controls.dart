@@ -7,13 +7,12 @@ class DiscoveryShortcuts extends StatelessWidget {
   const DiscoveryShortcuts(
       {super.key,
       required this.categories,
-      required this.accountFeeds,
       required this.rankings,
       required this.onCategory,
       required this.onRanking,
       required this.onFilter,
       required this.selected});
-  final List<DiscoveryFeed> categories, rankings, accountFeeds;
+  final List<DiscoveryFeed> categories, rankings;
   final ValueChanged<DiscoveryFeed> onCategory, onRanking;
   final DiscoveryFeed? selected;
   final VoidCallback onFilter;
@@ -99,10 +98,6 @@ class DiscoveryShortcuts extends StatelessWidget {
                     link('榜单', () => _choose(context, '全部榜单', rankings),
                         icon: CupertinoIcons.chart_bar,
                         active: rankings.contains(selected)),
-                  if (accountFeeds.isNotEmpty)
-                    link('个人', () => _choose(context, '音源书房', accountFeeds),
-                        icon: CupertinoIcons.person,
-                        active: accountFeeds.contains(selected)),
                 ]))),
         IconButton(
             tooltip: '筛选',

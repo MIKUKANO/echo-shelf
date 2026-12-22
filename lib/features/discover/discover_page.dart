@@ -21,9 +21,11 @@ class DiscoverPage extends StatefulWidget {
       {super.key,
       required this.controller,
       this.active = true,
+      this.library,
       this.onGoToSources});
   final AppController controller;
   final bool active;
+  final ({String sourceId, String feedId})? library;
   final VoidCallback? onGoToSources;
   @override
   State<DiscoverPage> createState() => _DiscoverPageState();
@@ -44,10 +46,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
   List<Audiobook> _books = const [];
   int _request = 0;
   List<DiscoveryFeed> _categories = const [], _rankings = const [];
-  DiscoveryFeed? _ranking, _category, _previousCategory;
-  List<DiscoveryFeed> _accountFeeds = const [];
+  DiscoveryFeed? _ranking, _category;
   int _accountVersion = 0;
-  bool get _personal => _accountFeeds.contains(_category);
+  bool get _personal => widget.library != null;
   bool _hasLatest = true, _hasSearch = true;
   String _period = '';
   final _scroll = ScrollController();
@@ -58,16 +59,21 @@ class _DiscoverPageState extends State<DiscoverPage> {
     final api = provider is DiscoveryProvider ? provider : null;
     _rankings = api?.rankings ?? const [];
     _categories = api?.categories ?? const [];
-    _accountFeeds = api is AccountLibraryProvider ? api.accountFeeds : const [];
-    _accountVersion =
-        source == null ? 0 : widget.controller.accountVersion(source.id);
-    _previousCategory = null;
     _hasLatest = api?.hasLatest ?? true;
     _hasSearch = api?.hasSearch ?? true;
     _ranking = _hasLatest ? null : _rankings.firstOrNull;
     _period = _ranking?.initialPeriod ?? '';
     _category =
         !_hasLatest && _ranking == null ? _categories.firstOrNull : null;
+    if (_personal) {
+      _category = api is AccountLibraryProvider
+          ? api.accountFeeds
+              .where((feed) => feed.id == widget.library!.feedId)
+              .firstOrNull
+          : null;
+      _ranking = null;
+      _hasSearch = false;
+    }
     _query = '';
     _searching = false;
     _search.clear();
@@ -95,9 +101,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   void _selectCategory(DiscoveryFeed? feed) {
     if (_category == feed) return;
-    if (_accountFeeds.contains(feed) && !_personal) {
-      _previousCategory = _category;
-    }
     _category = feed;
     _reloadFromTop();
   }
@@ -139,10 +142,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
   void _sync() {
     if (!widget.active) return;
     final sources = widget.controller.installedSources;
-    final next = sources.isEmpty
-        ? null
-        : sources.firstWhere((s) => s.id == _source?.id,
-            orElse: () => sources.first);
+    final next = _personal
+        ? sources
+            .where((source) => source.id == widget.library!.sourceId)
+            .firstOrNull
+        : sources.isEmpty
+            ? null
+            : sources.firstWhere((s) => s.id == _source?.id,
+                orElse: () => sources.first);
     if (next != _source) {
       setState(() => _configure(next));
       if (next != null) _load();
@@ -162,7 +169,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   Future<void> _load() async {
     final source = _source;
-    if (source == null) return;
+    if (source == null || (_personal && _category == null)) return;
     final request = ++_request;
     _accountVersion = widget.controller.accountVersion(source.id);
     final feed = _category ?? _ranking;
@@ -272,12 +279,21 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   Widget _browseHeader(SourceManifest source) {
     final category = _category;
+    if (_personal) {
+      return ArchiveSectionHeader(
+          title: category?.title ?? '音源书房',
+          trailing: _books.isNotEmpty && !_loading && !_login && _error == null
+              ? TextButton.icon(
+                  onPressed: _addPersonalToBookshelf,
+                  icon: const Icon(CupertinoIcons.bookmark, size: 14),
+                  label: const Text('加入书架'))
+              : null);
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (_query.isNotEmpty)
         ArchiveSectionHeader(title: '搜索结果', trailing: _count())
       else ...[
         DiscoveryShortcuts(
-            accountFeeds: _accountFeeds,
             categories: _categories,
             rankings: category == null ? const [] : _rankings,
             selected: category ?? _ranking,
@@ -287,24 +303,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
         if (category != null)
           ArchiveSectionHeader(
               title: category.title,
-              trailing: _personal
-                  ? Wrap(spacing: 2, children: [
-                      if (_books.isNotEmpty)
-                        TextButton.icon(
-                            onPressed: _addPersonalToBookshelf,
-                            icon: const Icon(CupertinoIcons.bookmark, size: 14),
-                            label: const Text('加入书架')),
-                      TextButton.icon(
-                          onPressed: () => _selectCategory(_previousCategory),
-                          icon: const Icon(CupertinoIcons.xmark, size: 14),
-                          label: const Text('返回书目'))
-                    ])
-                  : _hasLatest || _ranking != null
-                      ? TextButton.icon(
-                          onPressed: () => _selectCategory(null),
-                          icon: const Icon(CupertinoIcons.xmark, size: 14),
-                          label: const Text('退出分类'))
-                      : _count())
+              trailing: _hasLatest || _ranking != null
+                  ? TextButton.icon(
+                      onPressed: () => _selectCategory(null),
+                      icon: const Icon(CupertinoIcons.xmark, size: 14),
+                      label: const Text('退出分类'))
+                  : _count())
         else if (_rankings.isNotEmpty)
           DiscoveryTabs(
               rankings: _rankings,
@@ -349,6 +353,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
               label: const Text('听已缓存的书')));
 
   Widget _body(SourceManifest? source) {
+    if (_personal && (source == null || _category == null)) {
+      return const Center(child: Text('此音源或栏目已不可用'));
+    }
     if (source == null) {
       return Padding(
           padding: const EdgeInsets.only(top: 96),
@@ -446,25 +453,29 @@ class _DiscoverPageState extends State<DiscoverPage> {
                   centerTitle: false,
                   backgroundColor: ArchiveDesign.appBarBackground(context),
                   surfaceTintColor: Colors.transparent,
-                  title: _searching && source != null
-                      ? TextField(
-                          controller: _search,
-                          focusNode: _focus,
-                          onSubmitted: _submit,
-                          textInputAction: TextInputAction.search,
-                          decoration: InputDecoration(
-                              border: InputBorder.none,
-                              hintText: '搜索书名',
-                              suffixIcon: IconButton(
-                                  tooltip: '搜索',
-                                  onPressed: () => _submit(_search.text),
-                                  icon: const Icon(CupertinoIcons.search,
-                                      size: 19))))
-                      : InkWell(
-                          onTap: source == null ? null : _filters,
-                          borderRadius: BorderRadius.circular(8),
-                          child: ArchiveMasthead(
-                              title: '听屿', brand: true, code: source?.name)),
+                  title: _personal
+                      ? Text(source?.name ?? '音源书房')
+                      : _searching && source != null
+                          ? TextField(
+                              controller: _search,
+                              focusNode: _focus,
+                              onSubmitted: _submit,
+                              textInputAction: TextInputAction.search,
+                              decoration: InputDecoration(
+                                  border: InputBorder.none,
+                                  hintText: '搜索书名',
+                                  suffixIcon: IconButton(
+                                      tooltip: '搜索',
+                                      onPressed: () => _submit(_search.text),
+                                      icon: const Icon(CupertinoIcons.search,
+                                          size: 19))))
+                          : InkWell(
+                              onTap: source == null ? null : _filters,
+                              borderRadius: BorderRadius.circular(8),
+                              child: ArchiveMasthead(
+                                  title: '听屿',
+                                  brand: true,
+                                  code: source?.name)),
                   actions: [
                     if (_searching)
                       GlassIconChip(

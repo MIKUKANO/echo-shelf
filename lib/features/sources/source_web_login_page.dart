@@ -147,30 +147,18 @@ class _SourceWebLoginPageState extends State<SourceWebLoginPage>
       }
       return NavigationDecision.navigate;
     }
-    final allowedExternal = (_auth.webView?.allowExternalSchemes ?? const [])
-        .any((s) => s.split(':').first == uri.scheme);
-    final isThirdPartyScheme = const {
-      'qq',
-      'mqqapi',
-      'mqq',
-      'mqqopensdkapi',
-      'tim',
-      'weixin',
-      'wechat',
-      'sinaweibo',
-      'xiaomi',
-      'huawei',
-    }.contains(uri.scheme);
-    if (allowedExternal &&
-        isThirdPartyScheme &&
-        !_desktopMode &&
+    if (!_desktopMode &&
         !_launching &&
         !_paused &&
         mounted &&
-        (uri.scheme != 'qq' && uri.scheme != 'mqq' &&
-                uri.scheme != 'mqqapi' && uri.scheme != 'tim' ||
-            LoginNavigation.canOpenQQ(
-                _page, uri, Uri.parse(widget.manifest.baseUrl)))) {
+        LoginNavigation.canOpenExternal(
+          page: _page,
+          target: uri,
+          base: Uri.parse(widget.manifest.baseUrl),
+          mainFrame: request.isMainFrame,
+          methods: _auth.methods,
+          schemes: _auth.webView?.allowExternalSchemes ?? const [],
+        )) {
       _launching = true;
       _handoff = true;
       var opened = false;

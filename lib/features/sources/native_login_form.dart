@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/cupertino.dart';
@@ -13,6 +12,46 @@ import '../../core/theme/archive_design.dart';
 import '../../core/theme/glass_controls.dart';
 
 typedef LoginVerification = ({String ticket, String random});
+
+class _Consent extends StatelessWidget {
+  const _Consent(
+      this.native, this.busy, this.agreed, this.onChanged, this.onError);
+  final NativeLoginConfig native;
+  final bool busy, agreed;
+  final ValueChanged<bool> onChanged;
+  final VoidCallback onError;
+
+  Widget _link(String text, String url) => TextButton(
+        style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 4)),
+        onPressed: () async {
+          try {
+            if (await launchUrl(Uri.parse(url),
+                mode: LaunchMode.externalApplication)) {
+              return;
+            }
+          } catch (_) {
+            // Keep the form usable when no browser is installed.
+          }
+          onError();
+        },
+        child: Text(text),
+      );
+
+  @override
+  Widget build(BuildContext context) =>
+      Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Checkbox(
+            value: agreed,
+            semanticLabel: '已阅读并同意',
+            onChanged: busy ? null : (value) => onChanged(value == true)),
+        Text('同意', style: AppTypography.caption(context)),
+        if (native.termsUrl.isNotEmpty) _link('用户协议', native.termsUrl),
+        if (native.termsUrl.isNotEmpty && native.privacyUrl.isNotEmpty)
+          Text('和', style: AppTypography.caption(context)),
+        if (native.privacyUrl.isNotEmpty) _link('隐私政策', native.privacyUrl),
+      ]);
+}
 
 class NativeLoginForm extends StatefulWidget {
   const NativeLoginForm({
@@ -56,9 +95,13 @@ class _NativeLoginFormState extends State<NativeLoginForm> {
       _error = null;
     });
     try {
-      final proof = await Navigator.of(context).push<LoginVerification>(
-          MaterialPageRoute(
-              builder: (_) => NativeLoginChallenge(manifest: widget.manifest)));
+      final appId = widget.manifest.nativeLogin!.captchaAppId;
+      final proof = appId.isEmpty
+          ? (ticket: '', random: '')
+          : await Navigator.of(context).push<LoginVerification>(
+              MaterialPageRoute(
+                  builder: (_) => NativeLoginChallenge(
+                      manifest: widget.manifest, appId: appId)));
       if (proof == null || !mounted) return;
       final password = _password.text;
       _password.clear();
@@ -69,26 +112,8 @@ class _NativeLoginFormState extends State<NativeLoginForm> {
     }
   }
 
-  Widget _link(String text, String url) => TextButton(
-        style: TextButton.styleFrom(
-            padding: const EdgeInsets.symmetric(horizontal: 4)),
-        onPressed: () async {
-          try {
-            if (await launchUrl(Uri.parse(url),
-                mode: LaunchMode.externalApplication)) {
-              return;
-            }
-          } catch (_) {
-            // Keep the form usable when no browser is installed.
-          }
-          if (mounted) setState(() => _error = '无法打开协议，请稍后重试');
-        },
-        child: Text(text),
-      );
-
   @override
   Widget build(BuildContext context) {
-    final native = widget.manifest.nativeLogin!;
     final busy = widget.busy || _verifying;
     return ArchivePanel(
       padding: const EdgeInsets.all(14),
@@ -120,18 +145,10 @@ class _NativeLoginFormState extends State<NativeLoginForm> {
                 onPressed: () => setState(() => _obscure = !_obscure),
               )),
         ),
-        Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Checkbox(
-              value: _agreed,
-              semanticLabel: '已阅读并同意',
-              onChanged: busy
-                  ? null
-                  : (value) => setState(() => _agreed = value == true)),
-          Text('同意', style: AppTypography.caption(context)),
-          _link('用户协议', native.termsUrl),
-          Text('和', style: AppTypography.caption(context)),
-          _link('隐私政策', native.privacyUrl),
-        ]),
+        _Consent(widget.manifest.nativeLogin!, busy, _agreed,
+            (value) => setState(() => _agreed = value), () {
+          if (mounted) setState(() => _error = '无法打开协议，请稍后重试');
+        }),
         if (_error != null)
           Text(_error!,
               style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -169,7 +186,7 @@ class _PhoneCodeLoginFormState extends State<PhoneCodeLoginForm> {
   final _code = TextEditingController();
   Timer? _timer;
   int _seconds = 0;
-  bool _verifying = false;
+  bool _agreed = false, _verifying = false;
   String? _error;
 
   @override
@@ -183,6 +200,10 @@ class _PhoneCodeLoginFormState extends State<PhoneCodeLoginForm> {
   Future<void> _sendCode() async {
     if (_verifying || widget.busy || _seconds > 0) return;
     final phone = _phone.text.trim();
+    if (!_agreed) {
+      setState(() => _error = '请先阅读并同意协议');
+      return;
+    }
     if (phone.isEmpty) {
       setState(() => _error = '请输入手机号');
       return;
@@ -192,9 +213,13 @@ class _PhoneCodeLoginFormState extends State<PhoneCodeLoginForm> {
       _error = null;
     });
     try {
-      final proof = await Navigator.of(context).push<LoginVerification>(
-          MaterialPageRoute(
-              builder: (_) => NativeLoginChallenge(manifest: widget.manifest)));
+      final appId = widget.manifest.nativeLogin!.phoneCode!.captchaAppId;
+      final proof = appId.isEmpty
+          ? (ticket: '', random: '')
+          : await Navigator.of(context).push<LoginVerification>(
+              MaterialPageRoute(
+                  builder: (_) => NativeLoginChallenge(
+                      manifest: widget.manifest, appId: appId)));
       if (proof == null || !mounted) return;
       await widget.onRequestCode(phone, proof.ticket, proof.random);
       if (!mounted) return;
@@ -219,6 +244,10 @@ class _PhoneCodeLoginFormState extends State<PhoneCodeLoginForm> {
     if (_verifying || widget.busy) return;
     final phone = _phone.text.trim();
     final code = _code.text.trim();
+    if (!_agreed) {
+      setState(() => _error = '请先阅读并同意协议');
+      return;
+    }
     if (phone.isEmpty || code.isEmpty) {
       setState(() => _error = '请输入手机号和验证码');
       return;
@@ -265,11 +294,16 @@ class _PhoneCodeLoginFormState extends State<PhoneCodeLoginForm> {
               labelText: '短信验证码',
               prefixIcon: Icon(CupertinoIcons.number_circle)),
         ),
+        _Consent(widget.manifest.nativeLogin!, busy, _agreed,
+            (value) => setState(() => _agreed = value), () {
+          if (mounted) setState(() => _error = '无法打开协议，请稍后重试');
+        }),
         if (_error != null)
           Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(_error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error))),
+                  style:
+                      TextStyle(color: Theme.of(context).colorScheme.error))),
         const SizedBox(height: 10),
         GlassPillButton(
             label: busy ? '正在处理…' : '登录',
@@ -283,7 +317,9 @@ class _PhoneCodeLoginFormState extends State<PhoneCodeLoginForm> {
 
 /// Only the interactive challenge runs here. The form and POST are native.
 class NativeLoginChallenge extends StatefulWidget {
-  const NativeLoginChallenge({required this.manifest});
+  const NativeLoginChallenge(
+      {super.key, required this.manifest, required this.appId});
+  final String appId;
   final SourceManifest manifest;
 
   @override
@@ -342,7 +378,7 @@ class _ChallengeState extends State<NativeLoginChallenge> {
   }
 
   Future<void> _start() async {
-    final appId = widget.manifest.nativeLogin!.captchaAppId;
+    final appId = widget.appId;
     _timer = Timer(const Duration(minutes: 2), _fail);
     try {
       await _web.setJavaScriptMode(JavaScriptMode.unrestricted);

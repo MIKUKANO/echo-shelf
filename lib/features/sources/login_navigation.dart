@@ -11,12 +11,44 @@ abstract final class LoginNavigation {
       page.origin == base.origin;
 
   static const qqSchemes = {
+    'qq',
     'mqqapi',
     'mqq',
     'mqqopensdkapi',
     'wtloginmqq2',
     'tim'
   };
+
+  static bool canOpenExternal({
+    required Uri? page,
+    required Uri target,
+    required Uri base,
+    required bool mainFrame,
+    required List<String> methods,
+    required List<String> schemes,
+  }) {
+    if (!mainFrame ||
+        page == null ||
+        page.scheme != 'https' ||
+        page.port != 443 ||
+        page.userInfo.isNotEmpty ||
+        target.host.isEmpty ||
+        target.userInfo.isNotEmpty ||
+        !schemes.contains('${target.scheme}://')) {
+      return false;
+    }
+    if (qqSchemes.contains(target.scheme)) {
+      return methods.contains('qq') && canOpenQQ(page, target, base);
+    }
+    final (method, host) = switch (target.scheme) {
+      'weixin' || 'wechat' => ('wechat', 'open.weixin.qq.com'),
+      'sinaweibo' => ('weibo', 'api.weibo.com'),
+      _ => ('', ''),
+    };
+    return method.isNotEmpty &&
+        methods.contains(method) &&
+        (sameSite(page, base) || page.host == host);
+  }
 
   static bool canOpenQQ(Uri? page, Uri target, Uri base) {
     if (page == null ||

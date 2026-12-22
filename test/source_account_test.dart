@@ -53,6 +53,18 @@ Map<String, dynamic> _spec() => {
           {'key': 'cookie', 'label': '会话', 'secret': true, 'required': true}
         ],
         'nativeLogin': {
+          'phoneCode': {
+            'requestPath': '/send.action',
+            'requestBaseUrl': 'https://sms.example.org',
+            'requestFields': {
+              'phone': 'number',
+              'ticket': 'proof',
+              'random': 'nonce',
+              'loginKey': 'key'
+            },
+            'path': '/sms',
+            'fields': {'phone': 'number', 'code': 'pin', 'loginKey': 'key'},
+          },
           'format': 'base64_json',
           'path': '/login',
           'captchaAppId': '123456',
@@ -142,6 +154,87 @@ void main() {
     final insecure = _spec()..['baseUrl'] = 'http://audio.example.org/api';
     expect(SourceManifest.fromJson(insecure).supportsProgressSync, isFalse);
     expect(SourceManifest.fromJson(insecure).nativeLogin, isNull);
+  });
+
+  test('plain form login submits form fields without URL parameters', () async {
+    final data = _spec();
+    data['auth']['nativeLogin']['format'] = 'form';
+    final source = SourceManifest.fromJson(data);
+    final app = await _controller(source, (request) async {
+      if (request.url.path == '/api/login') {
+        expect(request.bodyFields['user'], 'reader');
+        expect(request.url.query, isEmpty);
+        return _json({'status': 0},
+            headers: {'set-cookie': 'session=verified; Secure'});
+      }
+      return _json({'status': 0, 'id': 72, 'name': '测试'});
+    });
+    final profile = await app.signInToSource(source,
+        account: 'reader',
+        password: 'sample',
+        ticket: 'proof',
+        random: 'value');
+    expect(profile['nickname'], '测试');
+  });
+
+  test('invalid optional SMS declarations leave password login available', () {
+    final sms = manifest.nativeLogin!.phoneCode!;
+    for (final changes in [
+      {'requestPath': '//example.org/send'},
+      {'path': '/a/../login'},
+      {'path': '/a//login'},
+      {'requestPath': '/./code'},
+      {
+        'requestExtraFields': {'number': 'wrong'}
+      },
+      {
+        'extraFields': {'pin': 'wrong'}
+      },
+      {
+        'fields': {...sms.fields, 'code': 'number'}
+      },
+      {
+        'requestFields': {...sms.requestFields, 'random': 'proof'}
+      },
+    ]) {
+      final source = _spec();
+      source['auth']['nativeLogin']['phoneCode'].addAll(changes);
+      final native = SourceManifest.fromJson(source).nativeLogin;
+      expect(native?.path, '/login');
+      expect(native!.phoneCode, isNull);
+    }
+  });
+
+  test('SMS uses separate endpoints and verifies the session before saving',
+      () async {
+    final requests = <String>[];
+    final app = await _controller(manifest, (request) async {
+      requests.add(request.url.path);
+      expect(request.followRedirects, isFalse);
+      if (request.url.path == '/send.action') {
+        expect(request.url.host, 'sms.example.org');
+        expect(request.url.queryParameters['number'], '123456');
+        expect(request.headers.containsKey('Cookie'), isFalse);
+        return _json({'status': 0});
+      }
+      if (request.url.path == '/api/sms') {
+        expect(request.method, 'POST');
+        expect(
+            request.bodyFields, {'number': '123456', 'pin': '0123', 'key': ''});
+        return _json({'status': 0},
+            headers: {'set-cookie': 'session=verified; Secure'});
+      }
+      expect(request.headers['cookie'], 'session=verified');
+      return _json({'status': 0, 'id': 72, 'name': '测试'});
+    });
+    await app.requestSourcePhoneCode(manifest,
+        phone: '123456', ticket: '', random: '');
+    expect(await app.readSourceConfig('sample'), isEmpty);
+    await app.signInToSourceWithPhoneCode(manifest,
+        phone: '123456', code: '0123');
+    expect(requests, ['/send.action', '/api/sms', '/api/me']);
+    expect(
+        await app.readSourceConfig('sample'), {'cookie': 'session=verified'});
   });
 
   test(
@@ -359,6 +452,10 @@ void main() {
     expect(find.text('密码'), findsOneWidget);
     await tap('验证并登录');
     expect(find.text('请先阅读并同意协议'), findsOneWidget);
+    await tap('短信登录');
+    await tap('获取验证码');
+    expect(find.text('请先阅读并同意协议'), findsOneWidget);
+    expect(find.text('短信验证码'), findsOneWidget);
     await tap('网页登录');
     expect(find.text('打开网页登录'), findsOneWidget);
     expect(find.text('密码'), findsNothing);

@@ -124,7 +124,7 @@ class _SourceConfigState extends State<_SourceConfig> {
 
   Future<void> _requestPhoneCode(
       String phone, String ticket, String random) async {
-    if (_busy) return;
+    if (_busy) throw StateError('正在处理');
     setState(() {
       _busy = true;
       _message = null;
@@ -133,9 +133,6 @@ class _SourceConfigState extends State<_SourceConfig> {
       await controller.requestSourcePhoneCode(manifest,
           phone: phone, ticket: ticket, random: random);
       if (mounted) _message = '验证码已发送，请查看短信';
-    } catch (_) {
-      if (mounted) _message = '验证码发送失败，请稍后重试';
-      rethrow;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -259,12 +256,10 @@ class _SourceConfigState extends State<_SourceConfig> {
           segments: [
             if (_native)
               const GlassSegment(value: _Method.native, label: '账号密码'),
-            if (_phone)
-              const GlassSegment(value: _Method.phone, label: '短信登录'),
+            if (_phone) const GlassSegment(value: _Method.phone, label: '短信登录'),
             if (_web)
               GlassSegment(
-                  value: _Method.web,
-                  label: _native ? '网页登录/第三方' : 'App 内登录'),
+                  value: _Method.web, label: _native ? '网页登录' : 'App 内登录'),
             if (!_native)
               const GlassSegment(value: _Method.clipboard, label: '剪贴板导入'),
             GlassSegment(
@@ -280,6 +275,11 @@ class _SourceConfigState extends State<_SourceConfig> {
               busy: _busy,
               onRequestCode: _requestPhoneCode,
               onSubmit: _signInPhone),
+        if (_method == _Method.web &&
+            manifest.auth.methods.contains('web_oauth'))
+          const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: Text('在音源登录页选择第三方账号，可用方式以页面实际显示为准。')),
         if (_method == _Method.web)
           Wrap(spacing: 8, runSpacing: 8, children: [
             GlassPillButton(

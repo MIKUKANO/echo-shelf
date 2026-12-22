@@ -476,7 +476,8 @@ void main() {
     await tester.pumpWidget(EchoShelfApp(controller: app));
     await tester.pumpAndSettle();
     expect(urls, ['/latest']);
-    await tester.tap(find.text('个人'));
+    expect(find.text('个人'), findsNothing);
+    await tester.tap(find.text('书架'));
     await tester.pumpAndSettle();
     expect(find.text('最近收听'), findsNothing);
     await tester.tap(find.text('我的收藏'));
@@ -491,7 +492,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('我的云端藏书'), findsNothing);
     expect(find.text('登录'), findsOneWidget);
-    await tester.tap(find.text('返回书目'));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('发现'));
     await tester.pumpAndSettle();
     expect(find.text('公开书目'), findsWidgets);
   });

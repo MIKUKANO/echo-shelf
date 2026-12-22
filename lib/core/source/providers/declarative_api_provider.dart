@@ -408,6 +408,7 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
       value = value.replaceAll('{random}', random);
       values[entry.key] = value;
     }
+    final asForm = config.format == 'form' || config.format == 'md5_form';
     final response = await _requestAndValidate(
       method: config.method,
       path: config.path,
@@ -415,8 +416,8 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
       creds: const {},
       strict: true,
       baseUrlOverride: config.baseUrl,
-      formBody: config.format.endsWith('_form') ? values : null,
-      body: config.format.endsWith('_form') ? null : values,
+      formBody: asForm ? values : null,
+      body: asForm ? null : values,
       receiveCookies: cookies,
     );
     if (cookies.isEmpty && config.sessionPath.isNotEmpty) {

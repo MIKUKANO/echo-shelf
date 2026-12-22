@@ -121,7 +121,6 @@ class NativeLoginConfig {
     final sessionCookieName =
         (raw['sessionCookieName'] ?? 'token').toString().trim();
     final phoneCode = NativePhoneCodeConfig.parse(raw['phoneCode']);
-    if (raw['phoneCode'] != null && phoneCode == null) return null;
     if (path is! String ||
         !RegExp(r'^/[a-zA-Z0-9_/-]+$').hasMatch(path) ||
         path.startsWith('//') ||
@@ -218,22 +217,31 @@ class NativePhoneCodeConfig {
   final String sessionPath, sessionCookieName;
 
   static NativePhoneCodeConfig? parse(Object? raw) {
-    if (raw is! Map) return null;
+    if (raw is! Map) {
+      return null;
+    }
     String text(String key, [String fallback = '']) =>
         (raw[key] ?? fallback).toString().trim();
-    bool validPath(Object? value) => value is String &&
-        RegExp(r'^/[a-zA-Z0-9_./-]+$').hasMatch(value);
+    bool validPath(Object? value) =>
+        value is String &&
+        RegExp(r'^/[a-zA-Z0-9_./-]+$').hasMatch(value) &&
+        !value.contains('//') &&
+        !value.split('/').any((part) => part == '.' || part == '..');
     Map<String, String>? names(Object? value, List<String> required) {
-      if (value is! Map) return null;
+      if (value is! Map || value.length != required.length) return null;
       final result = <String, String>{};
       for (final key in required) {
         final name = value[key];
         if (name is! String ||
-            !RegExp(r'^[a-zA-Z][a-zA-Z0-9_]*$').hasMatch(name)) return null;
+            result.containsValue(name) ||
+            !RegExp(r'^[a-zA-Z][a-zA-Z0-9_]*$').hasMatch(name)) {
+          return null;
+        }
         result[key] = name;
       }
       return result;
     }
+
     Map<String, String>? extras(Object? value) {
       if (value == null) return <String, String>{};
       if (value is! Map) return null;
@@ -242,16 +250,30 @@ class NativePhoneCodeConfig {
         final key = entry.key.toString();
         final val = entry.value;
         if (!RegExp(r'^[a-zA-Z][a-zA-Z0-9_]*$').hasMatch(key) ||
-            val is! String || val.length > 256) return null;
+            val is! String ||
+            val.length > 256) {
+          return null;
+        }
         result[key] = val;
       }
       return result;
     }
 
-    final requestFields = names(raw['requestFields'],
-        const ['phone', 'ticket', 'random', 'loginKey']);
-    final loginFields = names(
-        raw['fields'], const ['phone', 'code', 'loginKey']);
+    for (final key in const [
+      'requestMethod',
+      'method',
+      'format',
+      'requestBaseUrl',
+      'captchaAppId',
+      'sessionCookieName',
+      'sessionPath'
+    ]) {
+      if (raw.containsKey(key) && raw[key] is! String) return null;
+    }
+    final requestFields = names(
+        raw['requestFields'], const ['phone', 'ticket', 'random', 'loginKey']);
+    final loginFields =
+        names(raw['fields'], const ['phone', 'code', 'loginKey']);
     final requestExtra = extras(raw['requestExtraFields']);
     final loginExtra = extras(raw['extraFields']);
     final requestMethod = text('requestMethod', 'GET').toUpperCase();
@@ -265,11 +287,18 @@ class NativePhoneCodeConfig {
         loginFields == null ||
         requestExtra == null ||
         loginExtra == null ||
+        requestFields.values.any(requestExtra.containsKey) ||
+        loginFields.values.any(loginExtra.containsKey) ||
+        !RegExp(r'^[A-Za-z][A-Za-z0-9_-]*$')
+            .hasMatch(text('sessionCookieName', 'token')) ||
+        text('sessionPath').length > 256 ||
         !const {'GET', 'POST'}.contains(requestMethod) ||
         method != 'POST' ||
         !const {'form', 'json'}.contains(format) ||
-        (captchaAppId.isNotEmpty &&
-            !RegExp(r'^\d{6,15}$').hasMatch(captchaAppId))) return null;
+        (raw.containsKey('captchaAppId') &&
+            !RegExp(r'^\d{6,15}$').hasMatch(captchaAppId))) {
+      return null;
+    }
     final requestBase = Uri.tryParse(requestBaseUrl);
     if (requestBaseUrl.isNotEmpty &&
         (requestBase == null ||
@@ -277,7 +306,9 @@ class NativePhoneCodeConfig {
             requestBase.host.isEmpty ||
             requestBase.userInfo.isNotEmpty ||
             requestBase.hasQuery ||
-            requestBase.hasFragment)) return null;
+            requestBase.hasFragment)) {
+      return null;
+    }
     return NativePhoneCodeConfig._(
       requestPath: text('requestPath'),
       requestBaseUrl: requestBaseUrl,
@@ -291,9 +322,7 @@ class NativePhoneCodeConfig {
       format: format,
       captchaAppId: captchaAppId,
       sessionPath: text('sessionPath'),
-      sessionCookieName: text('sessionCookieName', 'token').isEmpty
-          ? 'token'
-          : text('sessionCookieName', 'token'),
+      sessionCookieName: text('sessionCookieName', 'token'),
     );
   }
 

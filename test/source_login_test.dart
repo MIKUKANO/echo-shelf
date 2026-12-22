@@ -41,6 +41,38 @@ void main() {
         isFalse);
   });
 
+  test('external login needs the declared method, scheme and top-level origin',
+      () {
+    bool allow(String page, String scheme,
+            {bool main = true,
+            List<String> methods = const ['qq', 'wechat', 'weibo'],
+            bool declared = true}) =>
+        LoginNavigation.canOpenExternal(
+            page: Uri.parse(page),
+            target: Uri.parse('$scheme://login/start'),
+            mainFrame: main,
+            methods: methods,
+            base: Uri.parse('https://audio.example.org/api'),
+            schemes: declared ? ['$scheme://'] : []);
+    const login = 'https://audio.example.org/login';
+    for (final scheme in [
+      ...LoginNavigation.qqSchemes,
+      'weixin',
+      'wechat',
+      'sinaweibo'
+    ]) {
+      expect(allow(login, scheme), isTrue);
+      expect(allow(login, scheme, main: false), isFalse);
+      expect(allow(login, scheme, methods: []), isFalse);
+      expect(allow(login, scheme, declared: false), isFalse);
+      expect(allow('https://unknown.example.org', scheme), isFalse);
+    }
+    expect(allow('https://open.weixin.qq.com', 'weixin'), isTrue);
+    expect(allow('https://open.weixin.qq.com', 'mqqapi'), isFalse);
+    expect(allow('https://open.weixin.qq.com.evil.example', 'wechat'), isFalse);
+    expect(allow(login, 'intent'), isFalse);
+  });
+
   test('guest replies cannot be saved as completed sign-ins', () async {
     const manifest = SourceManifest(
         id: 'demo-api',

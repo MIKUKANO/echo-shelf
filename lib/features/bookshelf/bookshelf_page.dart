@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_controller.dart';
 import '../../core/models/audiobook.dart';
+import '../../core/source/audio_source_provider.dart';
+import '../discover/discover_page.dart';
 import '../../core/player/duration_formatter.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/archive_design.dart';
@@ -25,6 +27,43 @@ class BookshelfPage extends StatefulWidget {
 }
 
 class _BookshelfPageState extends State<BookshelfPage> {
+  Widget _libraryLinks() {
+    final links = <Widget>[];
+    for (final source in widget.controller.installedSources) {
+      final provider = widget.controller.providerFor(source.id);
+      if (provider is! AccountLibraryProvider) continue;
+      final feeds = provider.accountFeeds;
+      if (feeds.isEmpty) continue;
+      links.add(Text(source.name, style: AppTypography.caption(context)));
+      for (final feed in feeds) {
+        links.add(ActionChip(
+          avatar: Icon(
+              feed.id == 'collection'
+                  ? CupertinoIcons.heart
+                  : CupertinoIcons.clock,
+              size: 16),
+          label: Text(feed.title),
+          tooltip: source.name,
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => Scaffold(
+                  body: DiscoverPage(
+                      controller: widget.controller,
+                      library: (sourceId: source.id, feedId: feed.id))))),
+        ));
+      }
+    }
+    if (links.isEmpty) return const SizedBox.shrink();
+    return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+        child: Row(children: [
+          const Icon(CupertinoIcons.person_crop_circle,
+              size: 18, semanticLabel: '音源书房'),
+          for (final link in links)
+            Padding(padding: const EdgeInsets.only(left: 10), child: link)
+        ]));
+  }
+
   Future<void> _showAddLocalFolderDialog() async {
     final pathController = TextEditingController();
     final action = await showDialog<String>(
@@ -202,6 +241,7 @@ class _BookshelfPageState extends State<BookshelfPage> {
                 const SizedBox(width: 16),
               ],
             ),
+            SliverToBoxAdapter(child: _libraryLinks()),
             if (recent != null)
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(24, 12, 24, 10),
