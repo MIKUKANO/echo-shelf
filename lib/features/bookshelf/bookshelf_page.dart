@@ -371,18 +371,36 @@ class _BookshelfPageState extends State<BookshelfPage> {
                           SizedBox(
                             width: 54,
                             height: 72,
-                            child: BookCoverImage(book: recent.book),
+                            child: BookPlayButton(
+                              controller: widget.controller,
+                              book: recent.book,
+                              cover: BookCoverImage(book: recent.book),
+                            ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('继续收听',
-                                    style: AppTypography.caption(context)
-                                        .copyWith(
-                                            color: colorScheme.primary,
-                                            fontWeight: FontWeight.w600)),
+                                Row(children: [
+                                  Expanded(
+                                      child: Text('继续收听',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: AppTypography.caption(context)
+                                              .copyWith(
+                                                  color: colorScheme.primary,
+                                                  fontWeight:
+                                                      FontWeight.w600))),
+                                  if (recent.positionMs > 0)
+                                    Text(
+                                        formatPlaybackDuration(Duration(
+                                            milliseconds: recent.positionMs)),
+                                        style: AppTypography.caption(context)
+                                            .copyWith(fontFeatures: const [
+                                          FontFeature.tabularFigures()
+                                        ])),
+                                ]),
                                 const SizedBox(height: 4),
                                 Text(
                                   recent.book.title,
@@ -395,9 +413,9 @@ class _BookshelfPageState extends State<BookshelfPage> {
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  '第${recent.chapterIndex + 1}章 · '
-                                  '${recent.chapterTitle} '
-                                  '(${formatPlaybackDuration(Duration(milliseconds: recent.positionMs))})',
+                                  recent.chapterTitle.trim().isEmpty
+                                      ? '第${recent.chapterIndex + 1}章'
+                                      : recent.chapterTitle.trim(),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: AppTypography.caption(context),
@@ -405,15 +423,6 @@ class _BookshelfPageState extends State<BookshelfPage> {
                               ],
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          DecoratedBox(
-                              decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: colorScheme.primaryContainer),
-                              child: BookPlayButton(
-                                  controller: widget.controller,
-                                  book: recent.book,
-                                  inList: true)),
                         ],
                       ),
                     ),

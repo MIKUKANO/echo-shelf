@@ -559,6 +559,16 @@ void main() {
         File('${root.path}/$id.mp3')..writeAsStringSync('ID3...')
     ];
     SharedPreferences.setMockInitialValues({
+      'echo_playback_history_v1': jsonEncode([
+        {
+          'book': book.toJson(),
+          'chapterId': '2',
+          'chapterIndex': 1,
+          'chapterTitle': '第二章 · 归途',
+          'positionMs': 8500,
+          'playedAt': '2026-01-01T08:00:00'
+        }
+      ]),
       'echo_book_progress_sample::b':
           jsonEncode({'bookId': 'b', 'chapterId': '2', 'positionMs': 8500}),
       'echo_cached_chapters_v1': jsonEncode([
@@ -608,9 +618,12 @@ void main() {
             of: find.byType(ArchiveWaveShelf),
             matching: find.byTooltip(playLabel)),
         findsNothing);
-    await tester.ensureVisible(find.byTooltip(playLabel).first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip(playLabel).hitTestable().first);
+    final resume = find.byTooltip('继续收听 · 缓存藏书');
+    expect(find.text('00:08'), findsWidgets);
+    expect(find.descendant(of: resume, matching: find.byType(BookCoverImage)),
+        findsOneWidget);
+    expect(tester.getSize(resume), const Size(54, 72));
+    await tester.tap(resume);
     await tester.pumpAndSettle();
     expect(find.byType(FullPlayerPage), findsOneWidget);
     expect(find.byType(BookDetailPage, skipOffstage: false), findsNothing);

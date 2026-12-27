@@ -207,6 +207,163 @@ void main() {
     }
   });
 
+  test(
+      'SMS uses one country code and preserves the challenge in a single request',
+      () async {
+    final spec = _spec();
+    final sms = spec['auth']['nativeLogin']['phoneCode'] as Map;
+    sms.remove('requestBaseUrl');
+    sms['requestFields'].remove('loginKey');
+    sms['requestCountryCode'] = '+86';
+    sms['requestExtraFields'] = {'copy': '{phone}'};
+    sms['captchaAppId'] = '123456';
+    final source = SourceManifest.fromJson(spec);
+    final restored =
+        SourceManifest.fromJson(jsonDecode(jsonEncode(source.toJson())));
+    final config = restored.nativeLogin!.phoneCode!;
+    for (final input in [
+      '12345678901',
+      '+86-12345678901',
+      '0086 123 4567 8901'
+    ]) {
+      expect(config.requestNumber(input), '+86-12345678901');
+      expect(config.localNumber(input), '12345678901');
+    }
+    expect(config.requestNumber('+1-12345678901'), isEmpty);
+    expect(config.requestNumber('123456'), isEmpty);
+    expect(config.requestNumber('+86-+86-12345678901'), isEmpty);
+    var calls = 0;
+    final app = await _controller(restored, (request) async {
+      calls++;
+      expect(request.method, 'GET');
+      expect(request.url.host, 'audio.example.org');
+      expect(request.url.path, '/api/send.action');
+      expect(request.url.queryParameters, {
+        'number': '+86-12345678901',
+        'copy': '+86-12345678901',
+        'proof': 'sample+test/=',
+        'nonce': 'a+b'
+      });
+      expect(request.followRedirects, isFalse);
+      expect(request.headers.containsKey('Cookie'), isFalse);
+      return _json({'status': 0});
+    });
+    await expectLater(
+        app.requestSourcePhoneCode(restored,
+            phone: '12345678901', ticket: '', random: ''),
+        throwsA(isA<SourceAuthExpiredException>()));
+    expect(calls, 0);
+    await app.requestSourcePhoneCode(restored,
+        phone: '+86 12345678901', ticket: 'sample+test/=', random: 'a+b');
+    expect(calls, 1);
+    expect(await app.readSourceConfig('sample'), isEmpty);
+  });
+
+  testWidgets(
+      'SMS rejection keeps native form and does not start the countdown or retry',
+      (tester) async {
+    var requests = 0;
+    final app = await _controller(manifest, (request) async {
+      requests++;
+      if (requests == 1) {
+        return _json({'status': 483, 'msg': 'private server message'});
+      }
+      return _json({'status': 0});
+    });
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Builder(
+                builder: (context) => TextButton(
+                    onPressed: () =>
+                        showSourceConfigSheet(context, app, manifest),
+                    child: const Text('配置'))))));
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('配置'));
+    await tap(find.text('短信登录'));
+    await tester.enterText(
+        find.widgetWithText(TextField, '手机号'), '12345678901');
+    await tap(find.byType(Checkbox));
+    await tap(find.text('获取验证码'));
+    await tester.pump(const Duration(seconds: 3));
+    expect(requests, 1);
+    expect(find.textContaining('483'), findsOneWidget);
+    expect(find.textContaining('private server message'), findsNothing);
+    expect(find.text('获取验证码'), findsOneWidget);
+    expect(find.text('短信验证码'), findsOneWidget);
+    expect(find.text('验证码已发送，请查看短信'), findsNothing);
+    await tap(find.text('获取验证码'));
+    expect(requests, 2);
+    expect(find.textContaining('483'), findsNothing);
+    expect(find.text('验证码已发送，请查看短信'), findsOneWidget);
+    expect(find.text('获取验证码'), findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+    expect(requests, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(await app.readSourceConfig('sample'), isEmpty);
+  });
+
+  const catalog = String.fromEnvironment('SOURCE_INDEX');
+  if (catalog.isNotEmpty) {
+    test('installed catalog keeps SMS request mapping on rejection and retry',
+        () async {
+      final raw = jsonDecode(await File(catalog).readAsString());
+      for (final item in raw['sources'] as List) {
+        final sms = item['auth']?['nativeLogin']?['phoneCode'];
+        if (sms == null ||
+            sms['requestCountryCode'] != '+86' ||
+            (sms['requestMethod'] ?? 'GET') != 'GET') {
+          continue;
+        }
+        final source = SourceManifest.fromJson(item);
+        final installed =
+            SourceManifest.fromJson(jsonDecode(jsonEncode(source.toJson())));
+        final fields = sms['requestFields'];
+        final endpoint =
+            (sms['requestBaseUrl'] ?? item['baseUrl']) + sms['requestPath'];
+        final status = item['rules']['statusField'] as String;
+        final success = item['rules']['successValues'].first;
+        var calls = 0;
+        const number = '+86-12345678901';
+        final app = await _controller(installed, (request) async {
+          calls++;
+          expect(request.method, 'GET');
+          expect(request.url.toString().split('?').first, endpoint);
+          expect(request.url.queryParameters, {
+            fields['phone']: number,
+            fields['ticket']: 'proof+$calls/=',
+            fields['random']: 'nonce+$calls',
+            if (fields['loginKey'] != null) fields['loginKey']: '',
+            for (final entry in (sms['requestExtraFields'] ?? {}).entries)
+              entry.key: entry.value
+                  .replaceAll('{phone}', number)
+                  .replaceAll('{ticket}', 'proof+$calls/=')
+                  .replaceAll('{random}', 'nonce+$calls'),
+          });
+          expect(request.headers.containsKey('Cookie'), isFalse);
+          expect(request.followRedirects, isFalse);
+          return _json({status: calls == 1 ? 483 : success});
+        });
+        Future<void> send(int attempt) => app.requestSourcePhoneCode(installed,
+            phone: '12345678901',
+            ticket: 'proof+$attempt/=',
+            random: 'nonce+$attempt');
+        await expectLater(
+            send(1),
+            throwsA(isA<SourceAuthExpiredException>()
+                .having((e) => e.message, 'status', contains('483'))));
+        expect(calls, 1);
+        await send(2);
+        expect(calls, 2);
+        expect(await app.readSourceConfig(installed.id), isEmpty);
+      }
+    });
+  }
+
   test('SMS uses separate endpoints and verifies the session before saving',
       () async {
     final requests = <String>[];

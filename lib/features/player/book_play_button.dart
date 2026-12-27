@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_controller.dart';
 import '../../core/models/audiobook.dart';
 import '../../core/source/audio_source_provider.dart';
+import '../../core/theme/archive_design.dart';
 import '../sources/source_config_sheet.dart';
 import '../downloads/downloads_page.dart';
 import 'full_player_page.dart';
@@ -14,10 +15,14 @@ class BookPlayButton extends StatefulWidget {
       {super.key,
       required this.controller,
       required this.book,
+      this.cover,
       this.inList = false,
       this.compact = false});
   final AppController controller;
   final Audiobook book;
+
+  /// In a compact resume card the cover itself is the play target.
+  final Widget? cover;
   final bool inList, compact;
   @override
   State<BookPlayButton> createState() => _BookPlayButtonState();
@@ -138,6 +143,36 @@ class _BookPlayButtonState extends State<BookPlayButton> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final cover = widget.cover;
+    if (cover != null) {
+      return Tooltip(
+          message: '继续收听 · ${widget.book.title}',
+          child: Semantics(
+              button: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _busy ? null : _play,
+                child: Stack(fit: StackFit.expand, children: [
+                  cover,
+                  const DecoratedBox(
+                      decoration: BoxDecoration(
+                    color: Color(0x52000000),
+                    borderRadius: BorderRadius.all(
+                        Radius.circular(ArchiveDesign.coverRadius)),
+                  )),
+                  Center(
+                      child: _busy
+                          ? const CupertinoActivityIndicator(
+                              color: Colors.white, radius: 8)
+                          : const Icon(CupertinoIcons.play_fill,
+                              color: Colors.white,
+                              size: 19,
+                              shadows: [
+                                  Shadow(blurRadius: 5, color: Colors.black54)
+                                ])),
+                ]),
+              )));
+    }
     final list = widget.inList;
     final size = widget.compact ? 19.0 : 23.0;
     final ink = list ? colors.onSurface : Colors.white;

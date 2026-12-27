@@ -197,6 +197,7 @@ class NativePhoneCodeConfig {
   const NativePhoneCodeConfig._({
     required this.requestPath,
     required this.requestBaseUrl,
+    required this.requestCountryCode,
     required this.baseUrl,
     required this.requestMethod,
     required this.requestFields,
@@ -212,6 +213,37 @@ class NativePhoneCodeConfig {
   });
 
   final String requestPath, requestBaseUrl, baseUrl, requestMethod;
+  final String requestCountryCode;
+
+  /// A source may require a region prefix for sending but local digits for login.
+  String localNumber(String input) {
+    var number = input.trim();
+    if (requestCountryCode.isEmpty) return number;
+    number = number.replaceAll(RegExp(r'[\s()-]'), '');
+    final international = '00${requestCountryCode.substring(1)}';
+    if (number.startsWith(requestCountryCode)) {
+      number = number.substring(requestCountryCode.length);
+    } else if (number.startsWith(international)) {
+      number = number.substring(international.length);
+    }
+    if (requestCountryCode == '+86' &&
+        !RegExp(r'^1[0-9]{10}$').hasMatch(number)) {
+      return '';
+    }
+    if (number.startsWith('00') ||
+        !RegExp(r'^[0-9]{5,14}$').hasMatch(number) ||
+        number.length + requestCountryCode.length - 1 > 15) {
+      return '';
+    }
+    return number;
+  }
+
+  String requestNumber(String input) {
+    final number = localNumber(input);
+    if (number.isEmpty || requestCountryCode.isEmpty) return number;
+    return '$requestCountryCode-$number';
+  }
+
   final Map<String, String> requestFields, requestExtraFields;
   final String path, method, format, captchaAppId;
   final Map<String, String> fields, extraFields;
@@ -265,14 +297,22 @@ class NativePhoneCodeConfig {
       'method',
       'format',
       'requestBaseUrl',
+      'requestCountryCode',
       'captchaAppId',
       'sessionCookieName',
       'sessionPath'
     ]) {
       if (raw.containsKey(key) && raw[key] is! String) return null;
     }
-    final requestFields = names(
-        raw['requestFields'], const ['phone', 'ticket', 'random', 'loginKey']);
+    final requestCountryCode = text('requestCountryCode');
+    if (raw.containsKey('requestCountryCode') &&
+        !RegExp(r'^[+][1-9][0-9]{0,2}$').hasMatch(requestCountryCode)) {
+      return null;
+    }
+    final requestFields =
+        names(raw['requestFields'], const ['phone', 'ticket', 'random']) ??
+            names(raw['requestFields'],
+                const ['phone', 'ticket', 'random', 'loginKey']);
     final loginFields =
         names(raw['fields'], const ['phone', 'code', 'loginKey']);
     final requestExtra = extras(raw['requestExtraFields']);
@@ -317,6 +357,7 @@ class NativePhoneCodeConfig {
       requestPath: text('requestPath'),
       baseUrl: text('baseUrl'),
       requestBaseUrl: requestBaseUrl,
+      requestCountryCode: requestCountryCode,
       requestMethod: requestMethod,
       requestFields: Map.unmodifiable(requestFields),
       requestExtraFields: Map.unmodifiable(requestExtra),
@@ -335,6 +376,8 @@ class NativePhoneCodeConfig {
         'requestPath': requestPath,
         if (baseUrl.isNotEmpty) 'baseUrl': baseUrl,
         if (requestBaseUrl.isNotEmpty) 'requestBaseUrl': requestBaseUrl,
+        if (requestCountryCode.isNotEmpty)
+          'requestCountryCode': requestCountryCode,
         'requestMethod': requestMethod,
         'requestFields': requestFields,
         if (requestExtraFields.isNotEmpty)

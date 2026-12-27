@@ -471,7 +471,8 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
   }) async {
     final config = _manifest.nativeLogin?.phoneCode;
     if (config == null) throw StateError('此音源未配置短信登录');
-    if (phone.trim().isEmpty) {
+    final number = config.requestNumber(phone);
+    if (number.isEmpty) {
       throw const SourceAuthExpiredException('请输入手机号');
     }
     if (config.captchaAppId.isNotEmpty &&
@@ -479,20 +480,21 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
       throw const SourceAuthExpiredException('请先完成安全验证');
     }
     final values = <String, String>{
-      config.requestFields['phone']!: phone.trim(),
+      config.requestFields['phone']!: number,
       config.requestFields['ticket']!: ticket,
       config.requestFields['random']!: random,
-      config.requestFields['loginKey']!: '',
+      if (config.requestFields['loginKey'] case final key?) key: '',
     };
     for (final entry in config.requestExtraFields.entries) {
       values[entry.key] = _replaceLoginPlaceholders(entry.value,
-          phone: phone.trim(), ticket: ticket, random: random);
+          phone: number, ticket: ticket, random: random);
     }
     final path = config.requestMethod == 'GET'
         ? _appendQuery(config.requestPath, values)
         : config.requestPath;
     await _requestAndValidate(
       method: config.requestMethod,
+      requestingCode: true,
       path: path,
       requiresAuth: false,
       creds: const {},
@@ -518,17 +520,18 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
     final config = native?.phoneCode;
     if (config == null) throw StateError('此音源未配置短信登录');
     final loginBase = config.baseUrl.isEmpty ? native!.baseUrl : config.baseUrl;
-    if (phone.trim().isEmpty || code.trim().isEmpty) {
+    final number = config.localNumber(phone);
+    if (number.isEmpty || code.trim().isEmpty) {
       throw const SourceAuthExpiredException('请输入手机号和验证码');
     }
     final values = <String, String>{
-      config.fields['phone']!: phone.trim(),
+      config.fields['phone']!: number,
       config.fields['code']!: code.trim(),
       config.fields['loginKey']!: '',
     };
     for (final entry in config.extraFields.entries) {
       values[entry.key] = _replaceLoginPlaceholders(entry.value,
-          phone: phone.trim(), code: code.trim());
+          phone: number, code: code.trim());
     }
     final cookies = <String, String>{};
     final response = await _requestAndValidate(
@@ -748,6 +751,7 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
     Map<String, String>? receiveCookies,
     String? baseUrlOverride,
     bool strict = false,
+    bool requestingCode = false,
   }) async {
     final authValue = _extractAuthHeaderValue(creds);
     if (requiresAuth && authValue.isEmpty) {
@@ -834,6 +838,9 @@ class DeclarativeApiSourceProvider implements AccountLibraryProvider {
           final hint = RegExp(r'^-?\d{1,6}$').hasMatch(statusStr)
               ? '（状态码 $statusStr）'
               : '';
+          if (requestingCode) {
+            throw SourceLoginFailure('音源拒绝了验证码请求$hint，未确认发出短信');
+          }
           throw SourceLoginFailure('音源未接受本次验证$hint，请核对登录信息或使用网页登录');
         }
         if (_manifest.auth.expiredStatuses.contains(statusStr)) {

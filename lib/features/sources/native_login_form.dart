@@ -205,8 +205,9 @@ class _PhoneCodeLoginFormState extends State<PhoneCodeLoginForm> {
       setState(() => _error = '请先阅读并同意协议');
       return;
     }
-    if (phone.isEmpty) {
-      setState(() => _error = '请输入手机号');
+    final config = widget.manifest.nativeLogin!.phoneCode!;
+    if (config.localNumber(phone).isEmpty) {
+      setState(() => _error = '请检查手机号和区号');
       return;
     }
     setState(() {
@@ -214,7 +215,7 @@ class _PhoneCodeLoginFormState extends State<PhoneCodeLoginForm> {
       _error = null;
     });
     try {
-      final appId = widget.manifest.nativeLogin!.phoneCode!.captchaAppId;
+      final appId = config.captchaAppId;
       final proof = appId.isEmpty
           ? (ticket: '', random: '')
           : await Navigator.of(context).push<LoginVerification>(
@@ -251,7 +252,8 @@ class _PhoneCodeLoginFormState extends State<PhoneCodeLoginForm> {
       setState(() => _error = '请先阅读并同意协议');
       return;
     }
-    if (phone.isEmpty || code.isEmpty) {
+    if (widget.manifest.nativeLogin!.phoneCode!.localNumber(phone).isEmpty ||
+        code.isEmpty) {
       setState(() => _error = '请输入手机号和验证码');
       return;
     }
@@ -270,7 +272,11 @@ class _PhoneCodeLoginFormState extends State<PhoneCodeLoginForm> {
     return ArchivePanel(
       padding: const EdgeInsets.all(14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('使用手机号接收验证码', style: AppTypography.caption(context)),
+        Text(
+            widget.manifest.nativeLogin!.phoneCode!.requestCountryCode.isEmpty
+                ? '使用手机号接收验证码'
+                : '手机区号 ${widget.manifest.nativeLogin!.phoneCode!.requestCountryCode}，可直接输入本地号码',
+            style: AppTypography.caption(context)),
         const SizedBox(height: 4),
         Row(children: [
           Expanded(
